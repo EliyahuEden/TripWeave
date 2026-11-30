@@ -1,0 +1,58 @@
+import { dateLabel, type Activity, type Feasibility, type ScheduleProposal } from "./types";
+
+export const dayLong = { weekday: "long", month: "long", day: "numeric" } as const;
+const descriptions: Record<string, string> = {
+  locked_activity_changed: "A locked activity changed.", empty_itinerary: "Add activities to check the itinerary.",
+  outside_trip_dates: "The day is outside the trip dates.", daily_limit_exceeded: "The day exceeds its activity limit.",
+  pace_preference_exceeded: "The day exceeds the preferred pace.", invalid_duration: "Set a positive duration.",
+  start_unknown: "Set a start time to check the schedule.", local_time_ambiguous_or_missing: "Choose a time outside the clock change.",
+  activity_past_day_end: "The activity ends after midnight.", opening_hours_unverified: "Opening hours are unverified.",
+  outside_opening_hours: "The activity falls outside opening hours.", overlap: "Activities overlap.",
+  timeline_out_of_order: "The itinerary order conflicts with the start times.",
+  travel_time_unverified: "Travel time between these stops is unverified.",
+  insufficient_travel_time: "There is too little time to travel between these stops.",
+  outside_estimated_hours: "The visit falls outside the estimated opening hours.",
+  insufficient_estimated_travel_time: "The estimated travel time is longer than the gap between stops.",
+};
+
+const unavailable = {
+  missing_travel: "Add a current travel estimate for each leg of the existing route to compare it.",
+  missing_starts: "Set distinct start times and order the day by start time before comparing routes.",
+  route_too_large: "Route comparisons support up to 10 activities per day.",
+  no_improvement: "No shorter route fits the available travel data and existing time slots.",
+};
+
+export function ScheduleResult({ result, activities }: { result: Feasibility; activities: Activity[] }) {
+  const names = new Map(activities.map(activity => [activity.id, activity.place.name]));
+  return <>
+    <strong data-status={result.status}>{result.status === "infeasible" ? "Schedule conflicts" :
+      result.status === "feasible" ? "Schedule feasible" : "Partially verified"}</strong>
+    <ul>{[...result.diagnostics].sort((a, b) => Number(b.severity === "conflict") - Number(a.severity === "conflict")).map((item, index) => {
+      const labels = item.activity_ids.map(id => names.get(id)).filter(Boolean);
+      return <li key={index}>{labels.length ? `${labels.join(" → ")} · ` : item.day ? `${dateLabel(item.day, dayLong)} · ` : ""}
+        {descriptions[item.code] || item.code}</li>;
+    })}</ul>
+  </>;
+}
+
+export function ScheduleProposalDetails({ proposal, activities }: { proposal: ScheduleProposal; activities: Activity[] }) {
+  if (!proposal.id) {
+    return <>
+      <p>{proposal.unavailable ? unavailable[proposal.unavailable] : proposal.result.status === "infeasible" ?
+        "Some conflicts need a manual edit." : "No timing changes are needed."}</p>
+      {proposal.result.status === "infeasible" && <ScheduleResult result={proposal.result} activities={activities} />}
+    </>;
+  }
+  const names = new Map(activities.map(activity => [activity.id, activity.place.name]));
+  return <>
+    <p>{proposal.result.status === "partially_verified" ?
+      "The proposal has no known hard conflicts. Some travel facts remain unverified." : "The proposed schedule passed its checks."}</p>
+    {proposal.route && <p className="route-comparison"><strong>{proposal.route.estimated ? "Estimated transit" : "Transit"}{" "}
+      {proposal.route.before_minutes} min → {proposal.route.after_minutes} min</strong> · {dateLabel(proposal.route.day, dayLong)} · Uses the existing start times</p>}
+    <ul>{proposal.changes.map(change => <li key={change.activity_id}>
+      <strong>{names.get(change.activity_id) ?? "Activity from an earlier revision"}</strong>
+      {change.old_start_time !== change.start_time && ` · ${change.old_start_time?.slice(0, 5) || "Any time"} → ${change.start_time?.slice(0, 5) || "Any time"}`}
+      {change.old_position !== change.position && ` · Stop ${change.old_position + 1} → ${change.position + 1}`}
+    </li>)}</ul>
+  </>;
+}

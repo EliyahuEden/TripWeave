@@ -1,0 +1,66 @@
+services:
+  db:
+    image: postgis/postgis:18-3.7
+    environment:
+      POSTGRES_DB: tripweave
+      POSTGRES_USER: tripweave
+      POSTGRES_PASSWORD: tripweave-local
+    ports:
+      - "127.0.0.1:5439:5432"
+    volumes:
+      - tripweave_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tripweave -d tripweave"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:8-alpine
+  migrate:
+    build: ./apps/api
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://tripweave:tripweave-local@db/tripweave
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    build: ./apps/api
+    environment:
+      DATABASE_URL: postgresql+psycopg://tripweave:tripweave-local@db/tripweave
+      TRIPWEAVE_PLANNER_MODE: external
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz')"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  planner:
+    build: ./apps/api
+    command: ["python", "-m", "tripweave.planner_worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://tripweave:tripweave-local@db/tripweave
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+    restart: unless-stopped
+  web:
+    build: ./apps/web
+    environment:
+      TRIPWEAVE_API_URL: http://api:8000
+      HOSTNAME: 0.0.0.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  tripweave_data:

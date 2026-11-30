@@ -1,0 +1,536 @@
+import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from pathlib import Path
+from threading import Event, Thread
+from time import monotonic, sleep
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from redis.exceptions import ConnectionError as RedisConnectionError
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from tripweave.database import make_engine
+from tripweave.main import COOKIE, create_app
+from tripweave.trips import now
+from tripweave.models import AuditEvent, PlanProposal, PlanningRun, ShareGrant, TransitEstimate, TripInvitation, TripMember, User
+from tripweave.sharing import digest
+from tripweave.planner_worker import serve
+from tripweave.planning_runs import claim, execute, run_once
+
+TRIP = dict(name="Chengdu with friends", destinations=["Chengdu", "Dujiangyan"],
+            start_date="2027-04-12", end_date="2027-04-15", timezone="Asia/Shanghai")
+DETAILS = dict(duration_minutes=75, start_time="10:15", notes="Take a break here.", locked=False)
+
+
+@pytest.fixture
+def studio(tmp_path, monkeypatch):
+    url = os.getenv("TRIPWEAVE_TEST_DATABASE_URL", f"sqlite:///{(tmp_path / 'studio.sqlite3').as_posix()}")
+    monkeypatch.setenv("DATABASE_URL", url)
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    if os.getenv("TRIPWEAVE_TEST_DATABASE_URL"):
+        command.downgrade(config, "base")
+    command.upgrade(config, "head")
+    return create_app(url, embedded_planner=False), url
+
+
+def create(client):
+    response = client.post("/api/v1/trips", json=TRIP)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def add(client, trip, *, sample=True, **override):
+    payload = dict(DETAILS, day=trip["start_date"], revision=trip["revision"], **(
+        {"sample_id": "wenshu"} if sample else {"place": {"name": "Tea stop", "category": "Food"}}
+    ))
+    return client.post(f"/api/v1/trips/{trip['id']}/activities", json=payload | override)
+
+
+def test_trip_round_trip_order_dates_and_archive(studio):
+    app, url = studio
+    with TestClient(app) as client:
+        assert client.get("/readyz").status_code == 200
+        assert client.get("/api/v1/trips").status_code == 401
+        credentials = {"email": "traveler@example.com", "password": "local-test-pass"}
+        account = client.post("/api/v1/auth/signup", json=credentials)
+        assert account.status_code == 201
+        assert "HttpOnly" in account.headers["set-cookie"]
+        trip = create(client)
+        path = f"/api/v1/trips/{trip['id']}"
+        first = add(client, trip)
+        assert first.status_code == 201, first.text
+        second = add(client, first.json(), sample=False)
+        assert second.status_code == 201, second.text
+        state = second.json()
+        first_id, second_id = [activity["id"] for activity in state["activities"]]
+        assert state["activities"][0]["place"]["hours_status"] == "unknown"
+        assert state["activities"][1]["place"]["latitude"] is None
+        assert state["travel_time_status"] == "unknown"
+        assert add(client, trip).status_code == 409
+
+        reorder = client.post(f"{path}/activities/{second_id}/move", json={
+            "day": TRIP["start_date"], "position": 0, "revision": state["revision"],
+        })
+        assert reorder.status_code == 200
+        assert [row["id"] for row in reorder.json()["activities"]] == [second_id, first_id]
+        moved = client.post(f"{path}/activities/{first_id}/move", json={
+            "day": TRIP["end_date"], "position": 0, "revision": reorder.json()["revision"],
+        }).json()
+        assert [activity["position"] for activity in moved["activities"]] == [0, 0]
+        invalid = client.put(path, json=TRIP | {"end_date": TRIP["start_date"], "revision": moved["revision"]})
+        assert invalid.status_code == 409
+        assert client.get(path).json()["revision"] == moved["revision"]
+        schedule = client.get(path + "/feasibility").json()
+        assert schedule["status"] == "partially_verified"
+        assert {entry["code"] for entry in schedule["diagnostics"]} == {"opening_hours_unverified"}
+        edited = client.put(path, json=TRIP | {"name": "Chengdu spring", "revision": moved["revision"]}).json()
+        assert edited["name"] == "Chengdu spring"
+        deleted = client.request("DELETE", f"{path}/activities/{second_id}", json={"revision": edited["revision"]}).json()
+        assert [row["id"] for row in deleted["activities"]] == [first_id]
+        archived = client.post(path + "/archive", json={"revision": deleted["revision"]}).json()
+        assert archived["archived"] is True
+        assert add(client, archived).status_code == 409
+        restored = client.post(path + "/archive?archived=false", json={"revision": archived["revision"]}).json()
+        assert restored["archived"] is False
+        assert client.post("/api/v1/auth/logout").status_code == 204
+        assert client.get(path).status_code == 401
+
+    with TestClient(create_app(url, embedded_planner=False)) as fresh_client:
+        assert fresh_client.post("/api/v1/auth/login", json=credentials).status_code == 200
+        assert fresh_client.get(path).json() == restored
+
+    with Session(make_engine(url)) as db:
+        events = list(db.scalars(select(AuditEvent).where(AuditEvent.trip_id == trip["id"])
+                                 .order_by(AuditEvent.revision)))
+        assert [event.revision for event in events] == list(range(1, restored["revision"] + 1))
+
+
+def test_access_roles_guest_upgrade_and_origin(studio):
+    app, url = studio
+    with TestClient(app) as owner, TestClient(app) as viewer, TestClient(app) as outsider:
+        assert owner.post("/api/v1/auth/guest", headers={"Origin": "https://foreign.example"}).status_code == 403
+        assert owner.post("/api/v1/auth/guest").status_code == 201
+        trip = create(owner)
+        path = f"/api/v1/trips/{trip['id']}"
+        assert owner.post("/api/v1/auth/signup", json={"email": "owner@example.com", "password": "local-test-pass"}).status_code == 201
+        assert owner.get(path).status_code == 200
+        assert viewer.post("/api/v1/auth/signup", json={"email": "viewer@example.com", "password": "local-test-pass"}).status_code == 201
+        assert outsider.post("/api/v1/auth/guest").status_code == 201
+        assert outsider.get(path).status_code == 404
+        assert outsider.get(path + "/feasibility").status_code == 404
+
+        with Session(make_engine(url)) as db:
+            viewer_id = db.scalar(select(User.id).where(User.email == "viewer@example.com"))
+            db.add(TripMember(trip_id=trip["id"], user_id=viewer_id, role="viewer"))
+            db.commit()
+        assert viewer.get(path).json()["role"] == "viewer"
+        assert add(viewer, trip).status_code == 403
+        with Session(make_engine(url)) as db:
+            db.get(TripMember, (trip["id"], viewer_id)).role = "editor"
+            db.commit()
+        assert add(viewer, trip).status_code == 201
+        assert viewer.post(path + "/archive", json={"revision": trip["revision"] + 1}).status_code == 403
+
+
+def test_sample_isolated_and_locked(studio):
+    app, _ = studio
+    with TestClient(app) as client:
+        fixture = client.get("/api/v1/sample").json()
+        assert fixture["sample"] and fixture["role"] == "viewer"
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        response = client.post("/api/v1/trips/sample")
+        assert response.status_code == 201, response.text
+        copy = response.json()
+        locked = next(row for row in copy["activities"] if row["locked"])
+        path = f"/api/v1/trips/{copy['id']}/activities/{locked['id']}"
+        assert client.post(path + "/move", json={
+            "day": copy["start_date"], "position": 0, "revision": copy["revision"],
+        }).status_code == 409
+        assert client.request("DELETE", path, json={"revision": copy["revision"]}).status_code == 409
+        assert client.put(path, json=DETAILS | {"revision": copy["revision"]}).status_code == 409
+        assert client.get("/api/v1/sample").json() == fixture
+
+
+def test_input_validation_and_simultaneous_writes(studio):
+    app, _ = studio
+    with TestClient(app) as owner:
+        assert owner.post("/api/v1/auth/guest").status_code == 201
+        assert owner.post("/api/v1/trips", json=TRIP | {"timezone": "fake/time"}).status_code == 422
+        assert owner.post("/api/v1/trips", json=TRIP | {"end_date": "2026-04-15"}).status_code == 422
+        trip = create(owner)
+        assert add(owner, trip, day="2028-01-01").status_code == 422
+        assert add(owner, trip, sample=False, place={"name": "invalid", "latitude": 30}).status_code == 422
+        token = owner.cookies.get(COOKIE)
+
+    def write(_):
+        with TestClient(app, cookies={COOKIE: token}) as client:
+            return add(client, trip).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(write, range(2))) == [201, 409]
+
+
+def test_schedule_proposal_requires_approval_and_rejects_stale_changes(studio):
+    app, _ = studio
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        locked = add(client, trip, start_time="10:30", duration_minutes=60, locked=True).json()
+        state = add(client, locked, sample=False, start_time="10:00", duration_minutes=60).json()
+        path = f"/api/v1/trips/{trip['id']}"
+        assert client.get(path + "/feasibility").json()["status"] == "infeasible"
+        response = client.post(path + "/schedule-proposals", json={"revision": state["revision"]})
+        assert response.status_code == 200, response.text
+        proposal = response.json()
+        assert proposal["result"]["status"] == "partially_verified"
+        assert [entry["start_time"] for entry in proposal["changes"]] == ["11:30:00"]
+        assert client.get(path).json() == state
+
+        updated = client.put(path, json=TRIP | {"name": "Review in progress", "revision": state["revision"]}).json()
+        apply_path = f"{path}/schedule-proposals/{proposal['id']}/apply"
+        assert client.post(apply_path, json={"revision": state["revision"]}).status_code == 409
+
+        fresh = client.post(path + "/schedule-proposals", json={"revision": updated["revision"]}).json()
+        apply_path = f"{path}/schedule-proposals/{fresh['id']}/apply"
+        applied = client.post(apply_path, json={"revision": updated["revision"]})
+        assert applied.status_code == 200, applied.text
+        assert [entry["start_time"] for entry in applied.json()["activities"]] == ["10:30:00", "11:30:00"]
+        assert applied.json()["activities"][0]["locked"] is True
+        assert client.post(apply_path, json={"revision": updated["revision"]}).status_code == 409
+
+
+def test_daily_limits_evidence_and_route_approval(studio):
+    app, url = studio
+    with TestClient(app) as client, TestClient(app) as outsider:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        for name, start, locked in [("A", "09:00", False), ("B", "10:00", False), ("C", "11:00", True)]:
+            created = add(client, trip, sample=False, place={"name": name}, start_time=start,
+                          locked=locked, duration_minutes=10)
+            assert created.status_code == 201, created.text
+            trip = created.json()
+
+        path = f"/api/v1/trips/{trip['id']}"
+        day = trip["start_date"]
+        evidence_path = f"{path}/evidence/{day}"
+        a, b, c = [row["id"] for row in trip["activities"]]
+        assert outsider.post("/api/v1/auth/guest").status_code == 201
+        assert outsider.get(evidence_path).status_code == 404
+        assert client.put(evidence_path + f"/transit/{a}/{a}", json={
+            "minutes": 0, "source": "Fixture", "revision": trip["revision"],
+        }).status_code == 422
+        limits = client.put(path + "/planning-limits", json={
+            "daily_limit_minutes": 25, "preferred_daily_minutes": 20, "revision": trip["revision"],
+        })
+        assert limits.status_code == 200, limits.text
+        trip = limits.json()
+        assert {"daily_limit_exceeded", "pace_preference_exceeded"} <= {
+            item["code"] for item in client.get(path + "/feasibility").json()["diagnostics"]
+        }
+        trip = client.put(path + "/planning-limits", json={
+            "daily_limit_minutes": 45, "preferred_daily_minutes": 20, "revision": trip["revision"],
+        }).json()
+
+        for origin, dest, minutes in [(a, b, 40), (b, c, 15), (b, a, 10), (a, c, 10)]:
+            result = client.put(evidence_path + f"/transit/{origin}/{dest}", json={
+                "minutes": minutes, "source": "Fictional fixture", "revision": trip["revision"],
+            })
+            assert result.status_code == 200, result.text
+            trip = result.json()
+        hours = client.put(evidence_path + f"/hours/{a}", json={
+            "opens_at": "08:00", "closes_at": "16:00", "source": "Fictional venue", "revision": trip["revision"],
+        })
+        assert hours.status_code == 200, hours.text
+        trip = hours.json()
+        current = client.get(evidence_path).json()
+        assert len(current["transit"]) == 4
+        assert current["hours"][0]["status"] == "estimated"
+
+        def preview():
+            response = client.post(path + "/schedule-proposals", json={"revision": trip["revision"], "route_day": day})
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        proposed = preview()
+        assert proposed["route"] == {"day": day, "before_minutes": 55, "after_minutes": 20, "estimated": True}
+        assert trip["travel_time_status"] == "estimated"
+        assert trip["activities"][0]["place"]["hours_status"] == "estimated"
+        assert proposed["result"]["status"] == "partially_verified"
+        assert client.get(path).json() == trip
+        with Session(make_engine(url)) as db:
+            db.execute(update(TransitEstimate).where(TransitEstimate.from_id == a, TransitEstimate.to_id == b)
+                       .values(expires_at=now() - timedelta(days=1)))
+            db.commit()
+        assert preview()["unavailable"] == "missing_travel"
+        assert client.post(path + f"/schedule-proposals/{proposed['id']}/apply",
+                           json={"revision": trip["revision"]}).status_code == 409
+
+        trip = client.put(evidence_path + f"/transit/{a}/{b}", json={
+            "minutes": 40, "source": "Updated fixture", "revision": trip["revision"],
+        }).json()
+        proposed = preview()
+        applied = client.post(path + f"/schedule-proposals/{proposed['id']}/apply", json={"revision": trip["revision"]})
+        assert applied.status_code == 200, applied.text
+        assert [(row["id"], row["start_time"]) for row in applied.json()["activities"]] == [
+            (b, "09:00:00"), (a, "10:00:00"), (c, "11:00:00"),
+        ]
+        removed = client.request("DELETE", path + f"/activities/{a}", json={"revision": applied.json()["revision"]})
+        assert removed.status_code == 200, removed.text
+        assert client.get(evidence_path).json()["hours"] == []
+        assert len(client.get(evidence_path).json()["transit"]) == 1
+
+
+def test_planning_run_proposal_history_and_actor_privacy(studio):
+    app, url = studio
+    engine = make_engine(url)
+    with TestClient(app) as client, TestClient(app) as peer:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        assert peer.post("/api/v1/auth/signup", json={"email": "peer@example.com", "password": "local-test-pass"}).status_code == 201
+        trip = create(client)
+        with Session(engine) as db:
+            peer_id = db.scalar(select(User.id).where(User.email == "peer@example.com"))
+            db.add(TripMember(trip_id=trip["id"], user_id=peer_id, role="editor"))
+            db.commit()
+        locked = add(client, trip, start_time="10:30", duration_minutes=60, locked=True).json()
+        trip = add(client, locked, sample=False, start_time="10:00", duration_minutes=60).json()
+        path = f"/api/v1/trips/{trip['id']}"
+        runs = path + "/planning-runs"
+        started = client.post(runs, json={"revision": trip["revision"], "prompt": "Fix overlaps for day 1"})
+        assert started.status_code == 202, started.text
+        run = started.json()
+        assert run["state"] == "queued"
+        run_path = runs + "/" + run["id"]
+        assert client.post(runs, json={"revision": trip["revision"], "prompt": "Check the schedule"}).status_code == 409
+        assert peer.get(runs).json() == []
+        assert peer.get(run_path).status_code == 404
+        assert peer.post(run_path + "/cancel").status_code == 404
+        assert run_once(engine)
+        assert not run_once(engine)
+        ready = client.get(run_path).json()
+        assert ready["state"] == "review"
+        assert ready["interpreter"] == "local-rules-v1"
+        assert ready["output"]["intent"] == {"version": 1, "action": "repair", "day": trip["start_date"]}
+        assert [step["tool"] for step in ready["output"]["trace"]] == [
+            "interpret_request", "load_trip_evidence", "repair_schedule",
+        ]
+        proposal = ready["output"]["proposal"]
+        assert proposal["result"]["status"] == "partially_verified"
+        assert client.get(path).json() == trip
+        approved = client.post(path + f"/schedule-proposals/{proposal['id']}/apply", json={"revision": trip["revision"]})
+        assert approved.status_code == 200, approved.text
+        assert client.get(run_path).json()["applied_revision"] == approved.json()["revision"]
+        assert client.get(runs).json()[0]["id"] == run["id"]
+        assert client.post(run_path + "/cancel").status_code == 409
+
+
+def test_planning_cancel_expired_claim_and_stale_revision(studio):
+    app, url = studio
+    engine = make_engine(url)
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        path = f"/api/v1/trips/{trip['id']}"
+        runs = path + "/planning-runs"
+
+        def queue(prompt):
+            response = client.post(runs, json={"revision": trip["revision"], "prompt": prompt})
+            assert response.status_code == 202, response.text
+            return response.json()["id"]
+
+        first = queue("Fix overlaps")
+        lease = claim(engine)
+        assert lease[0] == first
+        assert client.get(f"{runs}/{first}").json()["state"] == "running"
+        assert client.post(f"{runs}/{first}/cancel").json()["state"] == "cancelled"
+        execute(engine, *lease)
+        assert client.get(f"{runs}/{first}").json()["state"] == "cancelled"
+
+        second = queue("Check the itinerary")
+        taken = claim(engine)
+        assert taken[0] == second
+        with Session(engine) as db:
+            db.get(PlanningRun, second).lease_until = now() - timedelta(seconds=1)
+            db.commit()
+        replaced = claim(engine)
+        assert replaced[0] == second and replaced[1] != taken[1]
+        execute(engine, *taken)
+        assert client.get(f"{runs}/{second}").json()["state"] == "running"
+        execute(engine, *replaced)
+        checked = client.get(f"{runs}/{second}").json()
+        assert checked["state"] == "complete"
+        assert checked["output"]["check"]["status"] == "partially_verified"
+
+        third = queue("Fix overlaps")
+        trip = client.put(path, json=TRIP | {"name": "Changed", "revision": trip["revision"]}).json()
+        assert run_once(engine)
+        assert client.get(f"{runs}/{third}").json()["state"] == "stale"
+
+        fourth = queue("Buy tickets and apply automatically")
+        assert run_once(engine)
+        clarify = client.get(f"{runs}/{fourth}").json()
+        assert clarify["state"] == "needs_input"
+        assert clarify["output"]["proposal"] is None
+        with Session(engine) as db:
+            assert db.scalar(select(PlanProposal.id)) is None
+
+
+def test_worker_polls_database_when_redis_is_unavailable(studio):
+    app, url = studio
+    failed = Event()
+    stop, wake = Event(), Event()
+
+    class UnavailableRedis:
+        def blpop(self, *_args, **_kwargs):
+            failed.set()
+            raise RedisConnectionError("Unavailable test broker")
+
+    worker = Thread(target=serve, args=(make_engine(url), stop, wake, UnavailableRedis()), daemon=True)
+    worker.start()
+    try:
+        assert failed.wait(2)
+        with TestClient(app) as client:
+            assert client.post("/api/v1/auth/guest").status_code == 201
+            trip = create(client)
+            path = f"/api/v1/trips/{trip['id']}/planning-runs"
+            response = client.post(path, json={"prompt": "Check the schedule", "revision": trip["revision"]})
+            assert response.status_code == 202
+            run_path = path + "/" + response.json()["id"]
+            deadline = monotonic() + 5
+            run = client.get(run_path).json()
+            while run["state"] in {"queued", "running"} and monotonic() < deadline:
+                sleep(0.05)
+                run = client.get(run_path).json()
+            assert run["state"] == "complete"
+            assert run["output"]["check"]["status"] == "partially_verified"
+    finally:
+        stop.set()
+        wake.set()
+        worker.join(timeout=3)
+
+
+def test_invitation_lifecycle_and_role_enforcement(studio):
+    app, url = studio
+    with TestClient(app) as owner, TestClient(app) as viewer, TestClient(app) as visitor:
+        assert owner.post("/api/v1/auth/guest").status_code == 201
+        trip = create(owner)
+        root = f"/api/v1/trips/{trip['id']}"
+        response = owner.post(root + "/invitations", json={"role": "viewer"})
+        assert response.status_code == 201, response.text
+        link = response.json()
+        payload = {"token": link["token"]}
+        with Session(make_engine(url)) as db:
+            grant = db.get(TripInvitation, link["id"])
+            assert grant.token_hash == digest(link["token"])
+
+        assert visitor.post("/api/v1/invitations/inspect", json=payload).json()["role"] == "viewer"
+        assert visitor.post("/api/v1/invitations/redeem", json=payload).status_code == 401
+        assert visitor.post("/api/v1/auth/guest").status_code == 201
+        assert visitor.post("/api/v1/invitations/redeem", json=payload).status_code == 403
+        assert viewer.post("/api/v1/auth/signup", json={"email": "traveler@example.com", "password": "local-test-pass"}).status_code == 201
+        for _ in range(2):
+            assert viewer.post("/api/v1/invitations/redeem", json=payload).json() == {"trip_id": trip["id"]}
+        joined = viewer.get(root).json()
+        assert joined["role"] == "viewer"
+        assert add(viewer, joined).status_code == 403
+        assert viewer.get(root + "/collaboration").status_code == 403
+        assert viewer.post(root + "/share", json={"revision": trip["revision"]}).status_code == 403
+
+        assert visitor.post("/api/v1/auth/signup", json={"email": "second@example.com", "password": "local-test-pass"}).status_code == 201
+        assert visitor.post("/api/v1/invitations/redeem", json=payload).status_code == 404
+        assert visitor.get(root).status_code == 404
+        access = owner.get(root + "/collaboration").json()
+        assert "token" not in str(access)
+        member = next(row for row in access["members"] if row["role"] == "viewer")
+        owner_member = next(row for row in access["members"] if row["role"] == "owner")
+        assert owner.put(root + "/members/" + owner_member["id"], json={
+            "role": "viewer", "revision": access["revision"],
+        }).status_code == 403
+        changed = owner.put(root + "/members/" + member["id"], json={
+            "role": "editor", "revision": access["revision"],
+        })
+        assert changed.status_code == 200
+        latest = viewer.get(root).json()
+        assert latest["role"] == "editor"
+        added = add(viewer, latest)
+        assert added.status_code == 201, added.text
+        latest = added.json()
+        assert viewer.post(root + "/invitations", json={"role": "editor"}).status_code == 403
+        removed = owner.request("DELETE", root + "/members/" + member["id"], json={"revision": latest["revision"]})
+        assert removed.status_code == 200, removed.text
+        assert viewer.get(root + "/state").status_code == 404
+        assert viewer.post("/api/v1/invitations/redeem", json=payload).status_code == 404
+
+
+def test_expired_revoked_and_simultaneous_invite_redemption(studio):
+    app, url = studio
+    with TestClient(app) as owner, TestClient(app) as first, TestClient(app) as second:
+        owner.post("/api/v1/auth/guest")
+        trip = create(owner)
+        root = f"/api/v1/trips/{trip['id']}"
+        for name, client in [("first", first), ("second", second)]:
+            assert client.post("/api/v1/auth/signup", json={"email": f"{name}@example.com", "password": "local-test-pass"}).status_code == 201
+
+        revoked = owner.post(root + "/invitations", json={"role": "editor"}).json()
+        assert owner.delete(root + "/invitations/" + revoked["id"]).status_code == 204
+        assert first.post("/api/v1/invitations/redeem", json={"token": revoked["token"]}).status_code == 404
+        expired = owner.post(root + "/invitations", json={"role": "editor"}).json()
+        with Session(make_engine(url)) as db:
+            db.get(TripInvitation, expired["id"]).expires_at = now() - timedelta(seconds=1)
+            db.commit()
+        assert first.post("/api/v1/invitations/inspect", json={"token": expired["token"]}).status_code == 404
+        assert first.post("/api/v1/invitations/redeem", json={"token": expired["token"]}).status_code == 404
+
+        valid = owner.post(root + "/invitations", json={"role": "editor"}).json()
+        def join(client):
+            return client.post("/api/v1/invitations/redeem", json={"token": valid["token"]}).status_code
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            assert sorted(executor.map(join, [first, second])) == [200, 404]
+        assert len(owner.get(root + "/collaboration").json()["members"]) == 2
+
+
+def test_shared_snapshot_projection_rotation_and_archive(studio):
+    app, url = studio
+    with TestClient(app) as owner, TestClient(app) as reader:
+        owner.post("/api/v1/auth/guest")
+        trip = create(owner)
+        root = f"/api/v1/trips/{trip['id']}"
+        trip = add(owner, trip, notes="Private booking reference 42").json()
+        issued = owner.post(root + "/share", json={"revision": trip["revision"]})
+        assert issued.status_code == 201, issued.text
+        old_token = issued.json()["token"]
+        with Session(make_engine(url)) as db:
+            assert db.get(ShareGrant, trip["id"]).token_hash == digest(old_token)
+
+        def shared(token):
+            return reader.post("/api/v1/shared-itinerary", json={"token": token})
+
+        entry = shared(old_token)
+        assert entry.status_code == 200
+        assert entry.headers["cache-control"] == "no-store"
+        public = entry.json()
+        assert set(public) == {"published_at", "name", "destinations", "start_date", "end_date", "timezone", "activities"}
+        assert set(public["activities"][0]) == {"day", "name", "category", "duration_minutes", "start_time"}
+        assert "Private booking" not in entry.text
+        assert reader.get(root).status_code == 401
+        assert shared("a" * 64).status_code == 404
+        assert shared("bad token").status_code == 422
+        update = owner.put(root, json=TRIP | {"name": "Updated itinerary", "revision": trip["revision"]}).json()
+        assert shared(old_token).json() == public
+        assert owner.post(root + "/share", json={"revision": trip["revision"]}).status_code == 409
+        new_token = owner.post(root + "/share", json={"revision": update["revision"]}).json()["token"]
+        assert shared(old_token).status_code == 404
+        assert shared(new_token).json()["name"] == "Updated itinerary"
+        assert owner.delete(root + "/share").status_code == 204
+        assert shared(new_token).status_code == 404
+        last = owner.post(root + "/share", json={"revision": update["revision"]}).json()["token"]
+        invite = owner.post(root + "/invitations", json={"role": "viewer"}).json()["token"]
+        archive = owner.post(root + "/archive", json={"revision": update["revision"]}).json()
+        assert shared(last).status_code == 404
+        assert reader.post("/api/v1/invitations/inspect", json={"token": invite}).status_code == 404
+        assert owner.post(root + "/archive?archived=false", json={"revision": archive["revision"]}).status_code == 200
+        assert shared(last).status_code == 404
+        assert reader.post("/api/v1/invitations/inspect", json={"token": invite}).status_code == 404

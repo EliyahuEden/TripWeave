@@ -1,0 +1,490 @@
+import hashlib
+import logging
+import os
+import secrets
+from contextlib import asynccontextmanager
+from datetime import date, timedelta
+from threading import Event, Thread
+from time import perf_counter
+from typing import Annotated
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pwdlib import PasswordHash
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from . import evidence, planner_worker, planning_runs, proposals, schemas, sharing, sharing_contracts, trips
+from .catalog import CATALOG, sample_trip
+from .database import database_url, make_engine
+from .feasibility import Result, unique_instant, validate
+from .models import Activity, HoursEstimate, LoginSession, Place, TransitEstimate, Trip, TripMember, User
+from .planning_contracts import PlanningRequest, PlanningRunView
+
+log = logging.getLogger("uvicorn.error")
+passwords = PasswordHash.recommended()
+COOKIE = "tripweave_session"
+SESSION_LENGTH = timedelta(days=14)
+
+
+def token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_app(url: str | None = None, *, embedded_planner: bool | None = None) -> FastAPI:
+    engine = make_engine(url or database_url())
+    secure = os.getenv("TRIPWEAVE_SECURE_COOKIE", "0") == "1"
+    allowed_origins = set(os.getenv(
+        "TRIPWEAVE_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+    ).split(","))
+    if embedded_planner is None:
+        embedded_planner = os.getenv("TRIPWEAVE_PLANNER_MODE", "embedded") == "embedded"
+    worker_wake = Event()
+    redis = planner_worker.connect_signal()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        stop = Event()
+        worker = Thread(target=planner_worker.serve, args=(engine, stop, worker_wake), daemon=True)
+        if embedded_planner:
+            worker.start()
+        try:
+            yield
+        finally:
+            if embedded_planner:
+                stop.set()
+                worker_wake.set()
+                worker.join(timeout=3)
+
+    app = FastAPI(title="TripWeave", version="0.1.0", lifespan=lifespan)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_request: Request, error: RequestValidationError):
+        return JSONResponse({"detail": [
+            {key: issue[key] for key in ("loc", "msg", "type")} for issue in error.errors()
+        ]}, status_code=422)
+
+    @app.middleware("http")
+    async def request_policy(request: Request, call_next):
+        request_id = uuid4().hex
+        start = perf_counter()
+        origin = request.headers.get("origin")
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and origin and origin not in allowed_origins:
+            response = JSONResponse({"detail": "Request origin is not allowed."}, status_code=403)
+        else:
+            response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Request-ID"] = request_id
+        route = request.scope.get("route")
+        log.info("request id=%s method=%s route=%s status=%d elapsed_ms=%.1f", request_id,
+                 request.method, getattr(route, "path", "<unmatched>"), response.status_code,
+                 (perf_counter() - start) * 1000)
+        return response
+
+    def database():
+        with Session(engine, expire_on_commit=False) as db:
+            yield db
+
+    DB = Annotated[Session, Depends(database)]
+
+    def current_user(request: Request, db: DB) -> User:
+        token = request.cookies.get(COOKIE)
+        session = db.get(LoginSession, token_digest(token)) if token else None
+        if session is None or session.expires_at <= trips.now():
+            raise HTTPException(401, "Sign in to access your trips.")
+        user = db.get(User, session.user_id)
+        if user is None:
+            raise HTTPException(401, "Sign in to access your trips.")
+        return user
+
+    Actor = Annotated[User, Depends(current_user)]
+
+    def set_session(db: Session, request: Request, response: Response, user: User):
+        previous = request.cookies.get(COOKIE)
+        if previous:
+            db.execute(delete(LoginSession).where(LoginSession.token_hash == token_digest(previous)))
+        token = secrets.token_urlsafe(32)
+        db.add(LoginSession(token_hash=token_digest(token), user_id=user.id,
+                            expires_at=trips.now() + SESSION_LENGTH))
+        response.set_cookie(COOKIE, token, httponly=True, secure=secure, samesite="lax",
+                            max_age=int(SESSION_LENGTH.total_seconds()))
+        return schemas.Identity(email=user.email)
+
+    def finish(db: Session, trip: Trip, role: str):
+        db.flush()
+        view = trips.detail(db, trip, role)
+        db.commit()
+        return view
+
+    @app.get("/healthz")
+    def health():
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    def readiness(db: DB):
+        try:
+            db.execute(select(Trip.id).limit(1))
+        except SQLAlchemyError as exc:
+            raise HTTPException(503, "Database unavailable or schema missing.") from exc
+        return {"status": "ready"}
+
+    @app.get("/api/v1/auth/me")
+    def identity(user: Actor) -> schemas.Identity:
+        return schemas.Identity(email=user.email)
+
+    @app.post("/api/v1/auth/signup", status_code=201)
+    def signup(data: schemas.Credentials, request: Request, response: Response, db: DB) -> schemas.Identity:
+        token = request.cookies.get(COOKIE)
+        session = db.get(LoginSession, token_digest(token)) if token else None
+        guest = db.get(User, session.user_id) if session and session.expires_at > trips.now() else None
+        email = data.email.casefold()
+        password_hash = passwords.hash(data.password)
+        try:
+            if guest is not None and guest.email is None:
+                fields = update(User).where(User.id == guest.id, User.email.is_(None))
+                if db.execute(fields.values(email=email, password_hash=password_hash)).rowcount != 1:
+                    raise HTTPException(409, "The guest session changed. Sign in again to continue.")
+                db.refresh(guest)
+                user = guest
+            else:
+                user = User(email=email, password_hash=password_hash)
+                db.add(user)
+            db.flush()
+            identity = set_session(db, request, response, user)
+            db.commit()
+        except IntegrityError as exc:
+            raise HTTPException(409, "An account with this email already exists.") from exc
+        return identity
+
+    @app.post("/api/v1/auth/login")
+    def login(data: schemas.Credentials, request: Request, response: Response, db: DB) -> schemas.Identity:
+        user = db.scalar(select(User).where(User.email == data.email.casefold()))
+        valid, replacement = passwords.verify_and_update(data.password, user.password_hash) if user and user.password_hash else (False, None)
+        if not valid:
+            if user is None:
+                passwords.hash(data.password)
+            raise HTTPException(401, "Email or password is incorrect.")
+        if replacement:
+            user.password_hash = replacement
+        identity = set_session(db, request, response, user)
+        db.commit()
+        return identity
+
+    @app.post("/api/v1/auth/guest", status_code=201)
+    def guest_login(request: Request, response: Response, db: DB) -> schemas.Identity:
+        try:
+            return schemas.Identity(email=current_user(request, db).email)
+        except HTTPException:
+            user = User()
+            db.add(user)
+            db.flush()
+            identity = set_session(db, request, response, user)
+            db.commit()
+            return identity
+
+    @app.post("/api/v1/auth/logout", status_code=204)
+    def logout(request: Request, response: Response, db: DB):
+        token = request.cookies.get(COOKIE)
+        if token:
+            db.execute(delete(LoginSession).where(LoginSession.token_hash == token_digest(token)))
+            db.commit()
+        response.delete_cookie(COOKIE, secure=secure, httponly=True, samesite="lax")
+
+    @app.get("/api/v1/sample")
+    def preview() -> schemas.TripView:
+        return sample_trip()
+
+    @app.get("/api/v1/sample/places")
+    def catalog() -> list[schemas.SamplePlace]:
+        return list(CATALOG.values())
+
+    @app.get("/api/v1/trips")
+    def list_trips(user: Actor, db: DB) -> list[schemas.TripSummary]:
+        rows = db.execute(select(Trip, TripMember.role).join(TripMember, TripMember.trip_id == Trip.id)
+                          .where(TripMember.user_id == user.id).order_by(Trip.archived, Trip.start_date.desc(), Trip.id))
+        return [trips.summary(db, trip, role) for trip, role in rows]
+
+    @app.post("/api/v1/trips", status_code=201)
+    def create(data: schemas.TripInput, user: Actor, db: DB) -> schemas.TripView:
+        return finish(db, trips.create_trip(db, user.id, data), "owner")
+
+    @app.post("/api/v1/trips/sample", status_code=201)
+    def copy_sample(user: Actor, db: DB) -> schemas.TripView:
+        return finish(db, trips.seed_trip(db, user.id), "owner")
+
+    @app.get("/api/v1/trips/{trip_id}")
+    def get_trip(trip_id: str, user: Actor, db: DB) -> schemas.TripView:
+        return trips.detail(db, *trips.trip_access(db, trip_id, user.id))
+
+    @app.get("/api/v1/trips/{trip_id}/state")
+    def trip_state(trip_id: str, user: Actor, db: DB) -> sharing_contracts.TripState:
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        return sharing_contracts.TripState(revision=trip.revision, role=role)
+
+    @app.get("/api/v1/trips/{trip_id}/collaboration")
+    def trip_collaboration(trip_id: str, user: Actor, db: DB) -> sharing_contracts.CollaborationView:
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        sharing.require_owner(role)
+        return sharing.collaboration(db, trip)
+
+    @app.post("/api/v1/trips/{trip_id}/invitations", status_code=201)
+    def create_invitation(trip_id: str, data: sharing_contracts.InviteCreate, user: Actor,
+                          db: DB) -> sharing_contracts.CreatedInvitation:
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        sharing.require_owner(role)
+        return sharing.make_invite(db, trip, user.id, data.role)
+
+    @app.delete("/api/v1/trips/{trip_id}/invitations/{invite_id}", status_code=204)
+    def revoke_invitation(trip_id: str, invite_id: str, user: Actor, db: DB):
+        _, role = trips.trip_access(db, trip_id, user.id)
+        sharing.require_owner(role)
+        sharing.revoke_invite(db, trip_id, user.id, invite_id)
+
+    @app.post("/api/v1/invitations/inspect")
+    def inspect_invitation(data: sharing_contracts.LinkToken, db: DB) -> sharing_contracts.InvitationPreview:
+        return sharing.invite_preview(db, data.token)
+
+    @app.post("/api/v1/invitations/redeem")
+    def accept_invitation(data: sharing_contracts.LinkToken, user: Actor, db: DB) -> sharing_contracts.JoinedTrip:
+        return sharing_contracts.JoinedTrip(trip_id=sharing.redeem(db, data.token, user))
+
+    @app.put("/api/v1/trips/{trip_id}/members/{member_id}")
+    def update_member(trip_id: str, member_id: str, data: sharing_contracts.RoleChange, user: Actor,
+                      db: DB) -> sharing_contracts.CollaborationView:
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        sharing.require_owner(role)
+        return sharing.change_member(db, trip, user.id, member_id, data.revision, data.role)
+
+    @app.delete("/api/v1/trips/{trip_id}/members/{member_id}")
+    def remove_member(trip_id: str, member_id: str, data: schemas.Revision, user: Actor,
+                      db: DB) -> sharing_contracts.CollaborationView:
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        sharing.require_owner(role)
+        return sharing.change_member(db, trip, user.id, member_id, data.revision, None)
+
+    @app.post("/api/v1/trips/{trip_id}/share", status_code=201)
+    def publish_itinerary(trip_id: str, data: schemas.Revision, user: Actor, db: DB) -> sharing_contracts.CreatedShare:
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        sharing.require_owner(role)
+        return sharing.publish(db, trip, user.id, data.revision)
+
+    @app.delete("/api/v1/trips/{trip_id}/share", status_code=204)
+    def remove_share(trip_id: str, user: Actor, db: DB):
+        _, role = trips.trip_access(db, trip_id, user.id)
+        sharing.require_owner(role)
+        sharing.active_trip_lock(db, trip_id, user.id, owner_only=True)
+        sharing.revoke_share(db, trip_id)
+        db.commit()
+
+    @app.post("/api/v1/shared-itinerary")
+    def read_shared_itinerary(data: sharing_contracts.LinkToken, db: DB) -> sharing_contracts.PublicItinerary:
+        return sharing.public_itinerary(db, data.token)
+
+    @app.get("/api/v1/trips/{trip_id}/feasibility")
+    def check_trip(trip_id: str, user: Actor, db: DB) -> Result:
+        trip, _ = trips.trip_access(db, trip_id, user.id)
+        plan = evidence.snapshot(db, trip)
+        return validate(plan.stops, plan.zone, **plan.options())
+
+    @app.put("/api/v1/trips/{trip_id}/planning-limits")
+    def update_limits(trip_id: str, data: schemas.PlanningLimits, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        trips.bump(db, trip, data.revision, user.id, "planning.limits_updated")
+        trip.daily_limit_minutes = data.daily_limit_minutes
+        trip.preferred_daily_minutes = data.preferred_daily_minutes
+        return finish(db, trip, role)
+
+    @app.get("/api/v1/trips/{trip_id}/evidence/{day}")
+    def day_evidence(trip_id: str, day: date, user: Actor, db: DB) -> schemas.EvidenceView:
+        trip, _ = trips.trip_access(db, trip_id, user.id)
+        trips.require_day(db, trip_id, day)
+        return evidence.for_day(db, trip, day)
+
+    @app.put("/api/v1/trips/{trip_id}/evidence/{day}/hours/{activity_id}")
+    def save_hours(trip_id: str, day: date, activity_id: str, data: schemas.HoursInput,
+                   user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        trips.bump(db, trip, data.revision, user.id, "planning.hours_saved")
+        evidence.ensure_on_day(db, trip_id, day, activity_id)
+        zone = ZoneInfo(trip.timezone)
+        if data.opens_at is not None and any(unique_instant(day, value, zone) is None
+                                             for value in (data.opens_at, data.closes_at)):
+            raise HTTPException(422, "Choose opening hours outside the clock change.")
+        evidence.upsert(db, HoursEstimate, trip_id, day, data.source, {"activity_id": activity_id},
+                        {"opens_at": data.opens_at, "closes_at": data.closes_at, "timezone": trip.timezone})
+        return finish(db, trip, role)
+
+    @app.put("/api/v1/trips/{trip_id}/evidence/{day}/transit/{from_id}/{to_id}")
+    def save_transit(trip_id: str, day: date, from_id: str, to_id: str, data: schemas.TransitInput,
+                     user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        trips.bump(db, trip, data.revision, user.id, "planning.transit_saved")
+        if from_id == to_id:
+            raise HTTPException(422, "Choose two different activities.")
+        evidence.ensure_on_day(db, trip_id, day, from_id, to_id)
+        evidence.upsert(db, TransitEstimate, trip_id, day, data.source, {"from_id": from_id, "to_id": to_id},
+                        {"minutes": data.minutes})
+        return finish(db, trip, role)
+
+    @app.delete("/api/v1/trips/{trip_id}/evidence/{day}/hours/{activity_id}")
+    def delete_hours(trip_id: str, day: date, activity_id: str, data: schemas.Revision,
+                     user: Actor, db: DB) -> schemas.TripView:
+        return delete_estimate(db, trip_id, day, HoursEstimate, {"activity_id": activity_id}, data, user)
+
+    @app.delete("/api/v1/trips/{trip_id}/evidence/{day}/transit/{from_id}/{to_id}")
+    def delete_transit(trip_id: str, day: date, from_id: str, to_id: str, data: schemas.Revision,
+                       user: Actor, db: DB) -> schemas.TripView:
+        return delete_estimate(db, trip_id, day, TransitEstimate, {"from_id": from_id, "to_id": to_id}, data, user)
+
+    def delete_estimate(db: Session, trip_id: str, day: date, model, keys: dict, data: schemas.Revision, user: User):
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        trips.bump(db, trip, data.revision, user.id, "planning.estimate_removed")
+        row = db.get(model, dict(trip_id=trip_id, day=day, **keys))
+        if row is None:
+            raise HTTPException(404, "Estimate not found.")
+        db.delete(row)
+        return finish(db, trip, role)
+
+    @app.post("/api/v1/trips/{trip_id}/planning-runs", status_code=202)
+    def start_planning(trip_id: str, data: PlanningRequest, user: Actor, db: DB) -> PlanningRunView:
+        trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
+        row = planning_runs.create(db, trip, user.id, data)
+        worker_wake.set()
+        planner_worker.notify(redis)
+        return planning_runs.view(db, row)
+
+    @app.get("/api/v1/trips/{trip_id}/planning-runs")
+    def planning_history(trip_id: str, user: Actor, db: DB) -> list[PlanningRunView]:
+        trips.trip_access(db, trip_id, user.id)
+        return planning_runs.history(db, trip_id, user.id)
+
+    @app.get("/api/v1/trips/{trip_id}/planning-runs/{run_id}")
+    def get_planning_run(trip_id: str, run_id: str, user: Actor, db: DB) -> PlanningRunView:
+        trips.trip_access(db, trip_id, user.id)
+        return planning_runs.view(db, planning_runs.get_owned(db, trip_id, user.id, run_id))
+
+    @app.post("/api/v1/trips/{trip_id}/planning-runs/{run_id}/cancel")
+    def cancel_planning(trip_id: str, run_id: str, user: Actor, db: DB) -> PlanningRunView:
+        trips.trip_access(db, trip_id, user.id)
+        return planning_runs.cancel(db, planning_runs.get_owned(db, trip_id, user.id, run_id))
+
+    @app.post("/api/v1/trips/{trip_id}/schedule-proposals")
+    def preview_schedule(trip_id: str, data: schemas.SchedulePreview, user: Actor, db: DB) -> schemas.ScheduleProposal:
+        trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
+        if trip.archived or trip.revision != data.revision:
+            raise HTTPException(409, "Trip changed or is archived. Reload before previewing.")
+        view, row = proposals.draft(db, trip, user.id, data.route_day)
+        if row is not None:
+            db.add(row)
+            db.flush()
+            view.id = row.id
+            db.commit()
+        return view
+
+    @app.post("/api/v1/trips/{trip_id}/schedule-proposals/{proposal_id}/apply")
+    def approve_schedule(trip_id: str, proposal_id: str, data: schemas.Revision,
+                         user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        proposals.apply(db, trip, user.id, proposal_id, data.revision)
+        return finish(db, trip, role)
+
+    @app.put("/api/v1/trips/{trip_id}")
+    def edit_trip(trip_id: str, data: schemas.TripUpdate, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        trips.bump(db, trip, data.revision, user.id, "trip.updated")
+        if data.timezone != trip.timezone and db.scalar(select(Activity.id).where(
+            Activity.trip_id == trip_id, Activity.locked.is_(True)
+        ).limit(1)):
+            raise HTTPException(409, "Unlock scheduled activities before changing the trip timezone.")
+        trips.update_calendar(db, trip, data)
+        for key in ("name", "start_date", "end_date", "timezone"):
+            setattr(trip, key, getattr(data, key))
+        return finish(db, trip, role)
+
+    @app.post("/api/v1/trips/{trip_id}/archive")
+    def archive(trip_id: str, data: schemas.Revision, user: Actor, db: DB, archived: bool = True) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        if role != "owner":
+            raise HTTPException(403, "Owner access is required.")
+        trips.bump(db, trip, data.revision, user.id, "trip.archived" if archived else "trip.restored",
+                   allow_archived=True, owner_only=True)
+        trip.archived = archived
+        if archived:
+            sharing.on_archive(db, trip_id)
+        return finish(db, trip, role)
+
+    @app.post("/api/v1/trips/{trip_id}/activities", status_code=201)
+    def add_activity(trip_id: str, data: schemas.ActivityCreate, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        trips.bump(db, trip, data.revision, user.id, "activity.created")
+        trips.require_day(db, trip_id, data.day)
+        if data.sample_id is not None:
+            entry = CATALOG.get(data.sample_id)
+            if entry is None:
+                raise HTTPException(404, "Sample place not found.")
+            place = trips.save_place(db, trip_id, entry.model_dump(exclude={"id", "duration_minutes"}), "sample")
+        else:
+            place = trips.save_place(db, trip_id, data.place.model_dump(), "manual")
+        existing = trips.activity_rows(db, trip_id, data.day)
+        db.add(Activity(trip_id=trip_id, place_id=place.id, position=len(existing),
+                        **data.model_dump(exclude={"sample_id", "place", "revision"})))
+        return finish(db, trip, role)
+
+    @app.put("/api/v1/trips/{trip_id}/activities/{activity_id}")
+    def edit_activity(trip_id: str, activity_id: str, data: schemas.ActivityUpdate,
+                      user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        trips.bump(db, trip, data.revision, user.id, "activity.updated")
+        activity = trips.get_activity(db, trip_id, activity_id)
+        if activity.locked and (activity.start_time != data.start_time or activity.duration_minutes != data.duration_minutes):
+            raise HTTPException(409, "Unlock this activity before changing its schedule.")
+        for key, value in data.model_dump(exclude={"revision"}).items():
+            setattr(activity, key, value)
+        return finish(db, trip, role)
+
+    @app.post("/api/v1/trips/{trip_id}/activities/{activity_id}/move")
+    def move(trip_id: str, activity_id: str, data: schemas.MoveActivity, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        trips.bump(db, trip, data.revision, user.id, "activity.moved")
+        activity = trips.get_activity(db, trip_id, activity_id)
+        if activity.locked and activity.day != data.day:
+            raise HTTPException(409, "Unlock this activity before moving it to another day.")
+        trips.require_day(db, trip_id, data.day)
+        old_day = activity.day
+        target = [row for row in trips.activity_rows(db, trip_id, data.day) if row.id != activity_id]
+        if data.position > len(target):
+            raise HTTPException(422, "Choose a valid position in the destination day.")
+        if old_day != data.day:
+            for index, row in enumerate(row for row in trips.activity_rows(db, trip_id, old_day) if row.id != activity_id):
+                row.position = index
+        activity.day = data.day
+        target.insert(data.position, activity)
+        for index, row in enumerate(target):
+            row.position = index
+        return finish(db, trip, role)
+
+    @app.delete("/api/v1/trips/{trip_id}/activities/{activity_id}")
+    def remove(trip_id: str, activity_id: str, data: schemas.Revision, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        trips.bump(db, trip, data.revision, user.id, "activity.deleted")
+        activity = trips.get_activity(db, trip_id, activity_id)
+        if activity.locked:
+            raise HTTPException(409, "Unlock this activity before removing it.")
+        place = db.get(Place, activity.place_id)
+        day = activity.day
+        db.delete(activity)
+        db.flush()
+        db.delete(place)
+        for index, row in enumerate(trips.activity_rows(db, trip_id, day)):
+            row.position = index
+        return finish(db, trip, role)
+
+    return app
+
+
+app = create_app()

@@ -1,0 +1,212 @@
+from datetime import date as calendar_date, datetime, time
+from uuid import uuid4
+
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, String, UniqueConstraint, text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def new_id() -> str:
+    return str(uuid4())
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    email: Mapped[str | None] = mapped_column(String(320), unique=True)
+    password_hash: Mapped[str | None] = mapped_column(String(512))
+
+
+class LoginSession(Base):
+    __tablename__ = "login_sessions"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(index=True)
+
+
+class Trip(Base):
+    __tablename__ = "trips"
+    __table_args__ = (CheckConstraint("end_date >= start_date"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(120))
+    start_date: Mapped[calendar_date]
+    end_date: Mapped[calendar_date]
+    timezone: Mapped[str] = mapped_column(String(80))
+    revision: Mapped[int] = mapped_column(default=1)
+    sample: Mapped[bool] = mapped_column(default=False)
+    archived: Mapped[bool] = mapped_column(default=False)
+    daily_limit_minutes: Mapped[int | None]
+    preferred_daily_minutes: Mapped[int | None]
+
+
+class TripMember(Base):
+    __tablename__ = "trip_members"
+    __table_args__ = (CheckConstraint("role in ('owner', 'editor', 'viewer')"),)
+    trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    role: Mapped[str] = mapped_column(String(10))
+
+
+class TripInvitation(Base):
+    __tablename__ = "trip_invitations"
+    __table_args__ = (CheckConstraint("role IN ('editor', 'viewer')"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    role: Mapped[str] = mapped_column(String(10))
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    revoked_at: Mapped[datetime | None]
+    used_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    used_at: Mapped[datetime | None]
+
+
+class ShareGrant(Base):
+    __tablename__ = "share_grants"
+    trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    published_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    published_at: Mapped[datetime]
+    snapshot: Mapped[dict] = mapped_column(JSON)
+
+
+class Destination(Base):
+    __tablename__ = "destinations"
+    trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"), primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+
+
+class TripDay(Base):
+    __tablename__ = "trip_days"
+    trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"), primary_key=True)
+    date: Mapped[calendar_date] = mapped_column(primary_key=True)
+
+
+class Place(Base):
+    __tablename__ = "places"
+    __table_args__ = (
+        UniqueConstraint("trip_id", "id"),
+        CheckConstraint("(latitude IS NULL AND longitude IS NULL) OR "
+                        "(latitude IS NOT NULL AND longitude IS NOT NULL AND "
+                        "latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180)"),
+        CheckConstraint("source in ('sample', 'manual')"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    category: Mapped[str] = mapped_column(String(30))
+    latitude: Mapped[float | None]
+    longitude: Mapped[float | None]
+    source: Mapped[str] = mapped_column(String(16))
+    recorded_at: Mapped[datetime]
+
+
+class Activity(Base):
+    __tablename__ = "activities"
+
+
+    __table_args__ = (
+        ForeignKeyConstraint(["trip_id", "day"], ["trip_days.trip_id", "trip_days.date"]),
+        ForeignKeyConstraint(["trip_id", "place_id"], ["places.trip_id", "places.id"]),
+        CheckConstraint("duration_minutes BETWEEN 1 AND 1440"),
+        CheckConstraint("position >= 0"),
+        CheckConstraint("NOT locked OR start_time IS NOT NULL"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    trip_id: Mapped[str] = mapped_column(String(36), index=True)
+    place_id: Mapped[str] = mapped_column(String(36))
+    day: Mapped[calendar_date]
+    position: Mapped[int]
+    duration_minutes: Mapped[int]
+    start_time: Mapped[time | None]
+    locked: Mapped[bool] = mapped_column(default=False)
+    notes: Mapped[str] = mapped_column(String(2000), default="")
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+    trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id"), primary_key=True)
+    revision: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(40))
+    recorded_at: Mapped[datetime]
+
+
+class PlanProposal(Base):
+    __tablename__ = "plan_proposals"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id"), index=True)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    base_revision: Mapped[int]
+    changes: Mapped[list[dict]] = mapped_column(JSON)
+    recorded_at: Mapped[datetime]
+    applied_revision: Mapped[int | None]
+    applied_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    route_day: Mapped[calendar_date | None]
+    repair_day: Mapped[calendar_date | None]
+
+
+class PlanningRun(Base):
+    __tablename__ = "planning_runs"
+    __table_args__ = (
+        CheckConstraint("state IN ('queued', 'running', 'review', 'complete', 'needs_input', 'cancelled', 'stale', 'failed')"),
+        Index("ix_planning_runs_queue", "state", "created_at"),
+        Index("ix_planning_runs_history", "trip_id", "actor_id", "created_at"),
+        Index("uq_planning_runs_active_trip", "trip_id", unique=True,
+              postgresql_where=text("state IN ('queued', 'running')"),
+              sqlite_where=text("state IN ('queued', 'running')")),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"))
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    base_revision: Mapped[int]
+    prompt: Mapped[str] = mapped_column(String(400))
+    day: Mapped[calendar_date | None]
+    state: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+    attempts: Mapped[int] = mapped_column(default=0)
+    lease_until: Mapped[datetime | None]
+    claim_token: Mapped[str | None] = mapped_column(String(36))
+    proposal_id: Mapped[str | None] = mapped_column(ForeignKey("plan_proposals.id"))
+    output: Mapped[dict | None] = mapped_column(JSON)
+
+
+class HoursEstimate(Base):
+    __tablename__ = "hours_estimates"
+    __table_args__ = (
+        ForeignKeyConstraint(["trip_id", "day"], ["trip_days.trip_id", "trip_days.date"], ondelete="CASCADE"),
+        CheckConstraint("(opens_at IS NULL AND closes_at IS NULL) OR "
+                        "(opens_at IS NOT NULL AND closes_at IS NOT NULL AND opens_at < closes_at)"),
+    )
+    trip_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    day: Mapped[calendar_date] = mapped_column(primary_key=True)
+    activity_id: Mapped[str] = mapped_column(ForeignKey("activities.id", ondelete="CASCADE"), primary_key=True, index=True)
+    timezone: Mapped[str] = mapped_column(String(80))
+    opens_at: Mapped[time | None]
+    closes_at: Mapped[time | None]
+    source: Mapped[str] = mapped_column(String(120))
+    recorded_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+
+
+class TransitEstimate(Base):
+    __tablename__ = "transit_estimates"
+    __table_args__ = (
+        ForeignKeyConstraint(["trip_id", "day"], ["trip_days.trip_id", "trip_days.date"], ondelete="CASCADE"),
+        CheckConstraint("from_id <> to_id"),
+        CheckConstraint("minutes BETWEEN 0 AND 1440"),
+    )
+    trip_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    day: Mapped[calendar_date] = mapped_column(primary_key=True)
+    from_id: Mapped[str] = mapped_column(ForeignKey("activities.id", ondelete="CASCADE"), primary_key=True, index=True)
+    to_id: Mapped[str] = mapped_column(ForeignKey("activities.id", ondelete="CASCADE"), primary_key=True, index=True)
+    minutes: Mapped[int]
+    source: Mapped[str] = mapped_column(String(120))
+    recorded_at: Mapped[datetime]
+    expires_at: Mapped[datetime]

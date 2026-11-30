@@ -1,0 +1,96 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { categories, type Activity, type ActivityDetails, type PlaceInput, type SamplePlace, type TripInput } from "./types";
+
+export function Dialog({ title, children, onClose, busy }: { title: string; children: ReactNode; onClose: () => void; busy: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
+    <header><h2 id="dialog-title">{title}</h2><button type="button" className="icon-button" aria-label="Close dialog" onClick={onClose} disabled={busy}><X size={20} /></button></header>
+    {children}
+  </dialog>;
+}
+
+export function TripForm({ trip, onSave, busy }: { trip?: TripInput; onSave: (value: TripInput) => void; busy: boolean }) {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    onSave({
+      name: String(data.get("name")), destinations: String(data.get("destinations")).split("\n").map(name => name.trim()).filter(Boolean),
+      start_date: String(data.get("start")), end_date: String(data.get("end")), timezone: String(data.get("timezone")).trim(),
+    });
+  }
+  return <form onSubmit={submit}>
+    <label>Trip name<input name="name" defaultValue={trip?.name} required maxLength={120} autoFocus /></label>
+    <label>Destinations<textarea name="destinations" defaultValue={trip?.destinations.join("\n")} placeholder="One destination per line" required rows={2} /></label>
+    <div className="form-pair">
+      <label>Start date<input type="date" name="start" defaultValue={trip?.start_date} required /></label>
+      <label>End date<input type="date" name="end" defaultValue={trip?.end_date} required /></label>
+    </div>
+    <label>Trip timezone<input name="timezone" defaultValue={trip?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone}
+      maxLength={80} required placeholder="Asia/Shanghai" /></label>
+    <button className="button primary form-submit" disabled={busy}>{trip ? "Save trip details" : "Create trip"}</button>
+  </form>;
+}
+
+export type NewActivity = ActivityDetails & ({ place: PlaceInput } | { sample_id: string });
+
+export function ActivityForm({ activity, catalog, onAdd, onEdit, busy }: {
+  activity?: Activity; catalog: SamplePlace[]; onAdd: (value: NewActivity) => void;
+  onEdit: (value: ActivityDetails) => void; busy: boolean;
+}) {
+  const [sampleId, setSampleId] = useState("");
+  const [duration, setDuration] = useState(activity?.duration_minutes ?? 60);
+  const [start, setStart] = useState(activity?.start_time?.slice(0, 5) || "");
+  const [locked, setLocked] = useState(activity?.locked ?? false);
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const details = { duration_minutes: duration, start_time: start || null, locked, notes: String(data.get("notes") || "") };
+    if (activity) onEdit(details);
+    else if (sampleId) onAdd({ ...details, sample_id: sampleId });
+    else onAdd({ ...details, place: {
+      name: String(data.get("place")), category: data.get("category") as PlaceInput["category"],
+      latitude: data.get("latitude") ? Number(data.get("latitude")) : null,
+      longitude: data.get("longitude") ? Number(data.get("longitude")) : null,
+    } });
+  }
+  return <form onSubmit={submit}>
+    {activity ? <p className="form-description">{activity.place.name}</p> : <>
+      <label>Place source<select value={sampleId} onChange={event => {
+        setSampleId(event.target.value);
+        setDuration(catalog.find(place => place.id === event.target.value)?.duration_minutes ?? 60);
+      }}>
+        <option value="">Enter a place manually</option>
+        {catalog.map(place => <option value={place.id} key={place.id}>{place.name} (sample)</option>)}
+      </select></label>
+      {!sampleId && <>
+        <div className="form-pair">
+          <label>Place name<input name="place" required maxLength={120} /></label>
+          <label>Category<select name="category" defaultValue="Other">{categories.map(category => <option key={category}>{category}</option>)}</select></label>
+        </div>
+        <div className="form-pair">
+          <label>Latitude <small>optional</small><input type="number" step="any" min="-90" max="90" name="latitude" /></label>
+          <label>Longitude <small>optional</small><input type="number" step="any" min="-180" max="180" name="longitude" /></label>
+        </div>
+      </>}
+    </>}
+    <div className="form-pair">
+      <label>Duration (minutes)<input type="number" value={duration || ""} onChange={event => setDuration(Number(event.target.value))}
+        min="1" max="1440" required disabled={activity?.locked} /></label>
+      <label>Start time <small>optional</small><input type="time" value={start} onChange={event => {
+        setStart(event.target.value);
+        if (!event.target.value) setLocked(false);
+      }} required={locked} disabled={activity?.locked} /></label>
+    </div>
+    <label className="checkbox"><input type="checkbox" checked={locked} disabled={!start} onChange={event => setLocked(event.target.checked)} /> Lock the scheduled start</label>
+    <label>Notes<textarea name="notes" defaultValue={activity?.notes} maxLength={2000} rows={2} /></label>
+    <button className="button primary form-submit" disabled={busy}>{activity ? "Save activity" : "Add activity"}</button>
+  </form>;
+}

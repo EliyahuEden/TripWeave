@@ -1,0 +1,141 @@
+export const categories = ["Sightseeing", "Food", "Nature", "Culture", "Stay", "Other"] as const;
+export type Category = typeof categories[number];
+
+export type TripInput = {
+  name: string;
+  destinations: string[];
+  start_date: string;
+  end_date: string;
+  timezone: string;
+};
+
+export type TripSummary = TripInput & {
+  id: string;
+  revision: number;
+  sample: boolean;
+  archived: boolean;
+  role: "owner" | "editor" | "viewer";
+  daily_limit_minutes: number | null;
+  preferred_daily_minutes: number | null;
+};
+
+export type PlaceInput = {
+  name: string;
+  category: Category;
+  latitude: number | null;
+  longitude: number | null;
+};
+
+export type Place = PlaceInput & {
+  source: "sample" | "manual";
+  hours_status: "unknown" | "estimated" | "stale";
+  recorded_at: string | null;
+};
+
+export type SamplePlace = PlaceInput & { id: string; duration_minutes: number };
+
+export type ActivityDetails = {
+  duration_minutes: number;
+  start_time: string | null;
+  locked: boolean;
+  notes: string;
+};
+
+export type Activity = ActivityDetails & {
+  id: string;
+  day: string;
+  position: number;
+  place: Place;
+};
+
+export type Trip = TripSummary & {
+  activities: Activity[];
+  travel_time_status: "unknown" | "estimated" | "partially_estimated" | "stale";
+};
+
+export type Identity = { email: string | null };
+
+export type Feasibility = {
+  status: "feasible" | "infeasible" | "partially_verified";
+  diagnostics: { code: string; severity: "conflict" | "uncertain" | "preference";
+    day: string | null; activity_ids: string[] }[];
+};
+
+type Estimate = { source: string; status: "estimated" | "stale"; recorded_at: string; expires_at: string };
+export type PlanningEvidence = {
+  hours: (Estimate & { activity_id: string; opens_at: string | null; closes_at: string | null })[];
+  transit: (Estimate & { from_id: string; to_id: string; minutes: number })[];
+};
+
+export type ScheduleProposal = {
+  id: string | null;
+  revision: number;
+  result: Feasibility;
+  route: { day: string; before_minutes: number; after_minutes: number; estimated: boolean } | null;
+  unavailable: "missing_travel" | "missing_starts" | "route_too_large" | "no_improvement" | null;
+  changes: { activity_id: string; old_start_time: string | null; start_time: string | null;
+    old_position: number; position: number }[];
+};
+
+export type PlanningRun = {
+  id: string;
+  state: "queued" | "running" | "review" | "complete" | "needs_input" | "cancelled" | "stale" | "failed";
+  revision: number;
+  prompt: string;
+  day: string | null;
+  created_at: string;
+  updated_at: string;
+  interpreter: "local-rules-v1";
+  applied_revision: number | null;
+  output: {
+    intent: { version: 1; action: "check" | "repair" | "route"; day: string | null } | null;
+    check: Feasibility | null;
+    proposal: ScheduleProposal | null;
+    message: string | null;
+    trace: {
+      tool: "interpret_request" | "load_trip_evidence" | "check_schedule" | "repair_schedule" | "compare_route";
+      outcome: "ok" | "needs_input" | "unavailable" | "proposal_ready" | "failed";
+      elapsed_ms: number;
+    }[];
+  } | null;
+};
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export async function request<T>(path: string, method = "GET", payload?: object): Promise<T> {
+  const response = await fetch("/api/v1" + path, {
+    method,
+    ...(payload ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}),
+  });
+  if (response.status === 204) return undefined as T;
+  const body = await response.json();
+  if (!response.ok) {
+    const detail = typeof body.detail === "string" ? body.detail :
+      body.detail?.map((issue: { msg: string }) => issue.msg.replace(/^Value error, /, "")).join(" ");
+    throw new ApiError(response.status, detail || "The request could not be completed.");
+  }
+  return body;
+}
+
+export function tripDays(trip: Pick<TripInput, "start_date" | "end_date">): string[] {
+  const day = new Date(trip.start_date + "T00:00:00Z");
+  const end = new Date(trip.end_date + "T00:00:00Z");
+  const dates = [];
+  for (; day <= end; day.setUTCDate(day.getUTCDate() + 1)) dates.push(day.toISOString().slice(0, 10));
+  return dates;
+}
+
+export function dateLabel(value: string, options: Intl.DateTimeFormatOptions) {
+  return new Intl.DateTimeFormat("en", { ...options, timeZone: "UTC" }).format(new Date(value + "T00:00:00Z"));
+}
+
+export function dateRange(trip: Pick<TripInput, "start_date" | "end_date">) {
+  return trip.start_date === trip.end_date
+    ? dateLabel(trip.start_date, { month: "short", day: "numeric", year: "numeric" })
+    : new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+        .formatRange(new Date(trip.start_date + "T00:00:00Z"), new Date(trip.end_date + "T00:00:00Z"));
+}
