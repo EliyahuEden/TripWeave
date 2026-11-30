@@ -48,6 +48,7 @@ class Rules:
     daily_limit_minutes: int | None = None
     preferred_daily_minutes: int | None = None
     allowed_dates: frozenset[date] | None = None
+    commitments: tuple[OpeningWindow, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,9 @@ def validate(
     for lock in locks:
         if by_id.get(lock.id) != lock:
             diagnostics.append(Diagnostic("locked_activity_changed", "conflict", lock.day, (lock.id,)))
+    if any(window.end > next_window.start for window, next_window in
+           zip(rules.commitments, rules.commitments[1:])):
+        diagnostics.append(Diagnostic("fixed_commitments_overlap", "conflict"))
     if not stops:
         diagnostics.append(Diagnostic("empty_itinerary", "uncertain"))
     for stop in stops:
@@ -120,6 +124,8 @@ def validate(
                 continue
             end = start + timedelta(minutes=stop.duration_minutes)
             intervals[stop.id] = (start, end)
+            if any(start < window.end and end > window.start for window in rules.commitments):
+                diagnostics.append(Diagnostic("overlaps_fixed_commitment", "conflict", day, ids))
             if (end - timedelta(microseconds=1)).astimezone(zone).date() != day:
                 diagnostics.append(Diagnostic("activity_past_day_end", "conflict", day, ids))
             opening = openings.get((stop.place_id, day))

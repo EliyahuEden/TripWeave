@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import evidence, trips
+from . import evidence, itinerary_import, starter, trips
 from .feasibility import Stop, validate
 from .generator import Pace, build_schedule
 from .models import PlanProposal, Trip
@@ -35,17 +35,18 @@ def draft(
         candidate, remaining = build_schedule(plan, build_day, build_pace)
     elif route_day is None:
         if repair_day is None:
-            candidate = propose_schedule(plan.stops, plan.locks, plan.zone)
+            candidate = propose_schedule(plan.stops, plan.locks, plan.zone, plan.rules.commitments)
         else:
             targeted = tuple(stop for stop in plan.stops if stop.day == repair_day)
-            repaired = propose_schedule(targeted, plan.locks, plan.zone)
+            repaired = propose_schedule(targeted, plan.locks, plan.zone, plan.rules.commitments)
             candidate = tuple(stop for stop in plan.stops if stop.day < repair_day) + repaired + tuple(
                 stop for stop in plan.stops if stop.day > repair_day)
     else:
         if route_day not in plan.rules.allowed_dates:
             raise HTTPException(422, "Choose a day within the trip dates.")
         optimized = optimize_day(tuple(stop for stop in plan.stops if stop.day == route_day),
-                                 plan.locks, plan.zone, at=plan.at, openings=plan.openings, travel=plan.travel)
+                                 plan.locks, plan.zone, at=plan.at, openings=plan.openings, travel=plan.travel,
+                                 commitments=plan.rules.commitments)
         candidate = tuple(stop for stop in plan.stops if stop.day < route_day) + optimized.stops + tuple(
             stop for stop in plan.stops if stop.day > route_day)
         unavailable = optimized.unavailable
@@ -84,6 +85,16 @@ def apply(db: Session, trip: Trip, actor_id: str, proposal_id: str, expected_rev
         raise HTTPException(404, "Schedule proposal not found.")
     if row.base_revision != expected_revision or trip.revision != expected_revision or row.applied_revision is not None:
         raise HTTPException(409, "This proposal is no longer current. Preview changes again.")
+    if row.starter is not None:
+        starter.apply(db, trip, actor_id, row, expected_revision)
+        row.applied_revision = trip.revision
+        row.applied_by = actor_id
+        return
+    if row.import_rows is not None:
+        itinerary_import.apply(db, trip, actor_id, row, expected_revision)
+        row.applied_revision = trip.revision
+        row.applied_by = actor_id
+        return
     checked = draft(db, trip, actor_id, row.route_day, repair_day=row.repair_day,
                     build_day=row.build_day, build_pace=row.build_pace)
     if checked.proposal is None or checked.proposal.changes != row.changes:
@@ -104,6 +115,10 @@ def undo(db: Session, trip: Trip, actor_id: str, proposal_id: str, expected_revi
     if row.applied_revision != expected_revision or row.reverted_revision is not None:
         raise HTTPException(409, "Only the most recent applied proposal can be undone.")
     trips.bump(db, trip, expected_revision, actor_id, "proposal.undone")
+    if row.starter is not None:
+        starter.undo(db, trip, actor_id, row)
+    if row.import_rows is not None:
+        itinerary_import.undo(db, trip, actor_id, row)
     for item in row.changes:
         change = ScheduleChange.model_validate(item)
         activity = trips.get_activity(db, trip.id, change.activity_id)

@@ -89,20 +89,24 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
     return () => { listening = false; window.clearTimeout(timer); };
   }, [activeId, path]);
 
-  async function send(event: FormEvent<HTMLFormElement>) {
+  function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!prompt.trim() || pending || activeId) return;
+    void start(prompt, true);
+  }
+
+  async function start(text: string, clearDraft: boolean) {
+    if (!text.trim() || pending || busy || activeId) return;
     setPending(true);
     setError("");
     try {
-      const body = { prompt: prompt.trim(), day, revision: trip.revision, research };
+      const body = { prompt: text.trim(), day, revision: trip.revision, research };
       const payload = JSON.stringify(body);
       if (retry.current?.payload !== payload) retry.current = { payload, key: crypto.randomUUID() };
       const run = await request<PlanningRun>(path, "POST", { ...body, request_key: retry.current.key });
       retry.current = null;
       remember(run);
       setSelectedId(run.id);
-      setPrompt("");
+      if (clearDraft) setPrompt("");
       setResearch(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not start the planning run.");
@@ -146,6 +150,10 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
             Allow external planning assistance when available
           </label>
           <small>External services may receive your request and public places from a starter trip. Avoid private details in your request.</small>
+          <button type="button" className="button secondary" disabled={!research || busy || pending || Boolean(activeId)}
+            onClick={() => void start("Check the schedule for this day", false)}>
+            Check selected day with sources
+          </button>
           <div className="planning-submit">
             <span>Planning day · {dateLabel(day, { month: "short", day: "numeric" })} selected</span>
             <button className="button primary" disabled={busy || pending || Boolean(activeId) || !prompt.trim()}>
@@ -179,6 +187,22 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
             {proposal && <p>Advisory check of the draft</p>}
             <ScheduleResult result={output.check} activities={trip.activities} />
           </>}
+          {output?.evidence_review && <section className="evidence-coverage" aria-labelledby="evidence-coverage-title">
+            <h4 id="evidence-coverage-title">Evidence coverage</h4>
+            <p>Checked {new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(output.evidence_review.checked_at))}.</p>
+            {stale && <p>The itinerary changed after this check. Run it again for current coverage.</p>}
+            {output.evidence_review.rows.length ? <ul>{output.evidence_review.rows.map(row => {
+              const places = row.activity_ids.map(id => trip.activities.find(activity => activity.id === id)?.place.name ?? "Removed activity");
+              const type = row.kind === "opening_hours" ? "Opening hours" : row.source === "google_maps" ? "Walking time" : "Travel time";
+              const source = row.source === "google_maps" ? "Google Maps Platform" : row.source === "saved_estimate" ? "Saved trip evidence" : "No usable source";
+              return <li key={row.kind + row.day + row.activity_ids.join(":")}>
+                <strong>{places.join(" to ")}</strong>
+                <span>{type} · {dateLabel(row.day, dayLong)}</span>
+                <span>{row.confidence === "unknown" ? "Unknown" : row.confidence === "estimated" ? "Estimated" : "Verified"} · {source}</span>
+              </li>;
+            })}</ul> : <p>No scheduled-day places to check.</p>}
+            {output.evidence_review.truncated && <p>Showing the first 80 evidence entries.</p>}
+          </section>}
           {proposal && <ScheduleProposalDetails proposal={proposal} activities={trip.activities} />}
           {proposal?.id && stale && <p className="message">The itinerary changed. Run the planner again for a current preview.</p>}
           {proposal?.id && !selected.applied_revision && !stale &&

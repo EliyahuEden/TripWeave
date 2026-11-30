@@ -1,7 +1,7 @@
 from datetime import date as calendar_date, datetime, time
 from uuid import uuid4
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, String, UniqueConstraint, text
+from sqlalchemy import JSON, BigInteger, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, String, UniqueConstraint, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -19,6 +19,22 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(320), unique=True)
     password_hash: Mapped[str | None] = mapped_column(String(512))
     email_verified_at: Mapped[datetime | None]
+
+
+class ProviderDailyBudget(Base):
+    __tablename__ = "provider_daily_budget"
+    __table_args__ = (CheckConstraint("reserved_micros >= 0", name="nonnegative_provider_reservations"),)
+
+    date: Mapped[calendar_date] = mapped_column(primary_key=True)
+    reserved_micros: Mapped[int] = mapped_column(BigInteger)
+
+
+class SavedCatalogPlace(Base):
+    __tablename__ = "saved_catalog_places"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    place_id: Mapped[str] = mapped_column(String(50), primary_key=True)
+    saved_at: Mapped[datetime]
 
 
 class AccountLink(Base):
@@ -52,6 +68,20 @@ class Trip(Base):
     archived: Mapped[bool] = mapped_column(default=False)
     daily_limit_minutes: Mapped[int | None]
     preferred_daily_minutes: Mapped[int | None]
+    starter_brief: Mapped[dict | None] = mapped_column(JSON)
+
+
+class TripCommitment(Base):
+    __tablename__ = "trip_commitments"
+    __table_args__ = (CheckConstraint("ends_at > starts_at"), CheckConstraint("kind in ('transfer','reservation')"))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    title: Mapped[str] = mapped_column(String(120))
+    starts_at: Mapped[datetime]
+    ends_at: Mapped[datetime]
+    start_zone: Mapped[str] = mapped_column(String(80))
+    end_zone: Mapped[str] = mapped_column(String(80))
 
 
 class TripMember(Base):
@@ -164,6 +194,8 @@ class PlanProposal(Base):
     build_day: Mapped[calendar_date | None]
     build_pace: Mapped[str | None] = mapped_column(String(12))
     reverted_revision: Mapped[int | None]
+    starter: Mapped[dict | None] = mapped_column(JSON)
+    import_rows: Mapped[list[dict] | None] = mapped_column(JSON)
 
 
 class PlanningRun(Base):
@@ -183,6 +215,8 @@ class PlanningRun(Base):
     base_revision: Mapped[int]
     prompt: Mapped[str] = mapped_column(String(400))
     request_key: Mapped[str | None] = mapped_column(String(36))
+    kind: Mapped[str] = mapped_column(String(12), default="command", server_default="command")
+    progress: Mapped[list[str] | None] = mapped_column(JSON)
     research: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     day: Mapped[calendar_date | None]
     state: Mapped[str] = mapped_column(String(16))

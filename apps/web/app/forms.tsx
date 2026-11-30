@@ -8,8 +8,17 @@ export function Dialog({ title, children, onClose, busy }: { title: string; chil
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
+    const opener = document.activeElement;
     dialog?.showModal();
-    return () => dialog?.close();
+    dialog?.querySelector<HTMLElement>("[data-dialog-initial], input:not([type=hidden]), textarea")?.focus();
+    return () => {
+      dialog?.close();
+      if (opener instanceof HTMLElement && opener !== document.body) {
+        window.requestAnimationFrame(() => {
+          if (opener.isConnected && !document.querySelector("dialog[open]")) opener.focus();
+        });
+      }
+    };
   }, []);
   return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
     <header><h2 id="dialog-title">{title}</h2><button type="button" className="icon-button" aria-label="Close dialog" onClick={onClose} disabled={busy}><X size={20} /></button></header>
@@ -17,7 +26,9 @@ export function Dialog({ title, children, onClose, busy }: { title: string; chil
   </dialog>;
 }
 
-export function TripForm({ trip, onSave, busy }: { trip?: TripInput; onSave: (value: TripInput) => void; busy: boolean }) {
+export function TripForm({ trip, onSave, busy, action }: {
+  trip?: TripInput; onSave: (value: TripInput) => void; busy: boolean; action: string;
+}) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -27,7 +38,7 @@ export function TripForm({ trip, onSave, busy }: { trip?: TripInput; onSave: (va
     });
   }
   return <form onSubmit={submit}>
-    <label>Trip name<input name="name" defaultValue={trip?.name} required maxLength={120} autoFocus /></label>
+    <label>Trip name<input name="name" defaultValue={trip?.name} required maxLength={120} data-dialog-initial /></label>
     <label>Destinations<textarea name="destinations" defaultValue={trip?.destinations.join("\n")} placeholder="One destination per line" required rows={2} /></label>
     <div className="form-pair">
       <label>Start date<input type="date" name="start" defaultValue={trip?.start_date} required /></label>
@@ -35,18 +46,19 @@ export function TripForm({ trip, onSave, busy }: { trip?: TripInput; onSave: (va
     </div>
     <label>Trip timezone<input name="timezone" defaultValue={trip?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone}
       maxLength={80} required placeholder="Asia/Shanghai" /></label>
-    <button className="button primary form-submit" disabled={busy}>{trip ? "Save trip details" : "Create trip"}</button>
+    <button className="button primary form-submit" disabled={busy}>{action}</button>
   </form>;
 }
 
 export type NewActivity = ActivityDetails & ({ place: PlaceInput } | { sample_id: string });
 
-export function ActivityForm({ activity, catalog, onAdd, onEdit, busy }: {
-  activity?: Activity; catalog: SamplePlace[]; onAdd: (value: NewActivity) => void;
+export function ActivityForm({ activity, catalog, onAdd, onEdit, busy, presetPlace }: {
+  activity?: Activity; catalog: SamplePlace[]; presetPlace?: string; onAdd: (value: NewActivity) => void;
   onEdit: (value: ActivityDetails) => void; busy: boolean;
 }) {
-  const [sampleId, setSampleId] = useState("");
-  const [duration, setDuration] = useState(activity?.duration_minutes ?? 60);
+  const [sampleId, setSampleId] = useState(presetPlace ?? "");
+  const [duration, setDuration] = useState(activity?.duration_minutes ??
+    catalog.find(place => place.id === presetPlace)?.duration_minutes ?? 60);
   const [start, setStart] = useState(activity?.start_time?.slice(0, 5) || "");
   const [locked, setLocked] = useState(activity?.locked ?? false);
   function submit(event: FormEvent<HTMLFormElement>) {

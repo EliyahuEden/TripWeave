@@ -3,7 +3,7 @@ import logging
 import os
 import secrets
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 from threading import Event, Thread
 from time import perf_counter
 from typing import Annotated
@@ -23,8 +23,10 @@ from . import account_links, evidence, operations, planner_worker, planning_runs
 from .catalog import CATALOG, sample_trip
 from .database import database_url, make_engine
 from .feasibility import Result, unique_instant, validate
-from .models import Activity, HoursEstimate, LoginSession, Place, TransitEstimate, Trip, TripMember, User
-from .planning_contracts import PlanningRequest, PlanningRunView
+from .models import Activity, AuditEvent, HoursEstimate, LoginSession, Place, SavedCatalogPlace, TransitEstimate, Trip, TripCommitment, TripMember, User
+from .planning_contracts import PlanningRequest, PlanningRunView, StarterRunRequest
+from .starter_contracts import StarterBrief, StarterBriefUpdate, StarterBriefView
+from . import commitments, itinerary_import, starter
 
 log = logging.getLogger("uvicorn.error")
 passwords = PasswordHash.recommended()
@@ -271,6 +273,31 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     def catalog() -> list[schemas.SamplePlace]:
         return list(CATALOG.values())
 
+    @app.get("/api/v1/catalog/saved")
+    def saved_catalog(user: Actor, db: DB) -> list[str]:
+        return list(db.scalars(select(SavedCatalogPlace.place_id).where(SavedCatalogPlace.user_id == user.id)
+                               .order_by(SavedCatalogPlace.saved_at.desc(), SavedCatalogPlace.place_id)))
+
+    @app.put("/api/v1/catalog/saved/{place_id}", status_code=204)
+    def save_catalog_place(place_id: str, user: Actor, db: DB):
+        if place_id not in CATALOG:
+            raise HTTPException(404, "Sample place not found.")
+        if db.get(SavedCatalogPlace, (user.id, place_id)) is None:
+            db.add(SavedCatalogPlace(user_id=user.id, place_id=place_id, saved_at=trips.now()))
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                if db.get(SavedCatalogPlace, (user.id, place_id)) is None:
+                    raise
+
+    @app.delete("/api/v1/catalog/saved/{place_id}", status_code=204)
+    def unsave_catalog_place(place_id: str, user: Actor, db: DB):
+        db.execute(delete(SavedCatalogPlace).where(
+            SavedCatalogPlace.user_id == user.id, SavedCatalogPlace.place_id == place_id,
+        ))
+        db.commit()
+
     @app.get("/api/v1/trips")
     def list_trips(user: Actor, db: DB) -> list[schemas.TripSummary]:
         rows = db.execute(select(Trip, TripMember.role).join(TripMember, TripMember.trip_id == Trip.id)
@@ -426,6 +453,74 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         db.delete(row)
         return finish(db, trip, role)
 
+    @app.get("/api/v1/trips/{trip_id}/history")
+    def trip_history(trip_id: str, user: Actor, db: DB, before: int | None = None) -> list[sharing_contracts.HistoryEvent]:
+        trips.trip_access(db, trip_id, user.id, write=True)
+        members = {item.id: item.email for item in db.scalars(select(User).join(TripMember).where(TripMember.trip_id == trip_id))}
+        query = select(AuditEvent).where(AuditEvent.trip_id == trip_id)
+        if before is not None:
+            query = query.where(AuditEvent.revision < before)
+        return [
+            sharing_contracts.HistoryEvent(revision=row.revision, action=row.action,
+                actor="You" if row.actor_id == user.id else members.get(row.actor_id) or "Trip member",
+                recorded_at=row.recorded_at.replace(tzinfo=UTC))
+            for row in db.scalars(query.order_by(AuditEvent.revision.desc()).limit(25))
+        ]
+
+    @app.get("/api/v1/trips/{trip_id}/commitments")
+    def list_commitments(trip_id: str, user: Actor, db: DB) -> commitments.CommitmentList:
+        trip, _ = trips.trip_access(db, trip_id, user.id)
+        return commitments.CommitmentList(revision=trip.revision, items=[
+            commitments.view(row, trip.timezone) for row in commitments.rows(db, trip_id)
+        ])
+
+    @app.post("/api/v1/trips/{trip_id}/commitments", status_code=201)
+    def add_commitment(trip_id: str, data: commitments.CommitmentInput, user: Actor, db: DB) -> commitments.CreatedCommitment:
+        trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
+        trips.bump(db, trip, data.revision, user.id, "commitment.created")
+        if len(commitments.rows(db, trip_id)) >= 60:
+            raise HTTPException(422, "Remove a commitment before adding another.")
+        row = commitments.create(trip, data)
+        db.add(row)
+        db.commit()
+        return commitments.CreatedCommitment(**commitments.view(row, trip.timezone).model_dump(), revision=trip.revision)
+
+    @app.delete("/api/v1/trips/{trip_id}/commitments/{commitment_id}")
+    def remove_commitment(trip_id: str, commitment_id: str, data: schemas.Revision, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        row = db.scalar(select(TripCommitment).where(TripCommitment.trip_id == trip_id, TripCommitment.id == commitment_id))
+        if row is None:
+            raise HTTPException(404, "Commitment not found.")
+        trips.bump(db, trip, data.revision, user.id, "commitment.deleted")
+        db.delete(row)
+        return finish(db, trip, role)
+
+    @app.get("/api/v1/trips/{trip_id}/starter-brief")
+    def get_starter_brief(trip_id: str, user: Actor, db: DB) -> StarterBriefView:
+        trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
+        return StarterBriefView(revision=trip.revision, brief=trip.starter_brief)
+
+    @app.put("/api/v1/trips/{trip_id}/starter-brief")
+    def update_starter_brief(trip_id: str, data: StarterBriefUpdate, user: Actor, db: DB) -> StarterBriefView:
+        trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
+        brief = StarterBrief.model_validate(data.model_dump(exclude={"revision"}))
+        starter.save_brief(db, trip, user.id, data.revision, brief)
+        return StarterBriefView(revision=trip.revision, brief=brief)
+
+    @app.get("/api/v1/trips/{trip_id}/starter-runs")
+    def starter_history(trip_id: str, user: Actor, db: DB) -> list[PlanningRunView]:
+        trips.trip_access(db, trip_id, user.id, write=True)
+        return planning_runs.history(db, trip_id, user.id, kind="starter")
+
+    @app.post("/api/v1/trips/{trip_id}/starter-runs", status_code=202)
+    def start_starter_run(trip_id: str, data: StarterRunRequest, user: Actor, db: DB) -> PlanningRunView:
+        trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
+        command = PlanningRequest(revision=data.revision, request_key=data.request_key, prompt="Generate a Lisbon draft")
+        row = planning_runs.create(db, trip, user.id, command, kind="starter")
+        worker_wake.set()
+        planner_worker.notify(redis)
+        return planning_runs.view(db, row)
+
     @app.post("/api/v1/trips/{trip_id}/planning-runs", status_code=202)
     def start_planning(trip_id: str, data: PlanningRequest, user: Actor, db: DB) -> PlanningRunView:
         trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
@@ -448,6 +543,12 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     def cancel_planning(trip_id: str, run_id: str, user: Actor, db: DB) -> PlanningRunView:
         trips.trip_access(db, trip_id, user.id)
         return planning_runs.cancel(db, planning_runs.get_owned(db, trip_id, user.id, run_id))
+
+    @app.post("/api/v1/trips/{trip_id}/import-preview")
+    def preview_import(trip_id: str, data: itinerary_import.ImportRequest, user: Actor,
+                       db: DB) -> itinerary_import.ImportPreview:
+        trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
+        return itinerary_import.preview(db, trip, user.id, data)
 
     @app.post("/api/v1/trips/{trip_id}/schedule-proposals")
     def preview_schedule(trip_id: str, data: schemas.SchedulePreview, user: Actor, db: DB) -> schemas.ScheduleProposal:
@@ -481,6 +582,9 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     def edit_trip(trip_id: str, data: schemas.TripUpdate, user: Actor, db: DB) -> schemas.TripView:
         trip, role = trips.trip_access(db, trip_id, user.id, write=True)
         trips.bump(db, trip, data.revision, user.id, "trip.updated")
+        if any(not commitments.covers(row.starts_at, row.ends_at, data.start_date, data.end_date, data.timezone)
+               for row in commitments.rows(db, trip_id)):
+            raise HTTPException(409, "Keep fixed commitments within the updated trip dates.")
         if data.timezone != trip.timezone and db.scalar(select(Activity.id).where(
             Activity.trip_id == trip_id, Activity.locked.is_(True)
         ).limit(1)):

@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from .feasibility import Result
 from .schemas import Payload, Revision, ScheduleProposal
+from .starter_contracts import StarterStage, StarterVariant
 
 RunState = Literal["queued", "running", "review", "complete", "needs_input", "cancelled", "stale", "failed"]
 ToolName = Literal[
@@ -19,6 +20,10 @@ class PlanningRequest(Revision):
     day: date | None = None
     request_key: UUID | None = None
     research: bool = False
+
+
+class StarterRunRequest(Revision):
+    request_key: UUID
 
 
 class PlanningIntent(Payload):
@@ -51,12 +56,28 @@ class ModelUsage(BaseModel):
     estimated_usd: str | None = None
 
 
+class EvidenceReviewRow(BaseModel):
+    kind: Literal["opening_hours", "travel_time"]
+    day: date
+    activity_ids: list[str]
+    confidence: Literal["unknown", "estimated", "verified"]
+    source: Literal["saved_estimate", "google_maps"] | None = None
+
+
+class EvidenceReview(BaseModel):
+    checked_at: datetime
+    rows: list[EvidenceReviewRow]
+    truncated: bool = False
+
+
 class PlanningOutput(BaseModel):
     model_usage: ModelUsage | None = None
     intent: PlanningIntent | None = None
     check: Result | None = None
+    evidence_review: EvidenceReview | None = None
     proposal: ScheduleProposal | None = None
     message: str | None = None
+    variants: list[StarterVariant] = Field(default_factory=list)
     trace: list[ToolTrace] = Field(default_factory=list)
 
 
@@ -68,6 +89,8 @@ class PlanningRunView(BaseModel):
     day: date | None
     created_at: datetime
     updated_at: datetime
+    kind: Literal["command", "starter"] = "command"
+    progress: list[StarterStage] = Field(default_factory=list)
     interpreter: Literal["local-rules-v1", "openai-structured-v1", "provider-tool-v2"] = "local-rules-v1"
     output: PlanningOutput | None = None
     applied_revision: int | None = None

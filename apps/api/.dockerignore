@@ -2,3 +2,6 @@ __pycache__
 *.sqlite*
 .pytest_cache
 tests
+.env
+.env.*
+*.pilot-receipt.json

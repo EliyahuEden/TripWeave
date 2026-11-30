@@ -1,11 +1,34 @@
 import json
 from time import monotonic
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 class ProviderUnavailable(Exception):
     """Outbound request failed or the provider returned an invalid envelope."""
+
+    def __init__(self, message: str = "", *, http_status: int | None = None, reason: str | None = None):
+        super().__init__(message)
+        self.http_status = http_status
+        self.reason = reason
+
+
+SERVICE_REASONS = frozenset({
+    "API_KEY_INVALID", "API_KEY_SERVICE_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED",
+    "BILLING_DISABLED", "SERVICE_DISABLED", "RATE_LIMIT_EXCEEDED", "CONSUMER_INVALID",
+})
+
+
+def _service_reason(error: HTTPError) -> str | None:
+    try:
+        envelope = json.loads(error.read(8192))
+        for detail in envelope.get("error", {}).get("details", []):
+            reason = detail.get("reason")
+            if isinstance(reason, str) and reason in SERVICE_REASONS:
+                return reason
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    return None
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -28,5 +51,9 @@ def post_json(url: str, body: dict, headers: dict[str, str], timeout: float):
                 if len(payload) > 131072:
                     break
         raise ProviderUnavailable()
+    except HTTPError as exc:
+        with exc:
+            reason = _service_reason(exc)
+        raise ProviderUnavailable(http_status=exc.code, reason=reason) from None
     except (URLError, TimeoutError, OSError, ValueError) as exc:
         raise ProviderUnavailable() from exc

@@ -1,10 +1,10 @@
 # TripWeave
 
-TripWeave is a planning studio for building a multi-day itinerary around places, dates and scheduled commitments. The local studio opens with a read-only Chengdu example and offers a Lisbon sample under **My trips**. Copy an example or create a private trip to try the full editing workflow.
+TripWeave is a planning studio for building a multi-day itinerary around places, dates and scheduled commitments. The homepage includes an interactive Lisbon preview. Open the Lisbon or Chengdu sample, make a private copy, or start with your own dates and destinations.
 
 Watch the [local walkthrough](docs/tripweave-demo.webm) or see the [verification coverage](docs/evaluation.md).
 
-See the [planning safety review](docs/planning-audit.md) for provider configuration and data boundaries. See the [managed release plan](docs/release.md) for the Render recommendation, Lisbon provider evaluation, and hosted configuration. See the [architecture and roadmap](docs/architecture.md) for the schema, API design, validation and optimization approach, agent workflow, and remaining release gates.
+See the [local planning and travel management guide](docs/local-planning-release.md) for Lisbon drafts, the sample place shortlist, import, fixed commitments, and Trip Mode. See the [planning safety review](docs/planning-audit.md) for provider configuration and data boundaries. See the [managed release plan](docs/release.md) for the Render recommendation, Lisbon provider evaluation, and hosted configuration. See the [architecture and roadmap](docs/architecture.md) for the schema, API design, validation and optimization approach, agent workflow, and remaining release gates.
 
 ## Run locally
 
@@ -16,7 +16,7 @@ Start Docker Desktop or a Linux Docker daemon, then run from the repository root
 docker compose up --build
 ```
 
-Open [the planning studio](http://localhost:3000). The API exposes [OpenAPI docs](http://localhost:8000/docs) and a [readiness endpoint](http://localhost:8000/readyz). Compose runs the migration before starting the API and planner worker. It stores PostgreSQL data in a named volume and uses Redis to wake the planner. `docker compose down` stops the stack while keeping saved trips.
+Open [TripWeave](http://localhost:3000). The API exposes [OpenAPI docs](http://localhost:8000/docs) and a [readiness endpoint](http://localhost:8000/readyz). Compose runs the migration before starting the API and planner worker. It stores PostgreSQL data in a named volume and uses Redis to wake the planner. `docker compose down` stops the stack while keeping saved trips.
 
 ### Without Docker
 
@@ -42,10 +42,10 @@ On macOS or Linux, use `.venv/bin/python`, `../../.venv/bin/python`, and `npm` i
 
 ## Try the workflow
 
-1. Open [the studio](http://localhost:3000) and choose **New trip** or **Copy sample trip**. Either action starts a private guest session if needed.
+1. Open [TripWeave](http://localhost:3000) and choose **Plan your journey** or **Explore a sample**. Manual creation and sample copies start a private guest session when the environment allows it. In production, sign in to save private work. Open **My trips** to return to a saved itinerary. Legacy sample and trip links redirect to their stable routes.
 2. Enter destinations, dates and an IANA timezone. Use **Trip details** to update them later.
 3. Add places from the sample catalog or enter them manually. Add both coordinates to map a manual place.
-4. Select a pin or timeline row to inspect the same stop. Drag a row by its handle or use the row controls to reorder activities or move one to another day.
+4. Select a pin or timeline row to inspect the same stop. On mobile, use **List** and **Map** to switch views without losing your selection. Drag a row by its handle or use the row controls to reorder activities or move one to another day.
 5. Refresh the page or open **My trips** to find saved work. Use **Save account** to keep your guest trips under an email/password login that can be used from another browser.
 6. Use **Check schedule** to find timing conflicts and see which facts remain unverified.
 7. If activities overlap, use **Preview timing changes** and review the diff. **Apply timing changes** saves the revision after checking it again. The repair preserves locked starts and reports missing hours and transit data.

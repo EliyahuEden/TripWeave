@@ -9,12 +9,13 @@ from sqlalchemy import Engine, and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import evidence, model_intent, proposals, travel_research, trips
+from . import evidence, model_intent, proposals, provider_budget, starter, travel_research, trips
 from .feasibility import Fact, validate
 from .intent import HELP, interpret
 from .models import PlanProposal, PlanningRun, Trip, TripDay, TripMember, User
 from .planning_contracts import PlanningOutput, PlanningRequest, PlanningRunView, ToolTrace
 from .provider_http import ProviderUnavailable
+from .starter_contracts import StarterBrief, StarterVariant
 
 LOG = logging.getLogger("uvicorn.error")
 ACTIVE = ("queued", "running")
@@ -31,13 +32,14 @@ class WorkTimedOut(Exception):
     pass
 
 
-def _research(plan, scoped, places, provider, budget, mark):
+def _research(plan, scoped, places, provider, budget, mark, charge):
     matched = {}
     started = perf_counter()
     unavailable = not places
     for place in places:
         try:
-            match = provider.lookup(place, budget())
+            timeout = charge("TRIPWEAVE_PLACE_CALL_MAX_MICROS")
+            match = provider.lookup(place, timeout)
             if match is not None:
                 matched[place.place_id] = (place, match)
         except ProviderUnavailable:
@@ -53,8 +55,10 @@ def _research(plan, scoped, places, provider, budget, mark):
     if len(matched) > 1 and len(matched) == len(unique_ids):
         try:
             keys = tuple(matched)
-            pairs = {(keys[origin], keys[dest]): minutes for (origin, dest), minutes in
-                     provider.routes(tuple(match for _, match in matched.values()), budget()).items()}
+            pairs = {(keys[origin], keys[dest]): minutes for (origin, dest), minutes in provider.routes(
+                         tuple(match for _, match in matched.values()),
+                         charge("TRIPWEAVE_ROUTE_ELEMENT_MAX_MICROS", len(matched) ** 2),
+                     ).items()}
         except ProviderUnavailable:
             pass
     budget()
@@ -85,7 +89,7 @@ def _research(plan, scoped, places, provider, budget, mark):
 
 
 
-def create(db: Session, trip: Trip, actor_id: str, data: PlanningRequest) -> PlanningRun:
+def create(db: Session, trip: Trip, actor_id: str, data: PlanningRequest, *, kind: str = "command") -> PlanningRun:
     # Serialize this account's admissions before checking its cross-trip allowance.
     db.execute(update(User).where(User.id == actor_id).values(email=User.email))
     key = str(data.request_key) if data.request_key else None
@@ -94,8 +98,8 @@ def create(db: Session, trip: Trip, actor_id: str, data: PlanningRequest) -> Pla
             PlanningRun.trip_id == trip.id, PlanningRun.actor_id == actor_id, PlanningRun.request_key == key,
         ))
         if existing is not None:
-            if (existing.base_revision, existing.prompt, existing.day, existing.research) != (
-                data.revision, data.prompt, data.day, data.research
+            if (existing.base_revision, existing.prompt, existing.day, existing.research, existing.kind) != (
+                data.revision, data.prompt, data.day, data.research, kind
             ):
                 raise HTTPException(409, "This request key was already used for a different run.")
             db.commit()
@@ -103,6 +107,8 @@ def create(db: Session, trip: Trip, actor_id: str, data: PlanningRequest) -> Pla
     db.refresh(trip)
     if trip.archived or trip.revision != data.revision:
         raise HTTPException(409, "Trip changed or is archived. Reload before starting a run.")
+    if kind == "starter" and (not trip.starter_brief or not starter.eligible(db, trip)):
+        raise HTTPException(422, "Save a Lisbon planning brief before generating drafts.")
     if data.day is not None:
         trips.require_day(db, trip.id, data.day)
     now = trips.now()
@@ -112,7 +118,7 @@ def create(db: Session, trip: Trip, actor_id: str, data: PlanningRequest) -> Pla
     if recent >= 12:
         raise HTTPException(429, "Planning limit reached. Wait a few minutes before starting another run.")
     row = PlanningRun(trip_id=trip.id, actor_id=actor_id, base_revision=trip.revision, prompt=data.prompt,
-                      day=data.day, request_key=key, research=data.research,
+                      day=data.day, request_key=key, research=data.research, kind=kind,
                       state="queued", created_at=now, updated_at=now)
     db.add(row)
     try:
@@ -139,17 +145,29 @@ def view(db: Session, row: PlanningRun) -> PlanningRunView:
         interpreter = "provider-tool-v2"
     elif row.output and row.output.get("model_usage"):
         interpreter = "openai-structured-v1"
+    output = PlanningOutput.model_validate(row.output) if row.output else None
+    if output and output.variants:
+        variants = db.scalars(select(PlanProposal).where(
+            PlanProposal.id.in_([variant.id for variant in output.variants]),
+            PlanProposal.trip_id == row.trip_id, PlanProposal.actor_id == row.actor_id,
+        ))
+        indexed = {variant.id: variant for variant in variants}
+        for variant in output.variants:
+            stored = indexed.get(variant.id)
+            if stored:
+                variant.applied_revision = stored.applied_revision
+                variant.reverted_revision = stored.reverted_revision
     return PlanningRunView(
         id=row.id, state=row.state, revision=row.base_revision, prompt=row.prompt, day=row.day,
         created_at=row.created_at.replace(tzinfo=UTC), updated_at=row.updated_at.replace(tzinfo=UTC),
-        output=row.output, interpreter=interpreter,
+        output=output, interpreter=interpreter, kind=row.kind, progress=row.progress or [],
         applied_revision=proposal.applied_revision if proposal else None,
         reverted_revision=proposal.reverted_revision if proposal else None,
     )
 
 
-def history(db: Session, trip_id: str, actor_id: str) -> list[PlanningRunView]:
-    rows = db.scalars(select(PlanningRun).where(PlanningRun.trip_id == trip_id, PlanningRun.actor_id == actor_id)
+def history(db: Session, trip_id: str, actor_id: str, kind: str = "command") -> list[PlanningRunView]:
+    rows = db.scalars(select(PlanningRun).where(PlanningRun.trip_id == trip_id, PlanningRun.actor_id == actor_id, PlanningRun.kind == kind)
                       .order_by(PlanningRun.created_at.desc(), PlanningRun.id.desc()).limit(12)).all()
     return [view(db, row) for row in rows]
 
@@ -194,12 +212,13 @@ def _leased(run_id: str, token: str):
 
 
 def _finish(db: Session, run: PlanningRun, token: str, state: str, output: PlanningOutput,
-            proposal: PlanProposal | None = None):
+            proposal: PlanProposal | None = None, variants: tuple[PlanProposal, ...] = ()):
     started = perf_counter()
     if proposal is not None:
         db.add(proposal)
         db.flush()
         output.proposal.id = proposal.id
+    db.add_all(variants)
     if run.research and output.proposal is not None:
         output.trace.append(ToolTrace(tool="stage_proposal", elapsed_ms=round((perf_counter() - started) * 1000),
                                       outcome="proposal_ready" if proposal else "unavailable"))
@@ -241,7 +260,7 @@ def execute(engine: Engine, run_id: str, token: str):
             return
         deadline = perf_counter() + min(WORK_SECONDS, (run.lease_until - trips.now()).total_seconds() - 2)
 
-        def budget():
+        def budget(max_timeout=2.5):
             with Session(engine) as guard:
                 if guard.scalar(select(PlanningRun.id).where(*_leased(run_id, token))) is None:
                     raise LeaseLost()
@@ -254,12 +273,20 @@ def execute(engine: Engine, run_id: str, token: str):
             remaining = deadline - perf_counter()
             if remaining < 0.1:
                 raise WorkTimedOut()
-            return min(2.5, remaining)
+            return min(max_timeout, remaining)
+
+        def charge(key, units=1, max_timeout=2.5):
+            budget()
+            provider_budget.reserve(engine, key, units)
+            return budget(max_timeout)
 
         try:
             trip, _ = trips.trip_access(db, run.trip_id, run.actor_id, write=True)
             if trip.revision != run.base_revision or trip.archived:
                 _finish(db, run, token, "stale", PlanningOutput(message="The trip changed. Start a new run."))
+                return
+            if run.kind == "starter":
+                _run_starter(db, trip, run, token, budget)
                 return
             started = perf_counter()
             days = tuple(db.scalars(select(TripDay.date).where(TripDay.trip_id == trip.id).order_by(TripDay.date)))
@@ -273,7 +300,11 @@ def execute(engine: Engine, run_id: str, token: str):
                 else:
                     db.commit()
                     started = perf_counter()
-                    parsed, model_usage = provider.interpret(run.prompt, days, run.day, budget())
+                    try:
+                        timeout = charge("TRIPWEAVE_MODEL_CALL_MAX_MICROS", max_timeout=model_intent.MODEL_TIMEOUT_SECONDS)
+                        parsed, model_usage = provider.interpret(run.prompt, days, run.day, timeout)
+                    except ProviderUnavailable:
+                        pass
                     mark("model_dispatch", started, "ok" if parsed.intent else (
                         "needs_input" if model_usage else "unavailable"), provider=provider.name,
                          policy_version=model_intent.PROMPT_VERSION)
@@ -297,18 +328,20 @@ def execute(engine: Engine, run_id: str, token: str):
                     places = plan.public_places(db, trip.id, intent.day)
                     db.commit()
                     researched = replace(plan, openings=plan.openings.copy(), travel=plan.travel.copy())
-                    _research(researched, scoped, places, provider, budget, mark)
-                    if intent.action == "check":
-                        plan = researched
+                    _research(researched, scoped, places, provider, budget, mark, charge)
             budget()
             started = perf_counter()
             if intent.action == "check":
-                options = plan.options()
+                checked = researched or plan
+                options = checked.options()
                 options["locks"] = tuple(lock for lock in plan.locks if intent.day is None or lock.day == intent.day)
                 result = validate(scoped, plan.zone, **options)
                 mark("check_schedule", started)
                 budget()
-                _finish(db, run, token, "complete", PlanningOutput(intent=intent, check=result, trace=trace, model_usage=model_usage))
+                review = evidence.review(plan, checked, scoped) if run.research and intent.day is not None else None
+                _finish(db, run, token, "complete", PlanningOutput(
+                    intent=intent, check=result, evidence_review=review, trace=trace, model_usage=model_usage,
+                ))
                 return
 
             draft = proposals.draft(
@@ -350,6 +383,62 @@ def execute(engine: Engine, run_id: str, token: str):
             db.rollback()
             LOG.error("planner id=%s error=%s", run_id, type(exc).__name__)
             _finish(db, run, token, "failed", PlanningOutput(message="Planning could not finish. Try again.", trace=trace))
+
+
+def _run_starter(db: Session, trip: Trip, run: PlanningRun, token: str, budget):
+    stages = []
+
+    def publish(stage):
+        budget()
+        stages.append(stage)
+        changed = db.execute(update(PlanningRun).where(*_leased(run.id, token)).values(
+            progress=list(stages), updated_at=trips.now(),
+        ))
+        if changed.rowcount != 1:
+            raise LeaseLost()
+        db.commit()
+
+    publish("read_brief")
+    brief = StarterBrief.model_validate(trip.starter_brief)
+    publish("find_sample_places")
+    plan = evidence.snapshot(db, trip)
+    present = starter.saved_names(db, trip.id)
+    publish("build_drafts")
+    candidates = [(pace, starter.draft(plan, trip, brief, pace, present))
+                  for pace in dict.fromkeys((brief.pace, "balanced", "relaxed", "active"))]
+    publish("validate_drafts")
+    variants = []
+    rows = []
+    seen = set()
+    reasons = []
+    for pace, (visits, missing) in candidates:
+        result = starter.validate_draft(plan, visits)
+        if missing:
+            reasons.append("These must-visit places did not fit: " + ", ".join(missing) + ".")
+            continue
+        if result.status == "infeasible":
+            reasons.append("Resolve hard conflicts in the saved itinerary before adding visits.")
+            continue
+        if not visits:
+            reasons.append("There are no new sample visits that fit these dates and daily limits.")
+            continue
+        signature = tuple((visit.catalog_id, visit.day) for visit in visits)
+        if signature in seen:
+            continue
+        seen.add(signature)
+        proposal_id = str(uuid4())
+        variants.append(StarterVariant(id=proposal_id, pace=pace, visits=visits, result=result))
+        rows.append(PlanProposal(
+            id=proposal_id, trip_id=trip.id, actor_id=run.actor_id, base_revision=trip.revision,
+            recorded_at=trips.now(), changes=[], starter={
+                "pace": pace, "visits": [visit.model_dump(mode="json") for visit in visits],
+            },
+        ))
+    budget()
+    if variants:
+        _finish(db, run, token, "review", PlanningOutput(variants=variants), variants=tuple(rows))
+    else:
+        _finish(db, run, token, "needs_input", PlanningOutput(message=reasons[0]))
 
 
 def run_once(engine: Engine) -> bool:

@@ -23,6 +23,7 @@ def optimize_day(
     stops: tuple[Stop, ...], locks: tuple[Stop, ...], zone: ZoneInfo, *, at: datetime,
     openings: Mapping[tuple[str, date], Fact[tuple[OpeningWindow, ...]]],
     travel: Mapping[tuple[str, str, date], Fact[int]],
+    commitments: tuple[OpeningWindow, ...] = (),
 ) -> Optimization:
     if len(stops) < 2:
         return Optimization(stops, unavailable="no_improvement")
@@ -54,6 +55,8 @@ def optimize_day(
         start = starts[slot]
         end = start + timedelta(minutes=stop.duration_minutes)
         if (end - timedelta(microseconds=1)).astimezone(zone).date() != stop.day:
+            return False
+        if any(start < window.end and end > window.start for window in commitments):
             return False
         fact = openings.get((stop.place_id, stop.day))
         return not fact or not fact.usable(at) or any(window.start <= start and end <= window.end for window in fact.value)

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { LinkShell, linkToken, watchLinkChange } from "../link-shell";
+import { studioHref } from "../journey-routes";
 import { ApiError, request, type Identity } from "../types";
 
 type Invite = { trip_name: string; role: "viewer" | "editor"; expires_at: string };
@@ -65,7 +66,7 @@ export function JoinTrip() {
           <div className="access-actions">
             <button className="button primary" disabled={busy} type="button" onClick={() => void run(async () => {
               const joined = await request<{ trip_id: string }>("/invitations/redeem", "POST", { token: invite.token });
-              router.replace("/?trip=" + joined.trip_id);
+              router.replace(studioHref(joined.trip_id));
             })}>Accept invitation</button>
             <button className="button quiet" disabled={busy} type="button" onClick={() => void run(async () => {
               await request("/auth/logout", "POST");

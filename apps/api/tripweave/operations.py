@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from . import trips
 from .account_links import fingerprint
-from .models import AuditEvent, PlanningRun, TripInvitation
+from .models import AuditEvent, PlanningRun, ProviderDailyBudget, TripInvitation
 
 LIMITS = {"signup": (40, 3600), "login": (100, 60), "mail": (40, 600), "complete": (60, 60), "guest": (150, 600)}
 
@@ -39,7 +39,13 @@ def rate_limit(redis: Redis | None, operation: str, email: str | None = None):
 
 def metrics(db: Session) -> str:
     start = trips.now() - timedelta(days=1)
-    lines = ["# TYPE tripweave_planning_runs_24h gauge"]
+    reserved = db.scalar(select(ProviderDailyBudget.reserved_micros)
+                         .where(ProviderDailyBudget.date == trips.now().date())) or 0
+    lines = [
+        "# TYPE tripweave_provider_reserved_usd_micros gauge",
+        f"tripweave_provider_reserved_usd_micros {reserved}",
+        "# TYPE tripweave_planning_runs_24h gauge",
+    ]
     runs = db.execute(select(PlanningRun.state, func.count()).where(PlanningRun.created_at >= start)
                       .group_by(PlanningRun.state))
     lines.extend(f'tripweave_planning_runs_24h{{state="{state}"}} {count}' for state, count in runs)

@@ -66,6 +66,11 @@ def build_schedule(plan: PlanningSnapshot, target: date | None, pace: Pace) -> t
                         latest = min(latest, following[0] - timedelta(minutes=after) - buffer)
                     for opens, closes in sorted(windows):
                         instant = max(earliest, opens)
+                        for commitment in plan.rules.commitments:
+                            if instant + duration <= commitment.start:
+                                break
+                            if instant < commitment.end:
+                                instant = commitment.end
                         wall = instant.astimezone(plan.zone).time()
                         if instant + duration <= min(latest, closes) and unique_instant(day, wall, plan.zone) == instant:
                             slot = index, instant, wall

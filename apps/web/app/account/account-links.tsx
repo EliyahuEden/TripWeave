@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { LinkShell, watchLinkChange } from "../link-shell";
+import { tripReturn } from "../journey-routes";
 import { request } from "../types";
 
 export function AccountLinks() {
@@ -29,7 +30,9 @@ export function AccountLinks() {
     try {
       if (link) {
         await request("/auth/complete/" + link.purpose, "POST", { token: link.token, password: data.get("password") });
-        router.replace("/");
+        const next = tripReturn(sessionStorage.getItem("tripweave-account-return"));
+        sessionStorage.removeItem("tripweave-account-return");
+        router.replace(next ?? "/trips");
       } else {
         await request("/auth/account-link/" + purpose, "POST", { email: data.get("email") });
         setStatus("If the account is eligible, a link will arrive by email.");

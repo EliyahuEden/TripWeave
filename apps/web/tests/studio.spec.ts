@@ -3,10 +3,14 @@ import { randomUUID } from "node:crypto";
 import type { Trip } from "../app/types";
 
 test("creates a trip, adds an activity, syncs the map, moves and persists it", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/samples/chengdu");
   await expect(page.getByRole("heading", { name: "Four days in Chengdu" })).toBeVisible();
   await expect(page.getByText("Sample itinerary", { exact: true })).toBeVisible();
+  const map = page.getByRole("group", { name: "Studio view" }).getByRole("button", { name: "Map", exact: true });
+  const list = page.getByRole("group", { name: "Studio view" }).getByRole("button", { name: "List", exact: true });
+  if (await map.isVisible()) await map.click();
   await expect(page.getByRole("button", { name: "Show Chengdu Panda Base on itinerary" })).toBeVisible();
+  if (await list.isVisible()) await list.click();
 
   await page.getByRole("button", { name: "New trip" }).click();
   await page.getByLabel("Trip name").fill("Week in Chengdu");
@@ -25,9 +29,11 @@ test("creates a trip, adds an activity, syncs the map, moves and persists it", a
   await page.getByLabel("Longitude").fill("104.05");
   await page.getByLabel("Notes").fill("Meet at the entrance.");
   await page.getByRole("dialog").getByRole("button", { name: "Add activity" }).click();
+  if (await map.isVisible()) await map.click();
   await page.getByRole("button", { name: "Show Tea garden on itinerary" }).click();
-  await expect(page.getByText("Meet at the entrance.")).toBeVisible();
   await expect(page.getByText(/User-entered coordinates/)).toBeVisible();
+  if (await list.isVisible()) await list.click();
+  await expect(page.getByText("Meet at the entrance.")).toBeVisible();
 
   await page.getByLabel("Move activity to another day").selectOption({ label: "Day 2" });
   await expect(page.getByRole("heading", { name: "Tuesday, May 11" })).toBeVisible();
@@ -35,8 +41,10 @@ test("creates a trip, adds an activity, syncs the map, moves and persists it", a
 
   await page.reload();
   await expect(page.getByRole("heading", { name: "Week in Chengdu" })).toBeVisible();
-  await page.getByRole("navigation", { name: "Trip days" }).getByRole("button", { name: /Day 2/ }).click();
-  await expect(page.getByRole("button", { name: "Show Tea garden on itinerary" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Trip days" }).getByRole("button", { name: /Day 2/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Meet at the entrance.")).toBeVisible();
+  if (await map.isVisible()) await map.click();
+  await expect(page.getByRole("button", { name: "Show Tea garden on itinerary" })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Check schedule" }).click();
   await expect(page.getByText("Partially verified", { exact: true })).toBeVisible();
   await expect(page.getByText(/Tea garden.*Set a start time/)).toBeVisible();
@@ -44,7 +52,7 @@ test("creates a trip, adds an activity, syncs the map, moves and persists it", a
 });
 
 test("copies the sample and preserves the locked show", async ({ page }, testInfo) => {
-  await page.goto("/");
+  await page.goto("/samples/chengdu");
   await page.getByRole("button", { name: "Copy sample trip" }).click();
   await expect(page.getByText("Sample trip copied")).toBeVisible();
   await page.getByRole("navigation", { name: "Trip days" }).getByRole("button", { name: /Day 2/ }).click();
@@ -60,7 +68,7 @@ test("copies the sample and preserves the locked show", async ({ page }, testInf
 });
 
 test("previews the repair before applying it and keeps the locked show", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/samples/chengdu");
   await page.getByRole("button", { name: "Copy sample trip" }).click();
   await expect(page.getByText("Sample trip copied")).toBeVisible();
   await page.getByRole("navigation", { name: "Trip days" }).getByRole("button", { name: /Day 2/ }).click();
@@ -136,7 +144,7 @@ test("compares routes from labeled estimates and applies the shorter route", asy
 });
 
 test("runs the local planner, shows its trace, and requires approval", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/samples/chengdu");
   await page.getByRole("button", { name: "Copy sample trip" }).click();
   await expect(page.getByText("Sample trip copied")).toBeVisible();
   await page.getByRole("navigation", { name: "Trip days" }).getByRole("button", { name: /Day 2/ }).click();
@@ -181,7 +189,7 @@ test("runs the local planner, shows its trace, and requires approval", async ({ 
 });
 
 test("invites a viewer, updates their role, and shares a separate read-only snapshot", async ({ page, browser }) => {
-  await page.goto("/");
+  await page.goto("/samples/chengdu");
   await page.getByRole("button", { name: "Copy sample trip" }).click();
   await expect(page.getByText("Sample trip copied")).toBeVisible();
   await page.getByRole("button", { name: "People & sharing" }).click();

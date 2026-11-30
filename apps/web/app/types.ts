@@ -78,6 +78,18 @@ export type ScheduleProposal = {
     old_position: number; position: number }[];
 };
 
+export type EvidenceReview = {
+  checked_at: string;
+  truncated: boolean;
+  rows: {
+    kind: "opening_hours" | "travel_time";
+    day: string;
+    activity_ids: string[];
+    confidence: "unknown" | "estimated" | "verified";
+    source: "saved_estimate" | "google_maps" | null;
+  }[];
+};
+
 export type PlanningRun = {
   id: string;
   state: "queued" | "running" | "review" | "complete" | "needs_input" | "cancelled" | "stale" | "failed";
@@ -86,6 +98,8 @@ export type PlanningRun = {
   day: string | null;
   created_at: string;
   updated_at: string;
+  kind?: "command" | "starter";
+  progress?: string[];
   interpreter: "local-rules-v1" | "openai-structured-v1" | "provider-tool-v2";
   applied_revision: number | null;
   reverted_revision: number | null;
@@ -95,6 +109,8 @@ export type PlanningRun = {
     check: Feasibility | null;
     proposal: ScheduleProposal | null;
     message: string | null;
+    evidence_review?: EvidenceReview | null;
+    variants?: StarterVariant[];
     trace: {
       tool: "interpret_request" | "model_dispatch" | "load_trip_evidence" | "lookup_places" | "routing_evidence" | "opening_evidence"
         | "check_schedule" | "repair_schedule" | "compare_route" | "build_schedule" | "research_validation" | "stage_proposal";
@@ -146,3 +162,32 @@ export function dateRange(trip: Pick<TripInput, "start_date" | "end_date">) {
     : new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
         .formatRange(new Date(trip.start_date + "T00:00:00Z"), new Date(trip.end_date + "T00:00:00Z"));
 }
+
+
+export type Commitment = {
+  id: string; kind: "transfer" | "reservation"; title: string; trip_day: string; through_day: string;
+  start: { day: string; time: string; timezone: string };
+  end: { day: string; time: string; timezone: string };
+};
+
+export type StarterPace = "balanced" | "relaxed" | "active";
+export type StarterBrief = {
+  pace: StarterPace;
+  travelers: number;
+  protect_arrival: boolean;
+  interests: Category[];
+  must_visit: string[];
+  notes: string;
+};
+
+export type StarterVariant = {
+  id: string;
+  pace: StarterPace;
+  result: Feasibility;
+  applied_revision?: number | null;
+  reverted_revision?: number | null;
+  visits: {
+    catalog_id: string; name: string; day: string; duration_minutes: number;
+    reason: "must_visit" | "interest" | "catalog";
+  }[];
+};

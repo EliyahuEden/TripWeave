@@ -688,6 +688,10 @@ def configure_planning_adapters(monkeypatch):
     monkeypatch.setenv("TRIPWEAVE_LLM_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-language-key")
     monkeypatch.setenv("TRIPWEAVE_OPENAI_MODEL", "fixture-model")
+    monkeypatch.setenv("TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS", "1000000")
+    monkeypatch.setenv("TRIPWEAVE_MODEL_CALL_MAX_MICROS", "100")
+    monkeypatch.setenv("TRIPWEAVE_PLACE_CALL_MAX_MICROS", "100")
+    monkeypatch.setenv("TRIPWEAVE_ROUTE_ELEMENT_MAX_MICROS", "100")
     monkeypatch.setenv("TRIPWEAVE_TRAVEL_PROVIDER", "google")
     monkeypatch.setenv("TRIPWEAVE_GOOGLE_MAPS_KEY", "fixture-travel-key")
 
@@ -886,3 +890,244 @@ def test_conflicting_fresh_hours_for_same_place_remain_unknown(studio):
         db.commit()
         openings = evidence.snapshot(db, trip).openings
         assert openings[(first.place_id, day)].confidence == "estimated"
+
+
+def test_lisbon_brief_worker_variants_approval_and_undo(studio):
+    from uuid import uuid4
+
+    app, url = studio
+    engine = make_engine(url)
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = client.post("/api/v1/trips", json=TRIP | {
+            "name": "Lisbon draft", "destinations": ["Lisbon"], "timezone": "Europe/Lisbon",
+        }).json()
+        trip = add(client, trip, sample=False, locked=True, start_time="12:00").json()
+        path = "/api/v1/trips/" + trip["id"]
+        payload = {"revision": trip["revision"], "pace": "relaxed", "protect_arrival": True,
+                   "interests": ["Nature"], "must_visit": ["lisbon-tower"], "notes": "Group note"}
+        saved = client.put(path + "/starter-brief", json=payload)
+        assert saved.status_code == 200, saved.text
+        revision = saved.json()["revision"]
+        assert client.get(path + "/starter-brief").json()["brief"]["notes"] == "Group note"
+        body = {"revision": revision, "request_key": str(uuid4())}
+        start = client.post(path + "/starter-runs", json=body)
+        assert start.status_code == 202, start.text
+        assert client.post(path + "/starter-runs", json=body).json()["id"] == start.json()["id"]
+        assert run_once(engine)
+        run_path = path + "/planning-runs/" + start.json()["id"]
+        run = client.get(run_path).json()
+        assert run["state"] == "review", run
+        assert run["progress"] == ["read_brief", "find_sample_places", "build_drafts", "validate_drafts"]
+        assert client.get(path + "/planning-runs").json() == []
+        assert client.get(path + "/starter-runs").json()[0]["id"] == run["id"]
+        variants = run["output"]["variants"]
+        assert len(variants) == 3
+        for option in variants:
+            assert option["result"]["status"] == "partially_verified"
+            assert all(visit["day"] > trip["start_date"] for visit in option["visits"])
+            assert any(visit["catalog_id"] == "lisbon-tower" and visit["reason"] == "must_visit" for visit in option["visits"])
+        assert client.get(path).json()["activities"] == trip["activities"]
+        first = path + "/schedule-proposals/" + variants[0]["id"]
+        response = client.post(first + "/apply", json={"revision": revision})
+        assert response.status_code == 200, response.text
+        applied = response.json()
+        assert applied["activities"][0] == trip["activities"][0]
+        assert all(stop["start_time"] is None and stop["place"]["source"] == "sample" for stop in applied["activities"][1:])
+        assert client.get(run_path).json()["output"]["variants"][0]["applied_revision"] == applied["revision"]
+        assert client.post(first + "/apply", json={"revision": revision}).status_code == 409
+        assert client.post(path + "/schedule-proposals/" + variants[1]["id"] + "/apply",
+                           json={"revision": applied["revision"]}).status_code == 409
+        undone = client.post(first + "/undo", json={"revision": applied["revision"]})
+        assert undone.status_code == 200, undone.text
+        assert undone.json()["activities"] == trip["activities"]
+
+
+def test_starter_requires_supported_brief_and_reports_unplaced_must_visit(studio):
+    from uuid import uuid4
+
+    app, url = studio
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        unsupported = create(client)
+        bad = "/api/v1/trips/" + unsupported["id"]
+        assert client.put(bad + "/starter-brief", json={"revision": unsupported["revision"]}).status_code == 422
+        trip = client.post("/api/v1/trips", json=TRIP | {
+            "name": "Lisbon draft", "destinations": ["Lisbon"], "timezone": "Europe/Lisbon",
+        }).json()
+        root = "/api/v1/trips/" + trip["id"]
+        assert client.post(root + "/starter-runs",
+                           json={"revision": trip["revision"], "request_key": str(uuid4())}).status_code == 422
+        limited = client.put(root + "/planning-limits", json={"revision": trip["revision"], "daily_limit_minutes": 20})
+        assert limited.status_code == 200, limited.text
+        saved = client.put(root + "/starter-brief", json={"revision": limited.json()["revision"], "must_visit": ["lisbon-tower"]})
+        assert saved.status_code == 200, saved.text
+        queued = client.post(root + "/starter-runs", json={"revision": saved.json()["revision"], "request_key": str(uuid4())})
+        assert queued.status_code == 202
+        assert run_once(make_engine(url))
+        result = client.get(root + "/planning-runs/" + queued.json()["id"]).json()
+        assert result["state"] == "needs_input"
+        assert "did not fit" in result["output"]["message"]
+        assert not result["output"]["variants"]
+
+
+def test_saved_catalog_is_private_and_idempotent(studio):
+    app, _ = studio
+    with TestClient(app) as first, TestClient(app) as other:
+        assert first.get("/api/v1/catalog/saved").status_code == 401
+        assert first.post("/api/v1/auth/guest").status_code == 201
+        assert other.post("/api/v1/auth/guest").status_code == 201
+        assert first.put("/api/v1/catalog/saved/nonexistent").status_code == 404
+        target = "/api/v1/catalog/saved/lisbon-tower"
+        assert first.put(target).status_code == 204
+        assert first.put(target).status_code == 204
+        assert first.get("/api/v1/catalog/saved").json() == ["lisbon-tower"]
+        assert other.get("/api/v1/catalog/saved").json() == []
+        assert other.delete(target).status_code == 204
+        assert first.get("/api/v1/catalog/saved").json() == ["lisbon-tower"]
+        assert first.delete(target).status_code == 204
+        assert first.get("/api/v1/catalog/saved").json() == []
+
+
+def test_shared_provider_budget_is_atomic_and_fails_closed(studio, monkeypatch):
+    from tripweave import provider_budget
+    from tripweave.models import ProviderDailyBudget
+    from tripweave.provider_http import ProviderUnavailable
+
+    _, url = studio
+    engine = make_engine(url)
+    monkeypatch.setenv("TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS", "30")
+    monkeypatch.setenv("TRIPWEAVE_MODEL_CALL_MAX_MICROS", "5")
+    monkeypatch.delenv("TRIPWEAVE_ROUTE_ELEMENT_MAX_MICROS", raising=False)
+    with pytest.raises(ProviderUnavailable):
+        provider_budget.reserve(engine, "TRIPWEAVE_ROUTE_ELEMENT_MAX_MICROS", 4)
+
+    def reserve(_):
+        try:
+            provider_budget.reserve(engine, "TRIPWEAVE_MODEL_CALL_MAX_MICROS")
+            return True
+        except ProviderUnavailable:
+            return False
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        assert sum(pool.map(reserve, range(12))) == 6
+    with Session(engine) as db:
+        assert db.scalar(select(ProviderDailyBudget.reserved_micros)) == 30
+
+
+def test_paste_import_reviews_infeasibility_and_preserves_approval_boundary(studio):
+    app, _ = studio
+    with TestClient(app) as browser:
+        assert browser.post("/api/v1/auth/guest").status_code == 201
+        trip = create(browser)
+        root = "/api/v1/trips/" + trip["id"]
+        day = trip["start_date"]
+        line = f"{day}\t10:00\t50\tMuseum reservation\tfixed"
+        draft = browser.post(root + "/import-preview", json={"revision": trip["revision"], "text": line})
+        assert draft.status_code == 200, draft.text
+        assert draft.json()["id"] and draft.json()["rows"][0]["locked"]
+        assert browser.get(root).json()["activities"] == []
+        collision = browser.post(root + "/import-preview", json={"revision": trip["revision"],
+                                                                 "text": line + f"\n{day}\t10:15\t50\tAnother activity"}).json()
+        assert collision["result"]["status"] == "infeasible" and collision["id"] is None
+        invalid = browser.post(root + "/import-preview", json={"revision": trip["revision"], "text": "No supported fields"}).json()
+        assert invalid["issues"] and invalid["id"] is None
+        path = root + "/schedule-proposals/" + draft.json()["id"]
+        applied = browser.post(path + "/apply", json={"revision": trip["revision"]})
+        assert applied.status_code == 200, applied.text
+        activity = applied.json()["activities"][0]
+        assert activity["locked"] and activity["place"]["latitude"] is None
+        assert browser.post(path + "/apply", json={"revision": trip["revision"]}).status_code == 409
+        back = browser.post(path + "/undo", json={"revision": applied.json()["revision"]})
+        assert back.status_code == 200 and back.json()["activities"] == []
+
+
+def test_cross_zone_commitments_constrain_schedule_and_record_history(studio):
+    app, _ = studio
+    with TestClient(app) as client, TestClient(app) as stranger:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        row = client.post("/api/v1/trips", json=TRIP | {
+            "name": "Cross-zone trip", "destinations": ["Lisbon", "New York"], "timezone": "Europe/Lisbon",
+        }).json()
+        row = add(client, row, sample=False, start_time="10:00", duration_minutes=45).json()
+        root = "/api/v1/trips/" + row["id"]
+        day = row["start_date"]
+        start = {"day": day, "time": "09:00", "timezone": "Europe/Lisbon"}
+        end = {"day": day, "time": "08:00", "timezone": "America/New_York"}
+        payload = {"revision": row["revision"], "kind": "transfer", "title": "User-entered flight", "start": start, "end": end}
+        invalid = client.post(root + "/commitments", json=payload | {"end": end | {"time": "03:00"}})
+        assert invalid.status_code == 422
+        created = client.post(root + "/commitments", json=payload)
+        assert created.status_code == 201, created.text
+        transfer = created.json()
+        assert transfer["start"]["time"] == "09:00:00"
+        assert transfer["end"]["time"] == "08:00:00"
+        assert transfer["trip_day"] == day
+        checked = client.get(root + "/feasibility").json()
+        assert checked["status"] == "infeasible"
+        assert "overlaps_fixed_commitment" in {item["code"] for item in checked["diagnostics"]}
+        preview = client.post(root + "/schedule-proposals", json={"revision": transfer["revision"]}).json()
+        assert preview["changes"][0]["start_time"] == "13:00:00"
+        assert client.get(root + "/history").json()[0]["action"] == "commitment.created"
+        assert stranger.post("/api/v1/auth/guest").status_code == 201
+        assert stranger.get(root + "/history").status_code == 404
+        assert stranger.get(root + "/commitments").status_code == 404
+        removed = client.request("DELETE", root + "/commitments/" + transfer["id"], json={"revision": transfer["revision"]})
+        assert removed.status_code == 200, removed.text
+        assert client.get(root + "/feasibility").json()["status"] == "partially_verified"
+
+
+def test_opt_in_day_check_reports_provenance_without_provider_values(studio, monkeypatch):
+    from tripweave import travel_research
+
+    app, url = studio
+    configure_planning_adapters(monkeypatch)
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = client.post("/api/v1/trips/sample/lisbon").json()
+        day = trip["start_date"]
+        root = "/api/v1/trips/" + trip["id"]
+        first, second = [activity for activity in trip["activities"] if activity["day"] == day]
+        for row, start in ((first, "09:30"), (second, "11:00")):
+            reply = client.put(root + "/activities/" + row["id"], json={
+                "start_time": start, "duration_minutes": row["duration_minutes"], "revision": trip["revision"],
+            })
+            assert reply.status_code == 200, reply.text
+            trip = reply.json()
+
+        def provider(url, body, *_):
+            if url.endswith("computeRouteMatrix"):
+                return [{"destinationIndex": 1, "condition": "ROUTE_EXISTS", "duration": "173s"},
+                        {"originIndex": 1, "condition": "ROUTE_EXISTS", "duration": "173s"}]
+            city_point = body["locationBias"]["circle"]["center"]
+            tower = "Tower" in body["textQuery"]
+            dated = {"year": 2027, "month": 5, "day": 10}
+            return {"places": [{
+                "id": "privateVendorTower" if tower else "privateVendorMonastery",
+                "displayName": {"text": body["textQuery"]}, "location": city_point,
+                **({"currentOpeningHours": {"periods": [{"open": {"date": dated, "hour": 9},
+                    "close": {"date": dated, "hour": 18}}]}} if tower else {}),
+            }]}
+
+        monkeypatch.setattr(travel_research, "post_json", provider)
+        prompt = {"prompt": "Check the schedule for this day", "day": day, "revision": trip["revision"]}
+        ordinary = client.post(root + "/planning-runs", json=prompt).json()
+        assert run_once(make_engine(url))
+        assert client.get(root + "/planning-runs/" + ordinary["id"]).json()["output"]["evidence_review"] is None
+        run = client.post(root + "/planning-runs", json=prompt | {"research": True}).json()
+        assert run_once(make_engine(url))
+        result = client.get(root + "/planning-runs/" + run["id"]).json()
+        assert result["state"] == "complete"
+        assert result["output"]["proposal"] is None
+        review = result["output"]["evidence_review"]
+        assert review["checked_at"] and not review["truncated"]
+        rows = review["rows"]
+        assert [(r["kind"], r["activity_ids"], r["confidence"], r["source"]) for r in rows] == [
+            ("opening_hours", [first["id"]], "estimated", "google_maps"),
+            ("opening_hours", [second["id"]], "unknown", None),
+            ("travel_time", [first["id"], second["id"]], "estimated", "google_maps"),
+        ]
+        assert {r["day"] for r in rows} == {day}
+        assert all(set(row) == {"day", "activity_ids", "confidence", "source", "kind"} for row in rows)
+        assert "privateVendor" not in str(review)
+        assert client.get(root).json() == trip

@@ -21,6 +21,13 @@ class InviteCreate(Payload):
     role: MemberRole
 
 
+class HistoryEvent(BaseModel):
+    revision: int
+    action: str
+    actor: str
+    recorded_at: datetime
+
+
 class MemberView(BaseModel):
     id: str
     email: str | None

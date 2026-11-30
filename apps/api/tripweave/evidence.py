@@ -7,9 +7,10 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import travel_research, trips
+from . import commitments, travel_research, trips
 from .catalog import CATALOG, LISBON_TRIP, SAMPLE_TRIP
-from .feasibility import Fact, OpeningWindow, Rules, Stop, unique_instant
+from .feasibility import Fact, OpeningWindow, Rules, Stop, unique_instant, usable_travel
+from .planning_contracts import EvidenceReview, EvidenceReviewRow
 from .models import Activity, HoursEstimate, Place, TransitEstimate, Trip, TripDay
 from .schemas import EvidenceView, HoursView, TransitView
 
@@ -97,6 +98,39 @@ class PlanningSnapshot:
         return dict(at=self.at, openings=self.openings, travel=self.travel, locks=self.locks, rules=self.rules)
 
 
+def review(saved: PlanningSnapshot, checked: PlanningSnapshot, scoped: tuple[Stop, ...]) -> EvidenceReview:
+    """Report coverage and provenance without copying provider times or hours."""
+    rows = []
+    timed = []
+
+    def add(kind, ids, day, fact, saved_fact):
+        rows.append(EvidenceReviewRow(
+            kind=kind, day=day, activity_ids=ids, confidence=fact.confidence if fact else "unknown",
+            source=("saved_estimate" if fact is saved_fact else "google_maps") if fact else None,
+        ))
+
+    for stop in scoped:
+        key = (stop.place_id, stop.day)
+        hours = checked.openings.get(key)
+        if hours is not None and not hours.usable(checked.at):
+            hours = None
+        add("opening_hours", [stop.id], stop.day, hours, saved.openings.get(key))
+        if stop.start is not None and stop.duration_minutes > 0:
+            instant = unique_instant(stop.day, stop.start, checked.zone)
+            if instant is not None:
+                timed.append((instant, stop))
+
+    timed.sort(key=lambda entry: entry[0])
+    for (_, first), (_, second) in zip(timed, timed[1:]):
+        if first.day == second.day and first.place_id != second.place_id:
+            key = (first.place_id, second.place_id, first.day)
+            leg = checked.travel.get(key)
+            add("travel_time", [first.id, second.id], first.day,
+                leg if usable_travel(leg, checked.at) else None, saved.travel.get(key))
+    limit = 80
+    return EvidenceReview(checked_at=checked.at, rows=rows[:limit], truncated=len(rows) > limit)
+
+
 def snapshot(db: Session, trip: Trip) -> PlanningSnapshot:
     rows = list(db.scalars(select(Activity).where(Activity.trip_id == trip.id)
                            .order_by(Activity.day, Activity.position, Activity.id)))
@@ -125,11 +159,13 @@ def snapshot(db: Session, trip: Trip) -> PlanningSnapshot:
             travel_candidates[first.place_id, last.place_id, row.day].append(
                 Fact(row.minutes, "estimated", row.source, row.expires_at.replace(tzinfo=UTC)))
     dates = frozenset(db.scalars(select(TripDay.date).where(TripDay.trip_id == trip.id)))
+    busy = tuple(OpeningWindow(row.starts_at.replace(tzinfo=UTC), row.ends_at.replace(tzinfo=UTC))
+                 for row in commitments.rows(db, trip.id))
     if db.scalar(select(Trip.revision).where(Trip.id == trip.id)) != trip.revision:
         raise HTTPException(409, "Trip changed while loading the schedule. Try again.")
     return PlanningSnapshot(
         rows, stops, tuple(by_id[row.id] for row in rows if row.locked), zone, at,
-        Rules(trip.daily_limit_minutes, trip.preferred_daily_minutes, dates),
+        Rules(trip.daily_limit_minutes, trip.preferred_daily_minutes, dates, busy),
         _unambiguous(opening_candidates, at), _unambiguous(travel_candidates, at),
     )
 

@@ -16,12 +16,14 @@ def test_model_schema_usage_cost_and_bounded_payload(monkeypatch):
     monkeypatch.setenv("TRIPWEAVE_LLM_OUTPUT_USD_PER_MILLION", "10")
     assert model_intent.configured() is None
     monkeypatch.setenv("TRIPWEAVE_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("TRIPWEAVE_OPENAI_REASONING_EFFORT", "none")
 
     def reply(url, payload, headers, timeout):
         assert url == "https://api.openai.com/v1/responses"
         assert headers == {"Authorization": "Bearer test-value"}
         assert timeout == 2
         assert payload["store"] is False
+        assert payload["reasoning"] == {"effort": "none"}
         assert payload["tools"][0]["strict"] is True
         assert payload["tool_choice"]["name"] == "dispatch_plan"
         assert payload["parallel_tool_calls"] is False

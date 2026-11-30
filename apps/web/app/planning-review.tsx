@@ -2,6 +2,8 @@ import { dateLabel, type Activity, type Feasibility, type ScheduleProposal } fro
 
 export const dayLong = { weekday: "long", month: "long", day: "numeric" } as const;
 const descriptions: Record<string, string> = {
+  overlaps_fixed_commitment: "Overlaps a fixed reservation or transfer.",
+  fixed_commitments_overlap: "Fixed reservations or transfers overlap.",
   locked_activity_changed: "A locked activity changed.", empty_itinerary: "Add activities to check the itinerary.",
   outside_trip_dates: "The day is outside the trip dates.", daily_limit_exceeded: "The day exceeds its activity limit.",
   pace_preference_exceeded: "The day exceeds the preferred pace.", invalid_duration: "Set a positive duration.",

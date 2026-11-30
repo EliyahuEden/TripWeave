@@ -13,3 +13,4 @@ __pycache__/
 .env.local
 *.log
 
+*.pilot-receipt.json

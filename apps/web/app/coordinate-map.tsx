@@ -1,12 +1,13 @@
 "use client";
 
 import { Crosshair, MapPin, Minus, Navigation, Plus } from "lucide-react";
-import { useRef, useState, type PointerEvent } from "react";
+import { useId, useRef, useState, type PointerEvent } from "react";
 import type { Activity } from "./types";
 
 type Props = { activities: Activity[]; selected: string | null; onSelect: (id: string) => void };
 
 export function CoordinateMap({ activities, selected, onSelect }: Props) {
+  const heading = useId();
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const drag = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null);
@@ -35,9 +36,9 @@ export function CoordinateMap({ activities, selected, onSelect }: Props) {
     setPan({ x: event.clientX - x + offsetX, y: event.clientY - y + offsetY });
   }
 
-  return <section className="map-panel" aria-labelledby="map-title">
+  return <section className="map-panel" aria-labelledby={heading}>
     <div className="panel-heading map-heading">
-      <div><h2 id="map-title">Places map</h2><p>{points.length} mapped · {activities.length - points.length} without coordinates</p></div>
+      <div><h2 id={heading}>Places map</h2><p>{points.length} mapped · {activities.length - points.length} without coordinates</p></div>
       <Navigation size={19} aria-hidden="true" />
     </div>
     <div className="map-canvas" onPointerDown={startDrag} onPointerMove={moveDrag}

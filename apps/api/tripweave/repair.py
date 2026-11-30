@@ -3,11 +3,12 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from .feasibility import Stop, unique_instant
+from .feasibility import OpeningWindow, Stop, unique_instant
 
 
 def propose_schedule(
     stops: tuple[Stop, ...], locks: tuple[Stop, ...], zone: ZoneInfo,
+    commitments: tuple[OpeningWindow, ...] = (),
 ) -> tuple[Stop, ...]:
     """Move colliding unlocked starts later that day, preserving locked start times."""
     locked_ids = {stop.id for stop in locks}
@@ -21,6 +22,7 @@ def propose_schedule(
         timed = sorted((stop for stop in group if starts[stop.id] is not None), key=lambda stop: starts[stop.id])
         blocked = [(starts[stop.id], starts[stop.id] + timedelta(minutes=stop.duration_minutes))
                    for stop in timed if stop.id in locked_ids]
+        blocked.extend((window.start, window.end) for window in commitments)
         adjusted = {}
         for stop in timed:
             instant = starts[stop.id]
