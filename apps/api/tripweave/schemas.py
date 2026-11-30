@@ -143,7 +143,20 @@ class ActivityView(ActivityDetails):
     place: PlaceView
 
 
+class TripStage(Payload):
+    destination: Name
+    start_date: date
+    end_date: date
+    kind: Literal["stay", "travel", "rest"] = "stay"
+    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+
+
+class TripStagesUpdate(Revision):
+    stages: list[TripStage] = Field(max_length=60)
+
+
 class TripView(TripSummary):
+    stages: list[TripStage] = Field(default_factory=list)
     activities: list[ActivityView]
     travel_time_status: Literal["unknown", "estimated", "partially_estimated", "stale"] = "unknown"
 

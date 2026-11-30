@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowDown, ArrowRight, ArrowUpRight } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUpRight, CalendarDays, MapPin, ShieldCheck } from "lucide-react";
 import { redirect } from "next/navigation";
 import { legacyStudioHref, sampleHref } from "./journey-routes";
 import { JourneyHeader, PhotoCredit } from "./public-shell";
@@ -24,7 +24,22 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
           </div>
         </div>
         <div className="journey-hero-photo">
-          <Image src="/lisbon.webp" alt="Alfama rooftops overlooking the Tagus River in Lisbon" fill preload sizes="(max-width: 760px) 100vw, 650px" />
+          <Image src="/lisbon.webp" alt="Alfama rooftops overlooking the Tagus River in Lisbon" fill preload sizes="(max-width: 760px) 100vw, 80vw" />
+        </div>
+        <Link href={sampleHref("lisbon")} className="hero-sample">
+          <small>Sample itinerary</small>
+          <strong>Two days in Lisbon</strong>
+          <span>View places and day plans <ArrowRight size={15} aria-hidden="true" /></span>
+        </Link>
+      </section>
+      <section className="journey-steps" aria-labelledby="journey-steps-heading">
+        <div className="shell">
+          <h2 id="journey-steps-heading">How it works</h2>
+          <ol>
+            <li><CalendarDays size={21} aria-hidden="true" /><div><strong>Choose dates and destinations</strong><small>Start from a brief, a file, or a blank trip.</small></div></li>
+            <li><MapPin size={21} aria-hidden="true" /><div><strong>Arrange places and commitments</strong><small>See each day alongside its map.</small></div></li>
+            <li><ShieldCheck size={21} aria-hidden="true" /><div><strong>Review the schedule</strong><small>Check conflicts and approve suggested changes.</small></div></li>
+          </ol>
         </div>
       </section>
       <section id="sample" className="journey-sample-section" aria-labelledby="sample-heading">

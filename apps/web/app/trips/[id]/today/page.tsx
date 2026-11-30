@@ -1,4 +1,3 @@
-import { JourneyHeader } from "../../../public-shell";
 import { TodayView } from "./today-view";
 
 export default async function TodayPage({ params, searchParams }: {
@@ -7,10 +6,5 @@ export default async function TodayPage({ params, searchParams }: {
 }) {
   const { id } = await params;
   const { day } = await searchParams;
-  return <>
-    <JourneyHeader />
-    <main className="shell journey-page-main today-view">
-      <TodayView id={id} day={typeof day === "string" ? day : undefined} />
-    </main>
-  </>;
+  return <TodayView id={id} day={typeof day === "string" ? day : undefined} />;
 }

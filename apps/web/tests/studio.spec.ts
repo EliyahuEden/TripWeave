@@ -82,7 +82,9 @@ test("previews the repair before applying it and keeps the locked show", async (
   await page.getByRole("button", { name: "Check schedule" }).click();
   await expect(page.getByText("Schedule conflicts", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Preview timing changes" }).click();
-  await expect(page.getByText(/Late tea.*19:00 → 21:00/)).toBeVisible();
+  const comparison = page.getByRole("row", { name: /Late tea/ });
+  await expect(comparison.getByRole("cell").nth(0)).toContainText("19:00");
+  await expect(comparison.getByRole("cell").nth(1)).toContainText("21:00");
   await expect(tea.getByText("19:00")).toBeVisible();
   await page.getByRole("button", { name: "Apply timing changes" }).click();
   await expect(tea.getByText("21:00")).toBeVisible();
@@ -174,7 +176,9 @@ test("runs the local planner, shows its trace, and requires approval", async ({ 
   await assistant.getByText("Tool trace", { exact: true }).click();
   await expect(assistant.getByText(/Look up public starter places · Unavailable/)).toBeVisible();
   await expect(assistant.getByText(/Repair and validate schedule · Proposal ready/)).toBeVisible();
-  await expect(assistant.getByText(/Late tea.*19:00 → 21:00/)).toBeVisible();
+  const comparison = assistant.getByRole("row", { name: /Late tea/ });
+  await expect(comparison.getByRole("cell").nth(0)).toContainText("19:00");
+  await expect(comparison.getByRole("cell").nth(1)).toContainText("21:00");
   await expect(tea.getByText("19:00")).toBeVisible();
 
   await assistant.getByRole("button", { name: "Approve and apply" }).click();

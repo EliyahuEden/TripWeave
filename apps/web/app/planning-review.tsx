@@ -55,10 +55,16 @@ export function ScheduleProposalDetails({ proposal, activities }: { proposal: Sc
     {pendingText}
     {proposal.route && <p className="route-comparison"><strong>{proposal.route.estimated ? "Estimated transit" : "Transit"}{" "}
       {proposal.route.before_minutes} min → {proposal.route.after_minutes} min</strong> · {dateLabel(proposal.route.day, dayLong)} · Uses the existing start times</p>}
-    <ul>{proposal.changes.map(change => <li key={change.activity_id}>
-      <strong>{names.get(change.activity_id) ?? "Activity from an earlier revision"}</strong>
-      {change.old_start_time !== change.start_time && ` · ${change.old_start_time?.slice(0, 5) || "Any time"} → ${change.start_time?.slice(0, 5) || "Any time"}`}
-      {change.old_position !== change.position && ` · Stop ${change.old_position + 1} → ${change.position + 1}`}
-    </li>)}</ul>
+    <div className="proposal-comparison">
+      <table>
+        <caption className="visually-hidden">Proposed itinerary changes</caption>
+        <thead><tr><th scope="col">Activity</th><th scope="col">Saved schedule</th><th scope="col">Proposed schedule</th></tr></thead>
+        <tbody>{proposal.changes.map(change => <tr key={change.activity_id}>
+          <th scope="row">{names.get(change.activity_id) ?? "Activity from an earlier revision"}</th>
+          <td>{change.old_start_time?.slice(0, 5) ?? "Any time"}<small>Stop {change.old_position + 1}</small></td>
+          <td>{change.start_time?.slice(0, 5) ?? "Any time"}<small>Stop {change.position + 1}</small></td>
+        </tr>)}</tbody>
+      </table>
+    </div>
   </>;
 }

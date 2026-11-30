@@ -1,8 +1,8 @@
 from datetime import UTC, date, datetime, time as wall_time, timedelta
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -30,9 +30,15 @@ class Endpoint(Payload):
         return instant
 
 
+CommitmentCategory = Literal["flight", "train", "road", "ferry", "lodging", "dining", "activity", "other"]
+
+
 class CommitmentBase(Payload):
     kind: Literal["transfer", "reservation"]
     title: Name
+    category: CommitmentCategory | None = None
+    location: Annotated[str, StringConstraints(strip_whitespace=True, max_length=180)] = ""
+    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)] = ""
     start: Endpoint
     end: Endpoint
 
@@ -40,6 +46,10 @@ class CommitmentBase(Payload):
 class CommitmentInput(CommitmentBase, Revision):
     @model_validator(mode="after")
     def chronological(self):
+        if self.category is not None and self.category != "other":
+            transfer = self.category in {"flight", "train", "road", "ferry"}
+            if transfer != (self.kind == "transfer"):
+                raise ValueError("Choose a category that matches the commitment type.")
         if self.start.instant() >= self.end.instant():
             raise ValueError("The end must come after the start across both timezones.")
         return self
@@ -77,6 +87,7 @@ def view(row: TripCommitment, trip_timezone: str) -> CommitmentView:
         return Endpoint(day=value.date(), time=value.time(), timezone=timezone)
     zone = ZoneInfo(trip_timezone)
     return CommitmentView(id=row.id, kind=row.kind, title=row.title,
+                          category=row.category, location=row.location or "", notes=row.notes or "",
                           trip_day=row.starts_at.replace(tzinfo=UTC).astimezone(zone).date(),
                           through_day=(row.ends_at.replace(tzinfo=UTC) - timedelta(microseconds=1)).astimezone(zone).date(),
                           start=local(row.starts_at, row.start_zone), end=local(row.ends_at, row.end_zone))
@@ -87,6 +98,7 @@ def create(trip: Trip, payload: CommitmentInput) -> TripCommitment:
     if not covers(start, end, trip.start_date, trip.end_date, trip.timezone):
         raise HTTPException(422, "The commitment must fit inside the trip dates in the trip's timezone.")
     return TripCommitment(
-        trip_id=trip.id, title=payload.title, kind=payload.kind, starts_at=start.replace(tzinfo=None),
+        trip_id=trip.id, title=payload.title, kind=payload.kind, category=payload.category,
+        location=payload.location, notes=payload.notes, starts_at=start.replace(tzinfo=None),
         ends_at=end.replace(tzinfo=None), start_zone=payload.start.timezone, end_zone=payload.end.timezone,
     )

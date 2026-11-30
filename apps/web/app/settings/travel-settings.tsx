@@ -1,0 +1,129 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, type FormEvent } from "react";
+import { UserRound } from "lucide-react";
+import { currencies, type Currency } from "../trip-budget";
+import { ApiError, request, type Identity, type StarterPace } from "../types";
+
+type Settings = { display_name: string; bio: string; pace: StarterPace; currency: Currency; timezone: string | null };
+
+export function TravelSettings() {
+  const router = useRouter();
+  const [identity, setIdentity] = useState<Identity>();
+  const [settings, setSettings] = useState<Settings>();
+  const [failure, setFailure] = useState("");
+  const [status, setStatus] = useState("");
+  const [signIn, setSignIn] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    Promise.all([request<Identity>("/auth/me"), request<Settings>("/settings")]).then(([account, preferences]) => {
+      if (current) { setIdentity(account); setSettings(preferences); }
+    }, cause => {
+      if (current) {
+        setSignIn(cause instanceof ApiError && cause.status === 401);
+        setFailure(cause instanceof Error ? cause.message : "Could not load settings.");
+      }
+    });
+    return () => { current = false; };
+  }, []);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    setBusy(true);
+    setStatus("");
+    setFailure("");
+    try {
+      await request<Settings>("/settings", "PUT", values);
+      setStatus("Settings saved.");
+    } catch (cause) {
+      setFailure(cause instanceof Error ? cause.message : "Could not save settings.");
+    } finally { setBusy(false); }
+  }
+
+  async function downloadProfile() {
+    setFailure("");
+    setStatus("");
+    try {
+      const [account, preferences, savedPlaces] = await Promise.all([
+        request<Identity>("/auth/me"), request<Settings>("/settings"), request<string[]>("/catalog/saved"),
+      ]);
+      const data = new Blob([JSON.stringify({ email: account.email, preferences, saved_places: savedPlaces }, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "tripweave-profile.json";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatus("Profile exported.");
+    } catch (cause) {
+      setFailure(cause instanceof Error ? cause.message : "Could not export your profile.");
+    }
+  }
+
+  async function signOut() {
+    setBusy(true);
+    setFailure("");
+    try {
+      await request<void>("/auth/logout", "POST");
+      router.replace("/sign-in");
+    } catch (cause) {
+      setFailure(cause instanceof Error ? cause.message : "Could not sign out.");
+      setBusy(false);
+    }
+  }
+
+  if (signIn) return <div className="atlas-panel"><p>Sign in to manage your account.</p>
+    <Link href="/sign-in?next=%2Fsettings" className="button primary">Sign in</Link></div>;
+  if (!settings) return failure ? <p role="alert" className="message error">{failure}</p> : <p role="status">Loading settings…</p>;
+
+  return <form className="atlas-form" onSubmit={save}>
+    <div className="settings-grid">
+      <section className="atlas-panel" aria-labelledby="profile-heading">
+        <h2 id="profile-heading">Personal information</h2>
+        <div className="profile-fields">
+          <span className="profile-avatar" aria-hidden="true"><UserRound size={30} /></span>
+          <div className="atlas-form">
+            <label>Display name<input name="display_name" autoComplete="name" maxLength={80} defaultValue={settings.display_name} /></label>
+            <label>Bio<textarea name="bio" rows={3} maxLength={160} defaultValue={settings.bio} /></label>
+            <div className="atlas-account-email"><strong>Account email</strong><p>{identity?.email ?? "Guest account"}</p></div>
+          </div>
+        </div>
+        {identity?.email ? <div className="journey-actions">
+          <Link href="/account">Reset password</Link>
+          <button className="button secondary" type="button" disabled={busy} onClick={() => void signOut()}>Sign out</button>
+        </div> : <Link href="/studio?auth=sign-up&next=%2Fsettings">Add an email and password</Link>}
+      </section>
+      <section className="atlas-panel" aria-labelledby="preferences-heading">
+        <h2 id="preferences-heading">Travel preferences</h2>
+        <div className="atlas-form">
+          <label>Preferred travel pace<select name="pace" defaultValue={settings.pace}>
+            <option value="relaxed">Relaxed</option><option value="balanced">Balanced</option><option value="active">Active</option>
+          </select></label>
+          <div className="atlas-fields">
+            <label>Default currency<select name="currency" defaultValue={settings.currency}>
+              {currencies.map(currency => <option key={currency}>{currency}</option>)}
+            </select></label>
+            <label>Default time zone<input name="timezone" defaultValue={settings.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone} required maxLength={80}
+              placeholder="Europe/Lisbon" aria-describedby="timezone-hint" /></label>
+          </div>
+          <small id="timezone-hint">Use an IANA time zone, such as Europe/Lisbon.</small>
+        </div>
+      </section>
+    </div>
+    <section className="atlas-panel" aria-labelledby="settings-privacy">
+      <h2 id="settings-privacy">Privacy &amp; data</h2>
+      <p className="atlas-muted">Download your account email, saved preferences and saved place IDs.</p>
+      <button type="button" className="button secondary" disabled={busy} onClick={() => void downloadProfile()}>Download profile</button>
+    </section>
+    <div className="atlas-form-actions">
+      <button className="button primary" disabled={busy}>Save changes</button>
+      {status && <p role="status">{status}</p>}
+    </div>
+    {failure && <p role="alert" className="message error">{failure}</p>}
+  </form>;
+}

@@ -5,8 +5,8 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from .catalog import sample_trip
-from .models import Activity, AuditEvent, Destination, HoursEstimate, Place, TransitEstimate, Trip, TripDay, TripMember
-from .schemas import ActivityView, PlaceView, TripInput, TripSummary, TripView
+from .models import Activity, AuditEvent, Destination, HoursEstimate, ItineraryVersion, Place, TransitEstimate, Trip, TripDay, TripMember
+from .schemas import ActivityView, PlaceView, TripInput, TripStage, TripSummary, TripView
 
 
 def now() -> datetime:
@@ -73,7 +73,27 @@ def detail(db: Session, trip: Trip, role: str) -> TripView:
             status = "estimated" if fresh == len(active_legs) else "partially_estimated"
         elif durations:
             status = "stale"
-    return TripView(**summary(db, trip, role).model_dump(), activities=activities, travel_time_status=status)
+    return TripView(**summary(db, trip, role).model_dump(), activities=activities, travel_time_status=status, stages=trip.stages or [])
+
+
+def validate_stages(stages: list[TripStage], start: date, end: date, destinations: list[str]) -> list[TripStage]:
+    ordered = sorted(stages, key=lambda stage: stage.start_date)
+    if any(not start <= stage.start_date <= stage.end_date <= end or stage.destination not in destinations
+           for stage in ordered):
+        raise HTTPException(422, "Each stage needs a saved destination and ordered dates inside the trip.")
+    if any(first.end_date >= second.start_date for first, second in zip(ordered, ordered[1:])):
+        raise HTTPException(422, "Journey stages cannot overlap on the same day.")
+    return ordered
+
+
+def protected_days(trip: Trip) -> frozenset[date]:
+    protected = set()
+    for entry in trip.stages or []:
+        stage = TripStage.model_validate(entry)
+        if stage.kind != "stay":
+            protected.update(stage.start_date + timedelta(days=offset)
+                             for offset in range((stage.end_date - stage.start_date).days + 1))
+    return frozenset(protected)
 
 
 def update_calendar(db: Session, trip: Trip, data: TripInput):
@@ -114,6 +134,26 @@ def seed_trip(db: Session, user_id: str, city: str = "chengdu"):
     return trip
 
 
+def save_checkpoint(db: Session, trip: Trip, revision: int):
+    rows = db.execute(select(Activity, Place).join(Place, Place.id == Activity.place_id)
+                      .where(Activity.trip_id == trip.id).order_by(Activity.day, Activity.position, Activity.id)).all()
+    activities = []
+    for activity, place in rows:
+        view = ActivityView(
+            id=activity.id, day=activity.day, position=activity.position, notes=activity.notes,
+            duration_minutes=activity.duration_minutes, start_time=activity.start_time, locked=activity.locked,
+            place=PlaceView(name=place.name, category=place.category, latitude=place.latitude, longitude=place.longitude,
+                            source=place.source, recorded_at=place.recorded_at.replace(tzinfo=UTC).isoformat()),
+        )
+        activities.append({"activity": view.model_dump(mode="json"), "place_id": place.id})
+    db.add(ItineraryVersion(trip_id=trip.id, revision=revision, timezone=trip.timezone, activities=activities))
+    cutoff = db.scalar(select(ItineraryVersion.revision).where(ItineraryVersion.trip_id == trip.id)
+                       .order_by(ItineraryVersion.revision.desc()).offset(24).limit(1))
+    if cutoff is not None:
+        db.execute(delete(ItineraryVersion).where(ItineraryVersion.trip_id == trip.id,
+                                                  ItineraryVersion.revision < cutoff))
+
+
 def bump(
     db: Session, trip: Trip, revision: int, user_id: str, action: str, *,
     allow_archived: bool = False, owner_only: bool = False,
@@ -129,6 +169,8 @@ def bump(
     if result.rowcount != 1:
         raise HTTPException(409, "Trip changed or is archived. The latest version will be loaded.")
     db.refresh(trip)
+    if action.startswith(("activity.", "proposal.")) or action == "itinerary.version_restored":
+        save_checkpoint(db, trip, revision)
     record(db, trip, user_id, action)
 
 

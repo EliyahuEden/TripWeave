@@ -45,7 +45,7 @@ def draft(plan: evidence.PlanningSnapshot, trip: Trip, brief: StarterBrief, pace
     if pace == "relaxed" and plan.rules.preferred_daily_minutes is not None:
         max_minutes = min(max_minutes, plan.rules.preferred_daily_minutes)
     first = trip.start_date + timedelta(days=int(brief.protect_arrival))
-    dates = [day for day in sorted(plan.rules.allowed_dates or ()) if day >= first]
+    dates = [day for day in sorted(plan.rules.allowed_dates or ()) if day >= first and day not in plan.protected_days]
     available = {}
     for day in dates:
         start = unique_instant(day, time(9), plan.zone)

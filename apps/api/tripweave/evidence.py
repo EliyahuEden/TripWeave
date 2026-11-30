@@ -72,6 +72,7 @@ class PlanningSnapshot:
     rules: Rules
     openings: dict[tuple[str, date], Fact[tuple[OpeningWindow, ...]]]
     travel: dict[tuple[str, str, date], Fact[int]]
+    protected_days: frozenset[date] = frozenset()
 
     def public_places(self, db: Session, trip_id: str, day: date | None) -> tuple[travel_research.PublicPlace, ...]:
         stop_places = {stop.place_id for stop in self.stops if day is None or stop.day == day}
@@ -166,7 +167,7 @@ def snapshot(db: Session, trip: Trip) -> PlanningSnapshot:
     return PlanningSnapshot(
         rows, stops, tuple(by_id[row.id] for row in rows if row.locked), zone, at,
         Rules(trip.daily_limit_minutes, trip.preferred_daily_minutes, dates, busy),
-        _unambiguous(opening_candidates, at), _unambiguous(travel_candidates, at),
+        _unambiguous(opening_candidates, at), _unambiguous(travel_candidates, at), trips.protected_days(trip),
     )
 
 

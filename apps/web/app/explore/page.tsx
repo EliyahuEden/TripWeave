@@ -1,13 +1,12 @@
 import { Discovery } from "./discovery";
-import { JourneyHeader } from "../public-shell";
+import { AtlasPage } from "../atlas-shell";
 
 export default function ExplorePage() {
-  return <>
-    <JourneyHeader />
-    <main className="shell journey-page-main" aria-labelledby="explore-title">
+  return <AtlasPage active="explore">
+      <header className="atlas-page-heading">
       <h1 id="explore-title">Explore places</h1>
-      <p className="journey-intro">Browse the Lisbon and Chengdu sample catalogs, save places, or add them to an itinerary.</p>
+      <p>Browse the Lisbon and Chengdu sample catalogs, save places, or add them to an itinerary.</p>
+      </header>
       <Discovery />
-    </main>
-  </>;
+  </AtlasPage>;
 }

@@ -7,6 +7,7 @@ import {
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { AtlasRail } from "./atlas-shell";
 import { PhotoCredit } from "./public-shell";
 import { sampleHref, studioHref, studioTarget, tripReturn } from "./journey-routes";
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
@@ -37,6 +38,8 @@ export default function Studio() {
   const [selected, setSelected] = useState<string | null>(null);
   const [modal, setModal] = useState<Modal>(null);
   const [briefStart, setBriefStart] = useState(false);
+  const [importStart, setImportStart] = useState(false);
+  const [defaultZone, setDefaultZone] = useState<string>();
   const [creationDraft, setCreationDraft] = useState<TripInput>();
   const [signInRequired, setSignInRequired] = useState(false);
   const [presetPlace, setPresetPlace] = useState<string>();
@@ -70,7 +73,10 @@ export default function Studio() {
     setFeasibility(null);
     setProposal(null);
     setTimelinePreview(null);
-    if (!keepAddress) window.history.replaceState(null, "", studioHref(value.id, preferredDay ? day : undefined, stop));
+    if (!keepAddress) {
+      const anchor = url?.hash === "#planning-assistant" || url?.hash === "#schedule-check-title" ? url.hash : "";
+      window.history.replaceState(null, "", studioHref(value.id, preferredDay ? day : undefined, stop) + anchor);
+    }
   }, []);
 
   const boot = useCallback(async () => {
@@ -89,8 +95,12 @@ export default function Studio() {
       ]);
       setIdentity(profile);
       setCatalog(examples);
-      const list = profile ? await request<TripSummary[]>("/trips") : [];
-      setTrips(list);
+      const [list, preferences] = profile ? await Promise.all([
+        request<TripSummary[]>("/trips"),
+        request<{ timezone: string | null }>("/settings").catch(() => undefined),
+      ]) : [[], undefined] as const;
+      setDefaultZone(preferences?.timezone ?? undefined);
+      setTrips([...list]);
       if (target && target !== "sample" && target !== "sample-lisbon") {
         if (!profile) {
           setTrip(null);
@@ -112,10 +122,14 @@ export default function Studio() {
         }
         return;
       }
-      const brief = address.searchParams.get("start") === "brief";
-      const manual = address.searchParams.get("start") === "manual" || brief;
+      const start = address.searchParams.get("start");
+      const brief = start === "brief";
+      const importing = start === "import";
+      const manual = start === "manual" || brief || importing;
       setBriefStart(brief);
-      const auth = address.searchParams.get("auth") === "sign-in";
+      setImportStart(importing);
+      const authMode = address.searchParams.get("auth");
+      const auth = authMode === "sign-in" || authMode === "sign-up";
       const next = tripReturn(address.searchParams.get("next"));
       if (auth && next && profile?.email) {
         router.replace(next);
@@ -125,7 +139,7 @@ export default function Studio() {
       choose(await request<Trip>(entry ? "/trips/" + entry.id : target === "sample-lisbon" ? "/sample/lisbon" : "/sample"),
              address, manual || auth);
       if (manual) setModal("create");
-      if (auth && !profile?.email) setModal(profile ? "sign-up" : "sign-in");
+      if (auth && !profile?.email) setModal(authMode === "sign-up" || profile ? "sign-up" : "sign-in");
     } catch (cause) {
       setTrip(null);
       setError(cause instanceof Error ? cause.message : "Unable to load the studio.");
@@ -135,6 +149,14 @@ export default function Studio() {
   }, [choose, router]);
 
   useEffect(() => { void boot(); }, [boot]);
+
+  useEffect(() => {
+    if (loading || !trip) return;
+    const anchor = window.location.hash.slice(1);
+    if (anchor === "schedule-check-title" || anchor === "planning-assistant") {
+      window.requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView());
+    }
+  }, [loading, trip?.id]);
 
   async function run(operation: () => Promise<void>, refresh?: boolean, reportError: (message: string) => void = setError) {
     if (pending.current) return;
@@ -239,7 +261,8 @@ export default function Studio() {
         setCreationDraft(undefined);
       }
       sync(value);
-      setModal(null);
+      setModal(!update && importStart ? "import" : null);
+      setImportStart(false);
       setNotice("Trip saved");
       if (!update && briefStart) {
         window.requestAnimationFrame(() => document.getElementById("starter-heading")?.focus());
@@ -330,6 +353,7 @@ export default function Studio() {
     setSelected(null);
     window.requestAnimationFrame(() => document.getElementById("trip-preview")?.focus());
   }
+  const stage = trip?.stages.find(item => day >= item.start_date && day <= item.end_date);
   const focused = activities.find(activity => activity.id === selected);
   const editable = Boolean(trip && trip.role !== "viewer" && !trip.archived);
   const preview = trip?.id === "sample" || trip?.id === "sample-lisbon";
@@ -342,6 +366,10 @@ export default function Studio() {
 
   return <>
     <a href="#itinerary" className="skip-link">Skip to itinerary</a>
+    <div className="atlas-frame studio-frame">
+    <AtlasRail active="studio" tripId={preview ? undefined : trip?.id}
+      canManage={trip?.role !== "viewer"} isOwner={trip?.role === "owner"} />
+    <div className="atlas-body">
     <header className="site-header">
       <div className="shell topbar">
         <a className="brand" href="/" aria-label="TripWeave home"><span><Route size={21} /></span>TripWeave</a>
@@ -420,8 +448,11 @@ export default function Studio() {
           <div><strong>Viewing proposed schedule</strong><p>The saved itinerary is unchanged.</p></div>
           <button className="button secondary" type="button" onClick={() => setTimelinePreview(null)}>Return to saved itinerary</button>
         </div>}
-        {starterAvailable && trip && <StarterWorkspace key={"starter-" + trip.id} trip={trip} catalog={catalog}
-          onTrip={sync} onRevision={revision => sync({ ...trip, revision })} busy={busy} />}
+        <div className="studio-view-switch" role="group" aria-label="Studio view">
+          <button type="button" aria-pressed={mobileView === "list"} onClick={() => setMobileView("list")}>List</button>
+          <button type="button" aria-pressed={mobileView === "map"} onClick={() => setMobileView("map")}>Map</button>
+        </div>
+        <div className="studio-columns" data-mobile-view={mobileView}>
         <nav className="days" aria-label="Trip days">
           {dates.map((date, index) => <button key={date} type="button" className={date === dropDate ? "drop-target" : ""}
             aria-pressed={day === date} onClick={() => selectDay(date)}
@@ -434,15 +465,9 @@ export default function Studio() {
             <span>Day {index + 1}</span><small>{dateLabel(date, { weekday: "short", month: "short", day: "numeric" })}</small>
           </button>)}
         </nav>
-
-        <div className="studio-view-switch" role="group" aria-label="Studio view">
-          <button type="button" aria-pressed={mobileView === "list"} onClick={() => setMobileView("list")}>List</button>
-          <button type="button" aria-pressed={mobileView === "map"} onClick={() => setMobileView("map")}>Map</button>
-        </div>
-        <div className="studio-columns" data-mobile-view={mobileView}>
           <section className="timeline-panel" aria-labelledby="day-title">
             <div className="panel-heading">
-              <div><h2 id="day-title">{day && dateLabel(day, dayLong)}</h2><p>{activities.length} {activities.length === 1 ? "activity" : "activities"}</p></div>
+              <div><h2 id="day-title">{day && dateLabel(day, dayLong)}</h2><p>{activities.length} {activities.length === 1 ? "activity" : "activities"}{stage && " / " + stage.destination}{stage?.kind === "travel" ? " / Travel day" : stage?.kind === "rest" ? " / Rest day" : ""}</p></div>
               {timelineEditable && <button className="button secondary" onClick={() => open("activity")} disabled={busy}><Plus size={16} /> Add activity</button>}
             </div>
             {activities.length ? <ol className="timeline">
@@ -499,7 +524,22 @@ export default function Studio() {
 
           <CoordinateMap key={trip.id + day} activities={activities} selected={focused?.id ?? null}
             onSelect={id => selectStop(id)} />
+          <aside className="stop-inspector atlas-panel" aria-label="Activity details">
+            <h2>Activity details</h2>
+            {focused ? <>
+              <strong>{focused.place.name}</strong>
+              <dl><div><dt>Start</dt><dd>{focused.start_time?.slice(0, 5) ?? "Any time"}</dd></div>
+                <div><dt>Duration</dt><dd>{focused.duration_minutes} min</dd></div>
+                <div><dt>Hours</dt><dd>{focused.place.hours_status === "estimated" ? "Estimated" :
+                  focused.place.hours_status === "stale" ? "Stale estimate" : "Unknown"}</dd></div></dl>
+              {focused.locked && <p><LockKeyhole size={14} /> Locked start</p>}
+            </> : <p>Select a stop on the timeline or map.</p>}
+            {!preview && <Link className="button secondary" href={"/trips/" + trip.id + "/planning"}><Compass size={15} /> Ask the planner</Link>}
+          </aside>
         </div>
+
+        {starterAvailable && trip && <StarterWorkspace key={"starter-" + trip.id} trip={trip} catalog={catalog}
+          onTrip={sync} onRevision={revision => sync({ ...trip, revision })} busy={busy} />}
 
         {!preview && <PlanningWorkspace key={trip.id} trip={trip} day={day} editable={editable} busy={busy} onPreview={previewOnTrip}
           onApply={(review, action, onSaved, onError) => void run(async () => {
@@ -570,6 +610,8 @@ export default function Studio() {
         </footer>
       </>}
     </main>
+    </div>
+    </div>
 
     {modal && <Dialog key={modal} title={
       modal === "journey" ? "Journey details" : modal === "import" ? "Import an itinerary" : modal === "create" ? "Create a trip" : modal === "trip" ? "Trip details" :
@@ -579,7 +621,7 @@ export default function Studio() {
       setModal(null);
       setError("");
       setSignInRequired(false);
-      if (modal === "create") setCreationDraft(undefined);
+      if (modal === "create") { setCreationDraft(undefined); setImportStart(false); }
       const address = new URL(window.location.href);
       if (trip && (address.searchParams.has("auth") || address.searchParams.has("start"))) {
         window.history.replaceState(null, "", studioHref(trip.id, day));
@@ -589,7 +631,7 @@ export default function Studio() {
       {(modal === "create" || modal === "trip") && <>
         <TripForm trip={modal === "trip" && trip ? trip : creationDraft ?? (briefStart ? {
           name: "Lisbon itinerary", destinations: ["Lisbon"], start_date: "", end_date: "", timezone: "Europe/Lisbon",
-        } : undefined)} onSave={saveTrip}
+        } : undefined)} defaultZone={defaultZone} onSave={saveTrip}
           action={modal === "trip" ? "Save trip details" : "Create trip"} busy={busy} />
         {modal === "trip" && trip?.role === "owner" && <button type="button" className="button quiet danger" disabled={busy}
           onClick={() => void run(async () => {

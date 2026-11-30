@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import type { Trip } from "../app/types";
 
@@ -70,4 +71,130 @@ test("records a cross-zone transfer, shows its revision, and reads it in Trip Mo
   await page.goto("/trips/" + trip.id + "/today");
   await expect(page.getByText("Flight to New York", { exact: true })).toBeVisible();
   await expect(page.getByText(/America\/New_York/)).toBeVisible();
+});
+
+
+test("saves preferences and reloads a trip budget with actual expense totals", async ({ page }) => {
+  const trip = await makeTrip(page);
+  await page.goto("/settings");
+  await page.getByLabel("Display name").fill("Alex Traveler");
+  await page.getByLabel("Preferred travel pace").selectOption("relaxed");
+  await page.getByLabel("Default currency").selectOption("USD");
+  await page.getByLabel("Default time zone").fill("Europe/Lisbon");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Settings saved.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Display name")).toHaveValue("Alex Traveler");
+  await page.goto("/trips/" + trip.id + "/overview");
+  await expect(page.getByRole("heading", { name: "Itinerary at a glance" })).toBeVisible();
+  await page.getByRole("link", { name: "Budget", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Currency", exact: true })).toHaveValue("USD");
+  await page.getByLabel("Target budget").fill("120");
+  await page.getByRole("button", { name: "Save budget" }).click();
+  await expect(page.getByText(/0% of target spent/)).toBeVisible();
+  await page.getByRole("button", { name: "Add expense" }).click();
+  await page.getByLabel("Payee or description").fill("Lunch at the market");
+  await page.getByLabel("Amount (USD)").fill("15.35");
+  await page.getByLabel("Expense category").selectOption("Food");
+  await page.getByRole("button", { name: "Save expense" }).click();
+  await expect(page.getByText(/13% of target spent/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Lunch at the market")).toBeVisible();
+  await expect(page.getByLabel("Food share of spending")).toHaveAttribute("value", "1535");
+  await page.getByRole("button", { name: "Edit expense Lunch at the market" }).click();
+  await page.getByLabel("Amount (USD)").fill("24.00");
+  await page.getByRole("button", { name: "Save expense" }).click();
+  await expect(page.getByText(/20% of target spent/)).toBeVisible();
+  await page.getByRole("button", { name: "Remove expense Lunch at the market" }).click();
+  await page.getByRole("button", { name: "Confirm removal" }).click();
+  await expect(page.getByText("No expenses recorded.")).toBeVisible();
+});
+
+test("draws the local Belém basemap and keeps sample timings unknown", async ({ page }, testInfo) => {
+  await page.goto("/samples/lisbon");
+  if (testInfo.project.name === "mobile") await page.getByRole("button", { name: "Map", exact: true }).click();
+  await expect(page.getByRole("link", { name: /OpenStreetMap contributors/ })).toBeVisible();
+  await page.getByRole("button", { name: "Show Belém Tower on itinerary" }).click();
+  await expect(page.getByRole("button", { name: "Show Belém Tower on itinerary" })).toHaveAttribute("aria-pressed", "true");
+});
+
+
+test("reviews a saved checkpoint and restores it only after confirmation", async ({ page }) => {
+  const trip = await makeTrip(page);
+  const root = "/api/v1/trips/" + trip.id;
+  const create = await page.request.post(root + "/activities", { data: {
+    revision: trip.revision, day: trip.start_date, duration_minutes: 40,
+    place: { name: "Market visit", category: "Food" },
+  } });
+  expect(create.status()).toBe(201);
+  const saved = await create.json() as Trip;
+  expect((await page.request.delete(root + "/activities/" + saved.activities[0].id, { data: {
+    revision: saved.revision,
+  } })).status()).toBe(200);
+  await page.goto("/trips/" + trip.id + "/history");
+  await page.getByRole("button", { name: "Revision " + saved.revision, exact: true }).click();
+  await expect(page.getByText("Restored visits")).toBeVisible();
+  await expect(page.getByText("Market visit", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Restore this revision" }).click();
+  expect((await (await page.request.get(root)).json()).activities).toHaveLength(0);
+  await page.getByRole("button", { name: "Confirm restoration" }).click();
+  await expect(page.getByText(/Itinerary restored as revision/)).toBeVisible();
+  expect((await (await page.request.get(root)).json()).activities).toHaveLength(1);
+});
+
+
+test("saves a travel day and shows it in the studio and trip mode", async ({ page }) => {
+  const trip = await makeTrip(page);
+  await page.goto("/trips/" + trip.id + "/stages");
+  await page.getByRole("button", { name: "Add stage", exact: true }).click();
+  await page.getByLabel("Day type").selectOption("travel");
+  await page.getByLabel("Stage notes").fill("Leave time for the transfer.");
+  await page.getByRole("button", { name: "Save stages" }).click();
+  await expect(page.getByText("Journey stages saved.")).toBeVisible();
+  await page.getByRole("link", { name: "Open studio", exact: true }).click();
+  await expect(page.getByText(/0 activities \/ Lisbon \/ Travel day/)).toBeVisible();
+  await page.getByRole("link", { name: "Trip mode", exact: true }).click();
+  await expect(page.getByText(/Lisbon \/ Travel day \/ Times shown/)).toBeVisible();
+});
+
+test("opens a shareable sample place detail with provenance", async ({ page }) => {
+  await page.goto("/explore");
+  await page.getByLabel("Search places").fill("belem tower");
+  await page.getByRole("link", { name: "Place details" }).click();
+  await expect(page).toHaveURL(/\/explore\/lisbon-tower$/);
+  await expect(page.getByRole("heading", { name: "Belém Tower", exact: true })).toBeVisible();
+  await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: /OpenStreetMap contributors/ })).toBeVisible();
+});
+
+
+test("uses the trip's dedicated planning and schedule inspector routes", async ({ page }) => {
+  const trip = await makeTrip(page);
+  await page.goto("/trips/" + trip.id + "/overview");
+  await page.getByRole("link", { name: "Schedule check", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Schedule inspector" })).toBeVisible();
+  await page.getByRole("button", { name: "Check schedule", exact: true }).click();
+  await expect(page.getByText("Partially verified", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "AI planning", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "AI planning workspace" })).toBeVisible();
+  await page.getByLabel("What should TripWeave check or change?").fill("Check the schedule");
+  await page.getByRole("button", { name: "Run planner" }).click();
+  await expect(page.getByText("Partially verified", { exact: true })).toBeVisible();
+});
+
+
+test("signs in from the dedicated page and returns to account settings", async ({ page }) => {
+  const email = `atlas-${randomUUID()}@example.com`;
+  const password = "dedicated-ui-test-password";
+  expect((await page.request.post("/api/v1/auth/signup", { data: { email, password } })).status()).toBe(201);
+  expect((await page.request.post("/api/v1/auth/logout")).status()).toBe(204);
+  await page.goto("/sign-in?next=%2Fsettings");
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByText(email, { exact: true })).toBeVisible();
+  const profile = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download profile" }).click();
+  expect((await profile).suggestedFilename()).toBe("tripweave-profile.json");
 });

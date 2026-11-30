@@ -1,9 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { Bookmark, MapPin } from "lucide-react";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import { ArrowUpRight, Bookmark, Clock3, MapPin } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { CoordinateMap } from "../coordinate-map";
+import { PhotoCredit } from "../public-shell";
 import { studioHref } from "../journey-routes";
 import { ApiError, categories, request, type Activity, type SamplePlace, type TripSummary } from "../types";
 
@@ -18,7 +21,8 @@ function normalize(value: string) {
   return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 }
 
-export function Discovery() {
+export function Discovery({ initialPlace }: { initialPlace?: string }) {
+  const router = useRouter();
   const [catalog, setCatalog] = useState<SamplePlace[]>();
   const [saved, setSaved] = useState<string[]>([]);
   const [trips, setTrips] = useState<TripSummary[]>([]);
@@ -57,7 +61,9 @@ export function Discovery() {
       (!onlySaved || saved.includes(place.id)) &&
       (!query || normalize(place.name + " " + cityNames[placeCity] + " " + place.category).includes(query));
   }), [catalog, search, city, category, onlySaved, saved]);
-  const place = results.find(item => item.id === selected) ?? results[0];
+  const place = initialPlace ? catalog?.find(item => item.id === initialPlace) :
+    results.find(item => item.id === selected) ?? results[0];
+  const currentCity = place ? cityOf(place) : undefined;
   const trip = trips.find(item => item.id === chosenTrip) ?? trips[0];
   const addHref = trip && place ? studioHref(trip.id) + "?place=" + encodeURIComponent(place.id) : null;
   const pins = results.filter(item => place && cityOf(item) === cityOf(place)).map<Activity>((item, position) => ({
@@ -80,7 +86,7 @@ export function Discovery() {
   }
 
   return <section className="discovery" aria-label="Sample place discovery">
-    <div className="discovery-filters">
+    {!initialPlace && <div className="discovery-filters">
       <label>Search places<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
       <label>Destination<select value={city} onChange={event => setCity(event.target.value as City)}>
         <option value="all">All destinations</option><option value="lisbon">Lisbon</option><option value="chengdu">Chengdu</option>
@@ -90,13 +96,13 @@ export function Discovery() {
       </select></label>
       {signedIn && <button type="button" className="button secondary" aria-pressed={onlySaved}
         onClick={() => setOnlySaved(!onlySaved)}><Bookmark size={16} /> Saved only</button>}
-    </div>
+    </div>}
     {error && <p role="alert" className="message error">{error} <button className="button quiet"
       onClick={() => { setError(""); setAttempt(value => value + 1); }}>Retry</button></p>}
     {!catalog ? <p role="status">Loading sample places…</p> : !place ? <p role="status">
-      {onlySaved && !saved.length ? "Your shortlist is empty." : "No sample places match these filters."}
-    </p> : <div className="discovery-layout">
-      <div>
+      {initialPlace ? "This place is unavailable in the sample catalog." : onlySaved && !saved.length ? "Your shortlist is empty." : "No sample places match these filters."}
+    </p> : <div className={"discovery-layout" + (initialPlace ? " place-page-layout" : "")}>
+      {!initialPlace && <div>
         <p className="run-scope" role="status">{results.length} sample {results.length === 1 ? "place" : "places"}</p>
         <ul className="discovery-list" aria-label="Place results">
           {results.map(item => <li key={item.id}>
@@ -105,11 +111,21 @@ export function Discovery() {
             </button>
           </li>)}
         </ul>
-      </div>
-      <div className="discovery-detail">
-        <h2>{place.name}</h2>
+      </div>}
+      <div className="discovery-detail atlas-panel">
+        {initialPlace && currentCity && <figure className="place-city-photo">
+          <div><Image src={currentCity === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg"} alt="" fill sizes="(max-width: 720px) 100vw, 700px" /></div>
+          <figcaption>{cityNames[currentCity]} city view · <PhotoCredit city={currentCity} /></figcaption>
+        </figure>}
+        {initialPlace ? <h1>{place.name}</h1> : <h2>{place.name}</h2>}
         <p>{cityNames[cityOf(place)]} · {place.duration_minutes} min sample visit. Opening hours and travel times are unknown.</p>
+        {initialPlace && <dl className="place-facts">
+          <div><dt><MapPin size={16} aria-hidden="true" /> Location</dt><dd>{place.latitude}, {place.longitude} · Sample coordinates</dd></div>
+          <div><dt><Clock3 size={16} aria-hidden="true" /> Opening hours</dt><dd>Unknown</dd></div>
+          <div><dt>Category</dt><dd>{place.category}</dd></div>
+        </dl>}
         <div className="journey-actions">
+          {!initialPlace && <Link className="button secondary" href={"/explore/" + place.id}>Place details <ArrowUpRight size={16} aria-hidden="true" /></Link>}
           {signedIn ? <button type="button" className="button secondary" disabled={pending}
             onClick={() => void toggleSave(place.id)}><Bookmark size={16} aria-hidden="true" />{saved.includes(place.id) ? "Remove from saved" : "Save place"}</button> :
             <Link className="button secondary" href="/studio?auth=sign-in&next=%2Fexplore">Sign in to save places</Link>}
@@ -120,8 +136,16 @@ export function Discovery() {
           </select></label>
           <Link href={addHref} className="button primary">Add to trip</Link>
         </div> : <Link href="/plan" className="journey-text-link">Create a trip to add places</Link>}
-        <CoordinateMap key={cityOf(place)} activities={pins} selected={place.id} onSelect={setSelected} />
+        {!initialPlace && <CoordinateMap key={cityOf(place)} activities={pins} selected={place.id} onSelect={setSelected} />}
       </div>
+      {initialPlace && <div className="place-context">
+        <CoordinateMap key={cityOf(place)} activities={pins} selected={place.id} onSelect={id => router.replace("/explore/" + id)} />
+        <section className="atlas-panel" aria-label="More places in this destination">
+          <h2>More places in {cityNames[cityOf(place)]}</h2>
+          <ul className="overview-days">{results.filter(item => item.id !== place.id && cityOf(item) === currentCity).map(item =>
+            <li key={item.id}><Link href={"/explore/" + item.id}><strong>{item.name}</strong><small>{item.category}</small></Link></li>)}</ul>
+        </section>
+      </div>}
     </div>}
   </section>;
 }

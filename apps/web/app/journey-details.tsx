@@ -1,13 +1,20 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { dateLabel, dateRange, request, type Commitment, type Trip } from "./types";
+import { dateLabel, dateRange, request, type Commitment, type CommitmentCategory, type Trip } from "./types";
 
 type Detail = { revision: number; items: Commitment[] };
 type Change = { revision: number; action: string; actor: string; recorded_at: string };
 
+const commitmentCategories: Record<CommitmentCategory, string> = {
+  flight: "Flight", train: "Train", road: "Road", ferry: "Ferry", lodging: "Lodging check-in",
+  dining: "Dining", activity: "Activity", other: "Other",
+};
+
 const actions: Record<string, string> = {
   "trip.created": "Created the trip", "sample.created": "Copied a sample trip",
+  "itinerary.version_restored": "Restored an itinerary revision",
+  "trip.stages_updated": "Updated destination stages",
   "trip.updated": "Changed trip details", "trip.archived": "Archived the trip", "trip.restored": "Restored the trip",
   "activity.created": "Added an activity", "activity.updated": "Edited an activity", "activity.moved": "Moved an activity",
   "activity.deleted": "Removed an activity", "brief.updated": "Saved the planning brief",
@@ -22,25 +29,29 @@ export function commitmentLabel(endpoint: Commitment["start"]) {
   return dateLabel(endpoint.day, { month: "short", day: "numeric" }) + " · " + endpoint.time.slice(0, 5) + " " + endpoint.timezone;
 }
 
-export function JourneyDetails({ trip, editable, onTrip, onBusy }: {
-  trip: Trip; editable: boolean; onTrip: (trip: Trip) => void; onBusy: (value: boolean) => void;
+export function JourneyDetails({ trip, editable, onTrip, onBusy, view }: {
+  view?: "commitments" | "history"; trip: Trip; editable: boolean; onTrip: (trip: Trip) => void; onBusy: (value: boolean) => void;
 }) {
   const base = "/trips/" + trip.id;
   const [detail, setDetail] = useState<Detail>();
   const [history, setHistory] = useState<Change[]>();
   const [olderAvailable, setOlderAvailable] = useState(false);
+  const [kind, setKind] = useState<Commitment["kind"]>("transfer");
+  const [category, setCategory] = useState("");
+  const [filter, setFilter] = useState("");
   const [confirm, setConfirm] = useState<string>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let active = true;
-    Promise.all([request<Detail>(base + "/commitments"), editable ? request<Change[]>(base + "/history") : undefined]).then(
+    Promise.all([view !== "history" ? request<Detail>(base + "/commitments") : undefined,
+      (view === "history" || (editable && view !== "commitments")) ? request<Change[]>(base + "/history") : undefined]).then(
       ([result, changes]) => { if (active) { setDetail(result); setHistory(changes); setOlderAvailable(changes?.length === 25); } },
       cause => { if (active) setError(cause instanceof Error ? cause.message : "Could not load journey details."); },
     );
     return () => { active = false; };
-  }, [base, editable, trip.revision]);
+  }, [base, editable, trip.revision, view]);
 
   async function perform(action: () => Promise<void>) {
     setPending(true);
@@ -60,42 +71,68 @@ export function JourneyDetails({ trip, editable, onTrip, onBusy }: {
     });
     void perform(async () => {
       const added = await request<Commitment & { revision: number }>(base + "/commitments", "POST", {
-        revision: trip.revision, title: data.get("title"), kind: data.get("kind"), start: endpoint("start"), end: endpoint("end"),
+        revision: trip.revision, title: data.get("title"), kind, category: category || null,
+        location: data.get("location"), notes: data.get("notes"), start: endpoint("start"), end: endpoint("end"),
       });
       onTrip({ ...trip, revision: added.revision });
       form.reset();
+      setKind("transfer");
+      setCategory("");
     });
   }
 
   return <div className="access-panel journey-details">
-    <section aria-labelledby="journey-details-overview">
+    {!view && <section aria-labelledby="journey-details-overview">
       <h3 id="journey-details-overview">{trip.name}</h3>
       <p>{trip.destinations.join(" · ")} · {dateRange(trip)}</p>
-    </section>
-    <section aria-labelledby="commitment-list-title">
+    </section>}
+    {view !== "history" && <section aria-labelledby="commitment-list-title">
       <h3 id="commitment-list-title">Fixed commitments</h3>
       <p>Enter transfers and reservations you already know. Their time windows are protected during schedule checks.</p>
       {!detail && !error && <p role="status">Loading commitments…</p>}
       {detail?.items.length === 0 && <p>No fixed commitments added.</p>}
+      {view === "commitments" && Boolean(detail?.items.length) && <div className="commitment-filter">
+        <label>Filter commitments<select value={filter} onChange={event => setFilter(event.target.value)}>
+          <option value="">All commitments</option>
+          {(Object.keys(commitmentCategories) as CommitmentCategory[]).filter(key => detail?.items.some(item => item.category === key))
+            .map(key => <option key={key} value={key}>{commitmentCategories[key]}</option>)}
+          {detail?.items.some(item => !item.category) && <option value="uncategorized">Uncategorized</option>}
+        </select></label>
+      </div>}
       <ul className="access-list">
-        {detail?.items.map(item => <li key={item.id}>
-          <div><strong>{item.title}</strong><small>{item.kind === "transfer" ? "Transfer" : "Reservation"} · User-entered</small>
-            <small>Start · {commitmentLabel(item.start)}</small><small>End · {commitmentLabel(item.end)}</small></div>
+        {detail?.items.filter(item => !filter || (item.category ?? "uncategorized") === filter).map(item => <li key={item.id}>
+          <div><strong>{item.title}</strong><small>{item.category ? commitmentCategories[item.category] : item.kind === "transfer" ? "Transfer" : "Reservation"} · User-entered</small>
+            <small>Start · {commitmentLabel(item.start)}</small><small>End · {commitmentLabel(item.end)}</small>
+            {item.location && <small>Location · {item.location}</small>}
+            {item.notes && <small className="trip-note">{item.notes}</small>}</div>
           {editable && (confirm === item.id ? <div className="journey-actions">
             <button className="button quiet" onClick={() => setConfirm(undefined)}>Keep</button>
             <button className="button secondary danger" disabled={pending} onClick={() => void perform(async () => {
               onTrip(await request<Trip>(base + "/commitments/" + item.id, "DELETE", { revision: trip.revision }));
               setConfirm(undefined);
+              setFilter("");
             })}>Remove commitment</button>
           </div> : <button className="button quiet" onClick={() => setConfirm(item.id)}>Remove</button>)}
         </li>)}
       </ul>
-    </section>
-    {editable && <details>
+    </section>}
+    {view !== "history" && editable && <details>
       <summary>Add a fixed commitment</summary>
       <form onSubmit={add}>
         <label>Commitment name<input name="title" maxLength={120} required placeholder="Train to Porto" /></label>
-        <label>Type<select name="kind"><option value="transfer">Transfer</option><option value="reservation">Reservation</option></select></label>
+        <div className="form-pair">
+          <label>Type<select name="kind" value={kind} onChange={event => {
+            setKind(event.target.value as Commitment["kind"]); setCategory("");
+          }}><option value="transfer">Transfer</option><option value="reservation">Reservation</option></select></label>
+          <label>Category<select value={category} onChange={event => setCategory(event.target.value)}>
+            <option value="">Choose a category</option>
+            {(kind === "transfer" ? ["flight", "train", "road", "ferry", "other"] as const :
+              ["lodging", "dining", "activity", "other"] as const).map(key => <option key={key} value={key}>{commitmentCategories[key]}</option>)}
+          </select></label>
+        </div>
+        <label>Location or station<input name="location" maxLength={180} /></label>
+        <label>Commitment notes<textarea name="notes" maxLength={400} rows={2} /></label>
+        {category === "lodging" && <p>Enter the check-in time window so your overnight stay leaves room for daytime activities.</p>}
         {(["start", "end"] as const).map(endpoint => <fieldset key={endpoint}>
           <legend>{endpoint === "start" ? "Departure or start" : "Arrival or end"}</legend>
           <div className="form-pair">
@@ -107,8 +144,9 @@ export function JourneyDetails({ trip, editable, onTrip, onBusy }: {
         <button className="button primary" disabled={pending}>Save commitment</button>
       </form>
     </details>}
-    {editable && <details>
+    {(view === "history" || (editable && !view)) && <details open={view === "history" || undefined}>
       <summary>Revision history</summary>
+      {!history && !error && <p role="status">Loading history...</p>}
       <ol className="access-list">{history?.map(change => <li key={change.revision}>
         <div><strong>{actions[change.action] ?? "Changed the trip"}</strong>
           <small>{change.actor} · Revision {change.revision} · {new Date(change.recorded_at).toLocaleString()}</small></div>

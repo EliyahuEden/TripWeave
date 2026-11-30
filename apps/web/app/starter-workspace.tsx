@@ -13,6 +13,7 @@ const stages: Record<string, string> = {
   validate_drafts: "Check saved constraints and draft feasibility",
 };
 const names = { relaxed: "Relaxed", balanced: "Balanced", active: "Active" };
+const paceDescriptions = { relaxed: "Fewer visits per day", balanced: "A moderate pace", active: "More room for visits" };
 const reasons = { must_visit: "Must visit", interest: "Matches an interest", catalog: "From the Lisbon sample catalog" };
 const interests = ["Sightseeing", "Culture", "Nature"] as const;
 
@@ -41,9 +42,10 @@ export function StarterWorkspace({ trip, catalog, onTrip, onRevision, busy }: {
     Promise.all([
       request<{ brief: StarterBrief | null }>(root + "/starter-brief"),
       request<PlanningRun[]>(root + "/starter-runs"),
-    ]).then(([saved, history]) => {
+      request<{ pace: StarterBrief["pace"] }>("/settings").catch(() => undefined),
+    ]).then(([saved, history, preferences]) => {
       if (!live) return;
-      setBrief(saved.brief ?? initial);
+      setBrief(saved.brief ?? { ...initial, pace: preferences?.pace ?? initial.pace });
       setRun(history[0]);
       setLoading(false);
     }, cause => {
@@ -168,9 +170,12 @@ export function StarterWorkspace({ trip, catalog, onTrip, onRevision, busy }: {
         {run?.output?.message && <p>{run.output.message}</p>}
         {run?.state === "cancelled" && <p role="status">Draft run canceled.</p>}
         {variant ? <>
-          <div className="starter-variants" role="group" aria-label="Draft options">
+          <div className="starter-variants draft-cards" role="group" aria-label="Draft options">
             {variants.map(item => <button key={item.id} type="button" className="button secondary" aria-pressed={variant.id === item.id}
-              onClick={() => { setChoice(item.id); setMapDay(""); setMapStop(null); }}>{names[item.pace]} · {item.visits.length} visits</button>)}
+              onClick={() => { setChoice(item.id); setMapDay(""); setMapStop(null); }}>
+                <strong>{names[item.pace]}</strong><span>{paceDescriptions[item.pace]}</span>
+                <small>{item.visits.length} {item.visits.length === 1 ? "visit" : "visits"} / {new Set(item.visits.map(visit => visit.day)).size} planned days</small>
+              </button>)}
           </div>
           <p>Opening hours and travel times are unknown. These drafts suggest days using estimated visit durations.</p>
           {dates.map(date => <section key={date} className="starter-day">

@@ -41,6 +41,21 @@ export function ItineraryImport({ trip, onTrip, onBusy }: {
 
   return <div className="paste-import">
     <form onSubmit={review}>
+      <label>Tab-separated file <small>optional</small><input type="file" accept=".tsv,.txt,text/tab-separated-values,text/plain"
+        disabled={pending || Boolean(applied)} onChange={async event => {
+          const file = event.currentTarget.files?.[0];
+          if (!file) return;
+          setError("");
+          setPreview(undefined);
+          try {
+            if (file.size > 24_000) throw new Error("Choose a file of 6,000 characters or fewer.");
+            const content = await file.text();
+            if (content.length > 6_000) throw new Error("Choose a file of 6,000 characters or fewer.");
+            setText(content);
+          } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "Could not read that file.");
+          }
+        }} /></label>
       <label>Paste itinerary rows<textarea rows={5} maxLength={6000} required value={text} disabled={pending || Boolean(applied)}
         onChange={event => { setText(event.target.value); setPreview(undefined); }} /></label>
       <p>Paste tab-separated rows with date (YYYY-MM-DD), start time (HH:MM or a dash), duration in minutes, and place name. Add a fifth column with “fixed” to lock a timed visit.</p>

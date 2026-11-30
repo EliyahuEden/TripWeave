@@ -1,13 +1,14 @@
 import Link from "next/link";
-import { ArrowUpRight, Route } from "lucide-react";
+import { ArrowUpRight, Mountain } from "lucide-react";
 
 export function JourneyHeader() {
   return <header className="site-header journey-header">
     <div className="shell topbar">
-      <Link className="brand" href="/" aria-label="TripWeave home"><span><Route size={21} /></span>TripWeave</Link>
+      <Link className="brand" href="/" aria-label="TripWeave home"><span><Mountain size={22} /></span>TripWeave</Link>
       <nav className="journey-nav" aria-label="Main navigation">
         <Link className="button quiet" href="/trips">My trips</Link>
         <Link className="button quiet" href="/explore">Explore</Link>
+        <Link className="button secondary public-sign-in" href="/sign-in">Sign in</Link>
         <Link className="button primary" href="/plan">Plan a journey <ArrowUpRight size={16} aria-hidden="true" /></Link>
       </nav>
     </div>

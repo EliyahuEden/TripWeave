@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight, CalendarDays, MapPin } from "lucide-react";
+import { atlasCity } from "../atlas-shell";
 import { sampleHref, studioHref } from "../journey-routes";
 import { PhotoCredit } from "../public-shell";
 import { ApiError, dateRange, request, type TripSummary } from "../types";
@@ -12,6 +13,8 @@ export function TripLibrary() {
   const [state, setState] = useState<"loading" | "ready" | "sign-in" | "error">("loading");
   const [trips, setTrips] = useState<TripSummary[]>([]);
   const [attempt, setAttempt] = useState(0);
+  const [filter, setFilter] = useState("all");
+  const [sort, setSort] = useState("recent");
   useEffect(() => {
     let active = true;
     request<TripSummary[]>("/trips").then(rows => {
@@ -38,11 +41,25 @@ export function TripLibrary() {
     </div>
   </div>;
 
+  const filtered = trips.filter(trip => filter === "all" || trip.archived === (filter === "archived"));
+  if (sort === "date") filtered.sort((a, b) => a.start_date.localeCompare(b.start_date));
+  if (sort === "name") filtered.sort((a, b) => a.name.localeCompare(b.name));
+
   return <>
-    <p className="journey-intro">Open a saved itinerary to continue planning.</p>
-    <ul className="library-list">{trips.map(trip => {
-      const photo = trip.sample && trip.destinations.includes("Lisbon, Portugal") ? "/lisbon.webp" :
-        trip.sample && trip.destinations.includes("Chengdu, China") ? "/chengdu.jpg" : null;
+    <div className="library-controls">
+      <div className="library-filters" role="group" aria-label="Trip status">
+        {[["all", "All trips"], ["active", "Active"], ["archived", "Archived"]].map(([value, label]) =>
+          <button type="button" className="button secondary" key={value} aria-pressed={filter === value}
+            onClick={() => setFilter(value)}>{label}</button>)}
+      </div>
+      <label>Sort by <select value={sort} onChange={event => setSort(event.target.value)}>
+        <option value="recent">Newest trip dates</option><option value="date">Trip date</option><option value="name">Trip name</option>
+      </select></label>
+    </div>
+    {filtered.length === 0 && <p role="status">No trips match this filter.</p>}
+    <ul className="library-list">{filtered.map(trip => {
+      const city = atlasCity(trip.destinations);
+      const photo = city === "lisbon" ? "/lisbon.webp" : city === "chengdu" ? "/chengdu.jpg" : null;
       return <li key={trip.id}>
         <Link className="library-trip" href={studioHref(trip.id)}>
           <div className="library-art">{photo ? <Image src={photo} alt="" fill sizes="(max-width: 700px) 100vw, 420px" /> :
@@ -54,11 +71,9 @@ export function TripLibrary() {
             <div><span><CalendarDays size={15} aria-hidden="true" /> {dateRange(trip)}</span><ArrowUpRight size={20} aria-hidden="true" /></div>
           </div>
         </Link>
+        <Link className="library-overview" href={"/trips/" + trip.id + "/overview"}>Trip overview <ArrowUpRight size={15} aria-hidden="true" /></Link>
       </li>;
     })}</ul>
-    {trips.some(trip => trip.sample && ["Lisbon, Portugal", "Chengdu, China"].some(city => trip.destinations.includes(city))) && <p className="library-credits">
-      {trips.some(trip => trip.sample && trip.destinations.includes("Lisbon, Portugal")) && <><PhotoCredit city="lisbon" />{" "}</>}
-      {trips.some(trip => trip.sample && trip.destinations.includes("Chengdu, China")) && <PhotoCredit city="chengdu" />}
-    </p>}
+    {filtered.some(trip => atlasCity(trip.destinations) === "chengdu") && <p className="library-credits"><PhotoCredit city="chengdu" /></p>}
   </>;
 }

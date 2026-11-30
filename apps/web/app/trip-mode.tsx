@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Download, LockKeyhole, Navigation } from "lucide-react";
 import { useEffect, useState } from "react";
+import { TripForecast } from "./trip-forecast";
 import { commitmentLabel } from "./journey-details";
 import { dateLabel, request, tripDays, type Commitment, type Trip } from "./types";
 
@@ -48,7 +49,9 @@ function snapshot(trip: Trip, commitments: Commitment[]) {
     const list = offline.createElement("ul");
     offline.body.append(list);
     for (const item of commitments) {
-      append(list, "li", item.title + " · " + commitmentLabel(item.start) + " to " + commitmentLabel(item.end));
+      const entry = append(list, "li", item.title + " · " + commitmentLabel(item.start) + " to " + commitmentLabel(item.end));
+      if (item.location) append(entry, "p", item.location);
+      if (item.notes) append(entry, "p", item.notes);
     }
   }
   const url = URL.createObjectURL(new Blob(["<!doctype html>", offline.documentElement.outerHTML], { type: "text/html;charset=utf-8" }));
@@ -90,6 +93,7 @@ export function TripMode({ trip, selectedDay, standalone = false }: { trip: Trip
   const next = rows.filter(row => row.start_time && (!today || row.start_time.slice(0, 5) >= clock))
     .sort((a, b) => (a.start_time ?? "").localeCompare(b.start_time ?? ""))[0];
   const place = next?.place;
+  const stage = trip.stages.find(entry => entry.start_date <= day && day <= entry.end_date);
   return <div className="access-panel trip-day-panel">
     <div className="trip-day-controls">
       <label>Day in trip<select value={day} onChange={event => setViewDay(event.target.value)}>
@@ -99,10 +103,13 @@ export function TripMode({ trip, selectedDay, standalone = false }: { trip: Trip
     </div>
     <section>
       <h3>{today ? "Today · " : ""}{dateLabel(day, longDay)}</h3>
-      <p>Times shown in {trip.timezone}</p>
+      <p>{stage && stage.destination + " / "}{stage?.kind === "travel" ? "Travel day / " :
+        stage?.kind === "rest" ? "Rest day / " : ""}Times shown in {trip.timezone}</p>
+      <TripForecast key={trip.id + day} tripId={trip.id} day={day} />
       {next ? <div className="created-link">
         <h3>{today ? "Next scheduled stop" : "First scheduled stop"}</h3>
         <p><strong>{next.start_time?.slice(0, 5)} · {next.place.name}</strong> · {next.duration_minutes} min</p>
+        {next.notes && <p className="trip-note">{next.notes}</p>}
         {place && place.latitude !== null && place.longitude !== null && <a className="button quiet"
           href={`https://www.openstreetmap.org/?mlat=${place.latitude}&mlon=${place.longitude}#map=17/${place.latitude}/${place.longitude}`}
           target="_blank" rel="noreferrer"><Navigation size={15} /> Open location</a>}
@@ -121,7 +128,8 @@ export function TripMode({ trip, selectedDay, standalone = false }: { trip: Trip
       {commitmentStatus === "ready" && !commitments.some(item => item.trip_day <= day && item.through_day >= day) &&
         <p>No fixed commitments for this day.</p>}
       <ul className="access-list">{commitments.filter(item => item.trip_day <= day && item.through_day >= day).map(item =>
-        <li key={item.id}><span><strong>{item.title}</strong><small>{commitmentLabel(item.start)} to {commitmentLabel(item.end)}</small></span></li>)}</ul>
+        <li key={item.id}><span><strong>{item.title}</strong><small>{commitmentLabel(item.start)} to {commitmentLabel(item.end)}</small>
+          {item.location && <small>{item.location}</small>}{item.notes && <small className="trip-note">{item.notes}</small>}</span></li>)}</ul>
     </section>
     <section>
       <h3>Offline itinerary</h3>

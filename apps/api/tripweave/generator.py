@@ -27,6 +27,10 @@ def build_schedule(plan: PlanningSnapshot, target: date | None, pace: Pace) -> t
             candidate.extend(stops)
             continue
         pending = [stop for stop in stops if stop.start is None]
+        if day in plan.protected_days:
+            candidate.extend(stops)
+            remaining.extend(stop.id for stop in pending)
+            continue
         starts = [(unique_instant(day, stop.start, plan.zone), stop) for stop in stops if stop.start is not None]
         start_day = unique_instant(day, time(9), plan.zone)
         end_day = unique_instant(day, time(21), plan.zone)

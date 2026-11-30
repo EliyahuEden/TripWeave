@@ -19,6 +19,7 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(320), unique=True)
     password_hash: Mapped[str | None] = mapped_column(String(512))
     email_verified_at: Mapped[datetime | None]
+    travel_settings: Mapped[dict | None] = mapped_column(JSON)
 
 
 class ProviderDailyBudget(Base):
@@ -69,6 +70,9 @@ class Trip(Base):
     daily_limit_minutes: Mapped[int | None]
     preferred_daily_minutes: Mapped[int | None]
     starter_brief: Mapped[dict | None] = mapped_column(JSON)
+    stages: Mapped[list[dict] | None] = mapped_column(JSON)
+    budget: Mapped[dict | None] = mapped_column(JSON)
+    budget_revision: Mapped[int] = mapped_column(default=0, server_default="0")
 
 
 class TripCommitment(Base):
@@ -82,6 +86,9 @@ class TripCommitment(Base):
     ends_at: Mapped[datetime]
     start_zone: Mapped[str] = mapped_column(String(80))
     end_zone: Mapped[str] = mapped_column(String(80))
+    category: Mapped[str | None] = mapped_column(String(16))
+    location: Mapped[str | None] = mapped_column(String(180))
+    notes: Mapped[str | None] = mapped_column(String(400))
 
 
 class TripMember(Base):
@@ -168,6 +175,14 @@ class Activity(Base):
     start_time: Mapped[time | None]
     locked: Mapped[bool] = mapped_column(default=False)
     notes: Mapped[str] = mapped_column(String(2000), default="")
+
+
+class ItineraryVersion(Base):
+    __tablename__ = "itinerary_versions"
+    trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"), primary_key=True)
+    revision: Mapped[int] = mapped_column(primary_key=True)
+    timezone: Mapped[str] = mapped_column(String(80))
+    activities: Mapped[list[dict]] = mapped_column(JSON)
 
 
 class AuditEvent(Base):

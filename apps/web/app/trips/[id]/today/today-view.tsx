@@ -1,6 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
+import { AtlasBreadcrumb, AtlasPage, atlasCity } from "../../../atlas-shell";
+import { PhotoCredit } from "../../../public-shell";
 import { useEffect, useState } from "react";
 import { studioHref, tripReturn } from "../../../journey-routes";
 import { TripMode } from "../../../trip-mode";
@@ -24,7 +27,8 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
   }, [id, retry]);
 
   const returnPath = tripReturn("/trips/" + encodeURIComponent(id) + "/today" + (day ? "?day=" + encodeURIComponent(day) : ""));
-  if (!trip) return <>
+  if (!trip) return <AtlasPage active="today">
+    <div className="today-view">
     <h1>Trip mode</h1>
     {failure === "auth" && <Link className="button primary" href={"/studio?auth=sign-in&next=" + encodeURIComponent(returnPath ?? "/trips")}>Sign in to open trip mode</Link>}
     {failure === "access" && <p role="alert">This trip is unavailable. Check your access under My trips.</p>}
@@ -33,14 +37,21 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
       <button className="button secondary" onClick={() => { setFailure(undefined); setRetry(value => value + 1); }}>Retry</button>
     </div>}
     {!failure && <p role="status">Loading your itinerary…</p>}
-  </>;
+    </div>
+  </AtlasPage>;
 
   const selected = day && tripDays(trip).includes(day) ? day : trip.start_date;
-  return <>
-    <div className="today-view-header">
-      <div><h1>{trip.name}</h1><p className="journey-intro">Trip mode · {trip.destinations.join(" · ")}</p></div>
+  const city = atlasCity(trip.destinations);
+  return <AtlasPage active="today" tripId={trip.id} canManage={trip.role !== "viewer"} isOwner={trip.role === "owner"}>
+    <div className="today-view">
+    <AtlasBreadcrumb tripName={trip.name}>Trip mode</AtlasBreadcrumb>
+    <div className={"atlas-trip-header today-view-header" + (city ? " with-photo" : "")}>
+      {city && <Image src={city === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg"} alt="" fill sizes="(max-width: 720px) 100vw, 760px" />}
+      <div><h1>{trip.name}</h1><p>Trip mode · {trip.destinations.join(" · ")}</p></div>
       <Link className="button secondary" href={studioHref(id, selected)}>Open planning studio</Link>
     </div>
     <TripMode trip={trip} selectedDay={selected} standalone />
-  </>;
+    {city && <p className="library-credits"><PhotoCredit city={city} /></p>}
+    </div>
+  </AtlasPage>;
 }

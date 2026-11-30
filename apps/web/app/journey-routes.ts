@@ -1,5 +1,8 @@
 export type SampleCity = "lisbon" | "chengdu";
 
+export const tripViews = ["overview", "stages", "planning", "conflicts", "commitments", "sharing", "history", "budget"] as const;
+export type TripViewName = typeof tripViews[number];
+
 const tripIdPattern = /^[a-z0-9-]{1,80}$/;
 
 export function sampleHref(city: SampleCity) {
@@ -35,10 +38,12 @@ export function legacyStudioHref(params: Record<string, string | string[] | unde
 }
 
 export function tripReturn(value: string | null) {
-  if (value === "/trips" || value === "/explore" || (value === "/studio?start=manual" || value === "/studio?start=brief")) return value;
+  if (value === "/settings" || value === "/studio?start=import" || value === "/trips" || value === "/explore" || (value === "/studio?start=manual" || value === "/studio?start=brief")) return value;
   if (!value?.startsWith("/trips/")) return null;
   const url = new URL(value, "https://tripweave.invalid");
   if (url.origin !== "https://tripweave.invalid") return null;
+  const detail = /^\/trips\/([a-z0-9-]{1,80})\/([a-z-]+)$/.exec(url.pathname);
+  if (detail && tripViews.some(view => view === detail[2])) return url.pathname;
   const today = /^\/trips\/([a-z0-9-]{1,80})\/today$/.exec(url.pathname);
   if (today) {
     const day = url.searchParams.get("day");

@@ -3,6 +3,7 @@ import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/newsreader";
 import "./studio.css";
 import "./journey.css";
+import "./atlas.css";
 
 export const metadata: Metadata = {
   title: "TripWeave | Trip planning studio",

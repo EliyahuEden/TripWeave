@@ -26,8 +26,8 @@ export function Dialog({ title, children, onClose, busy }: { title: string; chil
   </dialog>;
 }
 
-export function TripForm({ trip, onSave, busy, action }: {
-  trip?: TripInput; onSave: (value: TripInput) => void; busy: boolean; action: string;
+export function TripForm({ trip, onSave, busy, action, defaultZone }: {
+  trip?: TripInput; defaultZone?: string; onSave: (value: TripInput) => void; busy: boolean; action: string;
 }) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -44,7 +44,7 @@ export function TripForm({ trip, onSave, busy, action }: {
       <label>Start date<input type="date" name="start" defaultValue={trip?.start_date} required /></label>
       <label>End date<input type="date" name="end" defaultValue={trip?.end_date} required /></label>
     </div>
-    <label>Trip timezone<input name="timezone" defaultValue={trip?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone}
+    <label>Trip timezone<input name="timezone" defaultValue={trip?.timezone || defaultZone || Intl.DateTimeFormat().resolvedOptions().timeZone}
       maxLength={80} required placeholder="Asia/Shanghai" /></label>
     <button className="button primary form-submit" disabled={busy}>{action}</button>
   </form>;

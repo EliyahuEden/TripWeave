@@ -1,0 +1,108 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { ArrowRight, CalendarDays, Compass, MapPin, Ticket } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AtlasBreadcrumb, AtlasPage, atlasCity } from "../../../atlas-shell";
+import { CollaborationPanel } from "../../../collaboration";
+import { ItineraryVersions } from "../../../itinerary-versions";
+import { JourneyDetails } from "../../../journey-details";
+import { studioHref, type TripViewName } from "../../../journey-routes";
+import { PhotoCredit } from "../../../public-shell";
+import { TripPlanning } from "../../../trip-planning";
+import { TripStages } from "../../../trip-stages";
+import { TripBudget } from "../../../trip-budget";
+import { ApiError, dateLabel, dateRange, request, tripDays, type Commitment, type Trip } from "../../../types";
+
+const sections = {
+  overview: ["Trip overview", "See what’s planned and pick up where you left off."],
+  stages: ["Route & stages", "Set which destination each date belongs to and mark travel or rest days."],
+  planning: ["AI planning workspace", "Review itinerary suggestions, evidence and the planning trace."],
+  conflicts: ["Schedule inspector", "Find timing conflicts and review possible fixes."],
+  commitments: ["Travel commitments", "Keep track of the transfers and reservations you’ve already arranged."],
+  sharing: ["People & sharing", "Manage access and share a read-only snapshot."],
+  history: ["Journey history", "Review revisions and see who changed your itinerary."],
+  budget: ["Trip budget & insights", "Track expenses against a target in one currency."],
+};
+
+export function TripDashboard({ id, view }: { id: string; view: TripViewName }) {
+  const [trip, setTrip] = useState<Trip>();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [signIn, setSignIn] = useState(false);
+  const [count, setCount] = useState<number>();
+  useEffect(() => {
+    let current = true;
+    request<Trip>("/trips/" + id).then(value => { if (current) setTrip(value); }, cause => {
+      if (!current) return;
+      setSignIn(cause instanceof ApiError && cause.status === 401);
+      setFailure(cause instanceof Error ? cause.message : "Could not open the trip.");
+    });
+    if (view === "overview") request<{ items: Commitment[] }>("/trips/" + id + "/commitments").then(
+      result => { if (current) setCount(result.items.length); }, () => { /* Keep the count hidden if unavailable. */ },
+    );
+    return () => { current = false; };
+  }, [id, view]);
+
+  const [title, intro] = sections[view];
+  const canManage = Boolean(trip && trip.role !== "viewer");
+  const blocked = view === "sharing" ? trip?.role !== "owner" : (view === "budget" || view === "history") && !canManage;
+  const next = "/trips/" + id + "/" + view;
+  const city = trip ? atlasCity(trip.destinations) : null;
+  return <AtlasPage active={view} tripId={trip?.id} canManage={canManage} isOwner={trip?.role === "owner"}>
+    <AtlasBreadcrumb tripName={trip?.name}>{title}</AtlasBreadcrumb>
+    {!trip ? <div className="atlas-panel">
+      {failure ? <><p role="alert">{failure}</p>{signIn && <Link className="button primary"
+        href={"/sign-in?next=" + encodeURIComponent(next)}>Sign in</Link>}</> : <p role="status">Loading your trip…</p>}
+    </div> : <>
+      <header className={"atlas-trip-header" + (city ? " with-photo" : "")}>
+        {city && <Image src={city === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg"} alt="" fill sizes="(max-width: 780px) 100vw, 1000px" />}
+        <div>
+          <h1>{view === "overview" ? trip.name : title}</h1>
+          <p>{view === "overview" ? intro : trip.name}</p>
+          <ul className="atlas-trip-meta">
+            <li><CalendarDays size={16} aria-hidden="true" />{dateRange(trip)}</li>
+            <li><MapPin size={16} aria-hidden="true" />{trip.destinations.join(" · ")}</li>
+          </ul>
+        </div>
+        <Link className="button primary" href={studioHref(id)}>Open studio <ArrowRight size={16} aria-hidden="true" /></Link>
+      </header>
+      {view !== "overview" && <p className="atlas-page-intro">{intro}</p>}
+      {blocked ? <div className="atlas-panel"><p>{view === "sharing" ? "Owner access" : "Editor access"} is required for this page.</p></div> : <>
+        {view === "overview" && <>
+          <dl className="atlas-metrics">
+            <div><CalendarDays size={20} /><dt>Trip days</dt><dd>{tripDays(trip).length}</dd></div>
+            <div><Compass size={20} /><dt>Saved activities</dt><dd>{trip.activities.length}</dd></div>
+            <div><MapPin size={20} /><dt>Destinations</dt><dd>{trip.destinations.length}</dd></div>
+            {count !== undefined && <div><Ticket size={20} /><dt>Fixed commitments</dt><dd>{count}</dd></div>}
+          </dl>
+          <section className="atlas-panel" aria-labelledby="at-a-glance">
+            <h2 id="at-a-glance">Itinerary at a glance</h2>
+            <ul className="overview-days">{tripDays(trip).map((day, index) => {
+              const activities = trip.activities.filter(item => item.day === day);
+              const stage = trip.stages.find(item => day >= item.start_date && day <= item.end_date);
+              return <li key={day}><Link href={studioHref(id, day)}>
+                <small>Day {index + 1}{stage && " / " + stage.destination}{stage?.kind === "travel" ? " / Travel" : stage?.kind === "rest" ? " / Rest" : ""}</small>
+                <strong>{dateLabel(day, { weekday: "long", month: "short", day: "numeric" })}</strong>
+                <span>{activities.map(item => item.place.name).join(" · ") || "No activities planned"}</span>
+                <ArrowRight size={17} aria-hidden="true" />
+              </Link></li>;
+            })}</ul>
+          </section>
+        </>}
+        {view === "history" && <ItineraryVersions trip={trip} onTrip={setTrip} />}
+        {(view === "commitments" || view === "history") && <section className="atlas-panel">
+          <JourneyDetails trip={trip} editable={canManage && !trip.archived} onTrip={setTrip} onBusy={setBusy} view={view} />
+        </section>}
+        {view === "sharing" && <section className="atlas-panel">
+          <CollaborationPanel trip={trip} busy={busy} onBusy={setBusy} refreshTrip={setTrip} />
+        </section>}
+        {(view === "planning" || view === "conflicts") && <TripPlanning trip={trip} onTrip={setTrip} view={view} />}
+        {view === "stages" && <TripStages trip={trip} onTrip={setTrip} />}
+        {view === "budget" && <TripBudget trip={trip} />}
+      </>}
+      {city && <p className="library-credits"><PhotoCredit city={city} /></p>}
+    </>}
+  </AtlasPage>;
+}

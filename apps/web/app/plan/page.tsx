@@ -1,37 +1,45 @@
+import Image from "next/image";
 import Link from "next/link";
-import { ArrowUpRight, CalendarRange, Compass } from "lucide-react";
-import { JourneyHeader } from "../public-shell";
+import { ArrowUpRight, CalendarRange, Compass, Sparkles, Upload } from "lucide-react";
+import { AtlasPage } from "../atlas-shell";
+import { PhotoCredit } from "../public-shell";
 import { sampleHref } from "../journey-routes";
 
 export default function PlanPage() {
-  return <>
-    <JourneyHeader />
-    <main className="shell journey-page-main" aria-labelledby="start-title">
-      <h1 id="start-title">How will you start?</h1>
-      <p className="journey-intro">Open a blank itinerary or explore a sample before you make a trip of your own.</p>
-      <div className="start-options">
-        <section>
-          <Compass size={24} aria-hidden="true" />
-          <h2>Draft a Lisbon itinerary</h2>
-          <p>Set your pace and must-visits. Compare drafts from the Lisbon sample catalog before adding anything to your trip.</p>
-          <Link className="button primary" href="/studio?start=brief">Start a planning brief <ArrowUpRight size={16} aria-hidden="true" /></Link>
-        </section>
-        <section>
-          <CalendarRange size={24} aria-hidden="true" />
-          <h2>Start with your destinations</h2>
-          <p>Choose your dates and destinations. Add places and arrange them in the studio.</p>
-          <Link className="button secondary" href="/studio?start=manual">Create a trip <ArrowUpRight size={16} aria-hidden="true" /></Link>
-        </section>
-        <section>
-          <Compass size={24} aria-hidden="true" />
-          <h2>Explore a sample</h2>
-          <p>See how days and places fit together. Open an example any time and copy it when you’re ready.</p>
-          <div className="journey-actions">
-            <Link className="button secondary" href={sampleHref("lisbon")}>Open Lisbon</Link>
-            <Link className="button quiet" href={sampleHref("chengdu")}>Open Chengdu</Link>
-          </div>
-        </section>
-      </div>
-    </main>
-  </>;
+  return <AtlasPage active="plan">
+    <header className="atlas-page-heading start-heading">
+      <h1>How will you start?</h1>
+      <p>Choose a starting point for your itinerary.</p>
+    </header>
+    <div className="start-options atlas-start-options">
+      <section>
+        <div className="start-art"><Image src="/lisbon.webp" alt="" fill sizes="(max-width: 700px) 100vw, 290px" /></div>
+        <h2><Sparkles size={21} aria-hidden="true" /> Plan with a brief</h2>
+        <p>Set your pace and must-visits, then compare drafts from the Lisbon sample catalog.</p>
+        <Link className="button primary" href="/studio?start=brief">Start a planning brief <ArrowUpRight size={16} aria-hidden="true" /></Link>
+      </section>
+      <section>
+        <div className="start-art"><Image src="/chengdu.jpg" alt="" fill sizes="(max-width: 700px) 100vw, 290px" /></div>
+        <h2><CalendarRange size={21} aria-hidden="true" /> Start with destinations</h2>
+        <p>Choose your dates and destinations. Add places and arrange them in the studio.</p>
+        <Link className="button secondary" href="/studio?start=manual">Create a trip <ArrowUpRight size={16} aria-hidden="true" /></Link>
+      </section>
+      <section>
+        <div className="start-art start-art-icon"><Upload size={36} aria-hidden="true" /></div>
+        <h2><Upload size={21} aria-hidden="true" /> Import an itinerary</h2>
+        <p>Create a trip, then preview and add visits from a tab-separated itinerary.</p>
+        <Link className="button secondary" href="/studio?start=import">Import visits <ArrowUpRight size={16} aria-hidden="true" /></Link>
+      </section>
+      <section>
+        <div className="start-art"><Image src="/lisbon.webp" alt="" fill sizes="(max-width: 700px) 100vw, 290px" /></div>
+        <h2><Compass size={21} aria-hidden="true" /> Explore a sample</h2>
+        <p>See how days and places fit together. Copy an example when you’re ready.</p>
+        <div className="journey-actions">
+          <Link className="button secondary" href={sampleHref("lisbon")}>Open Lisbon</Link>
+          <Link className="button quiet" href={sampleHref("chengdu")}>Open Chengdu</Link>
+        </div>
+      </section>
+    </div>
+    <p className="library-credits"><PhotoCredit city="lisbon" /> · <PhotoCredit city="chengdu" /></p>
+  </AtlasPage>;
 }

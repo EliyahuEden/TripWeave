@@ -48,7 +48,12 @@ export type Activity = ActivityDetails & {
   place: Place;
 };
 
+export type TripStage = {
+  destination: string; start_date: string; end_date: string; kind: "stay" | "travel" | "rest"; notes: string;
+};
+
 export type Trip = TripSummary & {
+  stages: TripStage[];
   activities: Activity[];
   travel_time_status: "unknown" | "estimated" | "partially_estimated" | "stale";
 };
@@ -164,7 +169,10 @@ export function dateRange(trip: Pick<TripInput, "start_date" | "end_date">) {
 }
 
 
+export type CommitmentCategory = "flight" | "train" | "road" | "ferry" | "lodging" | "dining" | "activity" | "other";
+
 export type Commitment = {
+  category: CommitmentCategory | null; location: string; notes: string;
   id: string; kind: "transfer" | "reservation"; title: string; trip_day: string; through_day: string;
   start: { day: string; time: string; timezone: string };
   end: { day: string; time: string; timezone: string };

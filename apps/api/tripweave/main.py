@@ -26,7 +26,7 @@ from .feasibility import Result, unique_instant, validate
 from .models import Activity, AuditEvent, HoursEstimate, LoginSession, Place, SavedCatalogPlace, TransitEstimate, Trip, TripCommitment, TripMember, User
 from .planning_contracts import PlanningRequest, PlanningRunView, StarterRunRequest
 from .starter_contracts import StarterBrief, StarterBriefUpdate, StarterBriefView
-from . import commitments, itinerary_import, starter
+from . import commitments, itinerary_import, itinerary_versions, starter, travel_management, weather
 
 log = logging.getLogger("uvicorn.error")
 passwords = PasswordHash.recommended()
@@ -166,6 +166,25 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     @app.get("/api/v1/auth/me")
     def identity(user: Actor) -> schemas.Identity:
         return schemas.Identity(email=user.email)
+
+    @app.get("/api/v1/settings")
+    def get_settings(user: Actor) -> travel_management.TravelSettings:
+        return travel_management.read_settings(user)
+
+    @app.put("/api/v1/settings")
+    def update_settings(data: travel_management.TravelSettings, user: Actor, db: DB) -> travel_management.TravelSettings:
+        user.travel_settings = data.model_dump()
+        db.commit()
+        return data
+
+    @app.get("/api/v1/trips/{trip_id}/budget")
+    def get_budget(trip_id: str, user: Actor, db: DB) -> travel_management.Budget:
+        trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
+        return travel_management.read_budget(trip, user)
+
+    @app.put("/api/v1/trips/{trip_id}/budget")
+    def update_budget(trip_id: str, data: travel_management.Budget, user: Actor, db: DB) -> travel_management.Budget:
+        return travel_management.save_budget(db, trip_id, user, data)
 
     @app.post("/api/v1/auth/signup", status_code=201)
     def signup(data: schemas.Credentials, request: Request, response: Response, db: DB) -> schemas.Identity:
@@ -324,6 +343,25 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     def get_trip(trip_id: str, user: Actor, db: DB) -> schemas.TripView:
         return trips.detail(db, *trips.trip_access(db, trip_id, user.id))
 
+    @app.put("/api/v1/trips/{trip_id}/stages")
+    def update_stages(trip_id: str, data: schemas.TripStagesUpdate, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        trips.bump(db, trip, data.revision, user.id, "trip.stages_updated")
+        destinations = trips.summary(db, trip, role).destinations
+        ordered = trips.validate_stages(data.stages, trip.start_date, trip.end_date, destinations)
+        trip.stages = [stage.model_dump(mode="json") for stage in ordered]
+        return finish(db, trip, role)
+
+    @app.get("/api/v1/trips/{trip_id}/forecast")
+    def trip_forecast(trip_id: str, day: date, user: Actor, db: DB) -> weather.Forecast | None:
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        if not trip.start_date <= day <= trip.end_date:
+            raise HTTPException(422, "Choose a day within the trip dates.")
+        contact = os.getenv("TRIPWEAVE_MET_WEATHER_CONTACT", "")
+        if not contact or not weather.supported_day(trips.summary(db, trip, role).destinations, trip.stages or [], day):
+            return None
+        return weather.forecast(redis, contact, day, trips.now().replace(tzinfo=UTC))
+
     @app.get("/api/v1/trips/{trip_id}/state")
     def trip_state(trip_id: str, user: Actor, db: DB) -> sharing_contracts.TripState:
         trip, role = trips.trip_access(db, trip_id, user.id)
@@ -467,6 +505,23 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
             for row in db.scalars(query.order_by(AuditEvent.revision.desc()).limit(25))
         ]
 
+    @app.get("/api/v1/trips/{trip_id}/versions")
+    def itinerary_revisions(trip_id: str, user: Actor, db: DB) -> list[int]:
+        trips.trip_access(db, trip_id, user.id, write=True)
+        return itinerary_versions.list_versions(db, trip_id)
+
+    @app.get("/api/v1/trips/{trip_id}/versions/{version}")
+    def preview_revision(trip_id: str, version: int, user: Actor, db: DB) -> itinerary_versions.VersionReview:
+        trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
+        review, _ = itinerary_versions.preview(db, trip, version)
+        return review
+
+    @app.post("/api/v1/trips/{trip_id}/versions/{version}/restore")
+    def restore_revision(trip_id: str, version: int, data: schemas.Revision, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        itinerary_versions.restore(db, trip, version, data.revision, user.id)
+        return finish(db, trip, role)
+
     @app.get("/api/v1/trips/{trip_id}/commitments")
     def list_commitments(trip_id: str, user: Actor, db: DB) -> commitments.CommitmentList:
         trip, _ = trips.trip_access(db, trip_id, user.id)
@@ -589,6 +644,11 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
             Activity.trip_id == trip_id, Activity.locked.is_(True)
         ).limit(1)):
             raise HTTPException(409, "Unlock scheduled activities before changing the trip timezone.")
+        try:
+            trips.validate_stages([schemas.TripStage.model_validate(stage) for stage in trip.stages or []],
+                                  data.start_date, data.end_date, data.destinations)
+        except HTTPException as exc:
+            raise HTTPException(409, "Update the journey stages before changing their destinations or dates.") from exc
         trips.update_calendar(db, trip, data)
         for key in ("name", "start_date", "end_date", "timezone"):
             setattr(trip, key, getattr(data, key))
