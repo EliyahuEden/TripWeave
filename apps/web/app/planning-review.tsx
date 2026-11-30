@@ -36,10 +36,13 @@ export function ScheduleResult({ result, activities }: { result: Feasibility; ac
 }
 
 export function ScheduleProposalDetails({ proposal, activities }: { proposal: ScheduleProposal; activities: Activity[] }) {
+  const pending = (proposal.unscheduled_ids ?? []).map(id => activities.find(activity => activity.id === id)?.place.name).filter(Boolean);
+  const pendingText = pending.length ? <p>Still unscheduled · {pending.join(", ")}. Review the available hours, travel times, and daily limits.</p> : null;
   if (!proposal.id) {
     return <>
       <p>{proposal.unavailable ? unavailable[proposal.unavailable] : proposal.result.status === "infeasible" ?
-        "Some conflicts need a manual edit." : "No timing changes are needed."}</p>
+        "Some conflicts need a manual edit." : pending.length ? "No new visits fit the available evidence." : "No timing changes are needed."}</p>
+      {pendingText}
       {proposal.result.status === "infeasible" && <ScheduleResult result={proposal.result} activities={activities} />}
     </>;
   }
@@ -47,6 +50,7 @@ export function ScheduleProposalDetails({ proposal, activities }: { proposal: Sc
   return <>
     <p>{proposal.result.status === "partially_verified" ?
       "The proposal has no known hard conflicts. Some travel facts remain unverified." : "The proposed schedule passed its checks."}</p>
+    {pendingText}
     {proposal.route && <p className="route-comparison"><strong>{proposal.route.estimated ? "Estimated transit" : "Transit"}{" "}
       {proposal.route.before_minutes} min → {proposal.route.after_minutes} min</strong> · {dateLabel(proposal.route.day, dayLong)} · Uses the existing start times</p>}
     <ul>{proposal.changes.map(change => <li key={change.activity_id}>

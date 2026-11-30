@@ -16,8 +16,9 @@ from sqlalchemy.orm import Session
 from tripweave.database import make_engine
 from tripweave.main import COOKIE, create_app
 from tripweave.trips import now
-from tripweave.models import AuditEvent, PlanProposal, PlanningRun, ShareGrant, TransitEstimate, TripInvitation, TripMember, User
+from tripweave.models import AccountLink, AuditEvent, PlanProposal, PlanningRun, ShareGrant, TransitEstimate, TripInvitation, TripMember, User
 from tripweave.sharing import digest
+from tripweave.account_links import fingerprint
 from tripweave.planner_worker import serve
 from tripweave.planning_runs import claim, execute, run_once
 
@@ -313,7 +314,7 @@ def test_planning_run_proposal_history_and_actor_privacy(studio):
         ready = client.get(run_path).json()
         assert ready["state"] == "review"
         assert ready["interpreter"] == "local-rules-v1"
-        assert ready["output"]["intent"] == {"version": 1, "action": "repair", "day": trip["start_date"]}
+        assert ready["output"]["intent"] == {"version": 1, "action": "repair", "day": trip["start_date"], "pace": None}
         assert [step["tool"] for step in ready["output"]["trace"]] == [
             "interpret_request", "load_trip_evidence", "repair_schedule",
         ]
@@ -534,3 +535,354 @@ def test_shared_snapshot_projection_rotation_and_archive(studio):
         assert owner.post(root + "/archive?archived=false", json={"revision": archive["revision"]}).status_code == 200
         assert shared(last).status_code == 404
         assert reader.post("/api/v1/invitations/inspect", json={"token": invite}).status_code == 404
+
+
+def test_build_pending_activities_and_undo_latest_proposal(studio):
+    app, url = studio
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        trip = add(client, trip, start_time="19:30", locked=True, duration_minutes=60).json()
+        trip = add(client, trip, sample=False, start_time=None, duration_minutes=45).json()
+        trip = add(client, trip, sample=False, place={"name": "Unknown transit"}, start_time=None).json()
+        locked, pending, missing = [row["id"] for row in trip["activities"]]
+        root = f"/api/v1/trips/{trip['id']}"
+        result = client.put(root + f"/evidence/{trip['start_date']}/transit/{pending}/{locked}", json={
+            "revision": trip["revision"], "minutes": 30, "source": "Fictional test data",
+        })
+        assert result.status_code == 200, result.text
+        trip = result.json()
+
+        created = client.post(root + "/planning-runs", json={"revision": trip["revision"], "prompt": "Build a relaxed plan"})
+        assert created.status_code == 202
+        assert run_once(make_engine(url))
+        run_path = root + "/planning-runs/" + created.json()["id"]
+        ready = client.get(run_path).json()
+        assert ready["state"] == "review"
+        proposal = ready["output"]["proposal"]
+        assert proposal["unscheduled_ids"] == [missing]
+        assert proposal["result"]["status"] == "partially_verified"
+        assert client.get(root).json() == trip
+        path = root + "/schedule-proposals/" + proposal["id"]
+        applied = client.post(path + "/apply", json={"revision": trip["revision"]}).json()
+        by_id = {row["id"]: row for row in applied["activities"]}
+        assert by_id[locked]["start_time"] == "19:30:00"
+        assert by_id[pending]["start_time"] == "09:00:00"
+        assert by_id[missing]["start_time"] is None
+        undone = client.post(path + "/undo", json={"revision": applied["revision"]})
+        assert undone.status_code == 200, undone.text
+        assert undone.json()["activities"] == trip["activities"]
+        assert client.get(run_path).json()["reverted_revision"] == undone.json()["revision"]
+        assert client.post(path + "/undo", json={"revision": applied["revision"]}).status_code == 409
+
+
+def test_verified_account_recovery_rotates_password_and_sessions(studio):
+    _, url = studio
+    captured = []
+    app = create_app(url, embedded_planner=False, require_verified=True, send_account_mail=lambda *args: captured.append(args))
+    with TestClient(app) as user, TestClient(app) as another_session:
+        assert user.post("/api/v1/auth/guest").status_code == 201
+        trip = create(user)
+        root = f"/api/v1/trips/{trip['id']}"
+        credentials = {"email": "account@example.com", "password": "temporary-pass"}
+        signed = user.post("/api/v1/auth/signup", json=credentials)
+        assert signed.status_code == 201 and signed.json()["verification_required"]
+        assert user.get(root).status_code == 401
+        assert another_session.post("/api/v1/auth/login", json=credentials).status_code == 403
+        email, kind, token = captured[-1]
+        assert (email, kind) == (credentials["email"], "confirm")
+        confirmed = user.post("/api/v1/auth/complete/confirm", json={"token": token, "password": "confirmed-pass"})
+        assert confirmed.status_code == 200, confirmed.text
+        assert user.get(root).status_code == 200
+        assert another_session.post("/api/v1/auth/login", json=credentials).status_code == 401
+        credentials["password"] = "confirmed-pass"
+        assert another_session.post("/api/v1/auth/login", json=credentials).status_code == 200
+        assert user.post("/api/v1/auth/account-link/reset", json={"email": "unknown@example.com"}).status_code == 204
+        assert len(captured) == 1
+        assert user.post("/api/v1/auth/account-link/reset", json={"email": email}).status_code == 204
+        reset = captured[-1][2]
+        with Session(make_engine(url)) as db:
+            assert db.get(AccountLink, fingerprint(reset)).purpose == "reset"
+        assert user.post("/api/v1/auth/complete/reset", json={"token": reset, "password": "changed-pass"}).status_code == 200
+        assert user.get(root).status_code == 200
+        assert another_session.get(root).status_code == 401
+        assert another_session.post("/api/v1/auth/login", json=credentials).status_code == 401
+        for purpose, code in [("confirm", token), ("reset", reset)]:
+            assert user.post(f"/api/v1/auth/complete/{purpose}", json={"token": code, "password": "reused-pass"}).status_code == 400
+
+
+def test_operations_metrics_require_bearer_and_expose_aggregates(studio, monkeypatch):
+    app, _ = studio
+    monkeypatch.setenv("TRIPWEAVE_METRICS_TOKEN", "test-metrics-only")
+    with TestClient(app) as client:
+        assert client.get("/metrics").status_code == 404
+        response = client.get("/metrics", headers={"Authorization": "Bearer test-metrics-only"})
+        assert response.status_code == 200, response.text
+        assert 'tripweave_model_tokens_24h{direction="input"} 0' in response.text
+        assert "tripweave_proposals_applied_24h 0" in response.text
+
+
+def test_planning_request_key_replays_without_quota_or_duplicate_run(studio):
+    from uuid import uuid4
+
+    app, url = studio
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        path = f"/api/v1/trips/{trip['id']}/planning-runs"
+        payload = {"prompt": "Check the schedule", "revision": trip["revision"], "request_key": str(uuid4())}
+        started = client.post(path, json=payload)
+        assert started.status_code == 202
+        assert run_once(make_engine(url))
+        for _ in range(13):
+            replay = client.post(path, json=payload)
+            assert replay.status_code == 202 and replay.json()["id"] == started.json()["id"]
+        assert replay.json()["state"] == "complete"
+        assert client.post(path, json=payload | {"research": True}).status_code == 409
+        assert len(client.get(path).json()) == 1
+
+
+def test_production_profile_requires_origin_and_verified_cookie(studio, monkeypatch):
+    from tripweave import operations
+
+    _, url = studio
+    monkeypatch.setenv("TRIPWEAVE_DEPLOYMENT", "production")
+    with pytest.raises(RuntimeError, match="Production requires"):
+        create_app(url, embedded_planner=False, require_verified=False)
+    origin = "https://studio.example"
+    monkeypatch.setenv("TRIPWEAVE_ORIGINS", origin)
+    monkeypatch.setenv("TRIPWEAVE_SECURE_COOKIE", "1")
+    monkeypatch.setenv("TRIPWEAVE_RATE_LIMITS", "1")
+    monkeypatch.setenv("REDIS_URL", "redis://fixture")
+    monkeypatch.setattr(operations, "rate_limit", lambda *_: None)
+    app = create_app(url, embedded_planner=False, require_verified=True, send_account_mail=lambda *_: None)
+    with Session(make_engine(url)) as db:
+        from tripweave.main import passwords
+        db.add(User(email="verified@example.com", email_verified_at=now(), password_hash=passwords.hash("a-test-password")))
+        db.commit()
+    with TestClient(app, base_url=origin) as client:
+        assert client.get("/api/v1/sample").status_code == 200
+        assert client.post("/api/v1/auth/guest").status_code == 403
+        assert client.post("/api/v1/auth/guest", headers={"Origin": "https://elsewhere.example"}).status_code == 403
+        assert client.post("/api/v1/auth/guest", headers={"Origin": origin}).status_code == 401
+        assert client.get("/api/v1/auth/me").status_code == 401
+        duplicate = client.post("/api/v1/auth/signup", headers={"Origin": origin},
+                                json={"email": "verified@example.com", "password": "a-test-password"})
+        assert duplicate.status_code == 201
+        assert duplicate.json()["verification_required"] is True
+        assert "Set-Cookie" not in duplicate.headers
+        login = client.post("/api/v1/auth/login", headers={"Origin": origin},
+                            json={"email": "verified@example.com", "password": "a-test-password"})
+        assert login.status_code == 200
+        cookie = login.headers["Set-Cookie"]
+        assert cookie.startswith("__Host-tripweave_session=")
+        assert all(value in cookie for value in ("Path=/", "HttpOnly", "Secure", "SameSite=lax"))
+        assert client.get("/api/v1/auth/me").json()["email"] == "verified@example.com"
+        assert client.post("/api/v1/auth/logout", headers={"Origin": origin}).status_code == 204
+        assert client.get("/api/v1/auth/me").status_code == 401
+    with Session(make_engine(url)) as db:
+        assert len(list(db.scalars(select(User)))) == 1
+
+
+def configure_planning_adapters(monkeypatch):
+    monkeypatch.setenv("TRIPWEAVE_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-language-key")
+    monkeypatch.setenv("TRIPWEAVE_OPENAI_MODEL", "fixture-model")
+    monkeypatch.setenv("TRIPWEAVE_TRAVEL_PROVIDER", "google")
+    monkeypatch.setenv("TRIPWEAVE_GOOGLE_MAPS_KEY", "fixture-travel-key")
+
+
+def test_provider_mocked_run_research_and_approval(studio, monkeypatch):
+    import json
+    from tripweave import model_intent, travel_research
+
+    app, url = studio
+    configure_planning_adapters(monkeypatch)
+    calls = []
+
+    def model(_url, body, _headers, _timeout):
+        assert "Private note" not in str(body)
+        assert set(json.loads(body["input"])) == {"request", "days", "selected_day"}
+        calls.append("dispatch")
+        return {"status": "completed", "usage": {"input_tokens": 10, "output_tokens": 8},
+                "output": [{"type": "function_call", "name": "dispatch_plan",
+                            "arguments": '{"action":"repair","day":1,"pace":null}'}]}
+
+    def travel(url, body, headers, _timeout):
+        assert headers["X-Goog-Api-Key"] == "fixture-travel-key"
+        assert "Private note" not in str(body) and "Private address" not in str(body)
+        if url.endswith("places:searchText"):
+            calls.append("place")
+            title = body["textQuery"]
+            point = body["locationBias"]["circle"]["center"]
+            return {"places": [{"id": "wenshuFixture" if title.startswith("Wenshu") else "anshunFixture",
+                                "displayName": {"text": title}, "location": point}]}
+        calls.append("routes")
+        assert body["travelMode"] == "WALK"
+        return [{"originIndex": 0, "destinationIndex": 1, "condition": "ROUTE_EXISTS", "duration": "5500s"},
+                {"originIndex": 1, "destinationIndex": 0, "condition": "ROUTE_EXISTS", "duration": "5500s"}]
+
+    monkeypatch.setattr(model_intent, "post_json", model)
+    monkeypatch.setattr(travel_research, "post_json", travel)
+    engine = make_engine(url)
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = add(client, create(client), start_time="10:00", duration_minutes=60, locked=True,
+                   notes="Private note").json()
+        trip = add(client, trip, sample_id="anshun", start_time="10:20", duration_minutes=20).json()
+        trip = add(client, trip, sample=False, place={"name": "Private address", "category": "Other"},
+                   start_time=None).json()
+        path = f"/api/v1/trips/{trip['id']}"
+        runs = path + "/planning-runs"
+        payload = {"prompt": "Please untangle my morning commitments", "revision": trip["revision"]}
+        run = client.post(runs, json=payload).json()
+        assert run_once(engine) and not calls
+        assert client.get(runs + "/" + run["id"]).json()["state"] == "needs_input"
+        run = client.post(runs, json=payload | {"research": True}).json()
+        assert run_once(engine)
+        ready = client.get(runs + "/" + run["id"]).json()
+        assert ready["state"] == "review"
+        assert calls == ["dispatch", "place", "place", "routes"]
+        output = ready["output"]
+        assert output["model_usage"]["input_tokens"] == 10
+        assert [item["tool"] for item in output["trace"]] == [
+            "interpret_request", "model_dispatch", "load_trip_evidence", "lookup_places", "routing_evidence",
+            "opening_evidence", "repair_schedule", "research_validation", "stage_proposal",
+        ]
+        assert any(item["code"] == "insufficient_estimated_travel_time" for item in output["check"]["diagnostics"])
+        assert output["proposal"]["result"]["status"] == "partially_verified"
+        assert "fixture-language-key" not in str(output) and "fixture-travel-key" not in str(output)
+        assert "anshunFixture" not in str(output)
+        assert client.get(path).json() == trip
+        assert client.post(path + f"/schedule-proposals/{output['proposal']['id']}/apply",
+                           json={"revision": trip["revision"]}).status_code == 200
+        assert len(calls) == 4
+
+
+def test_worker_honors_cancel_during_provider_call(studio, monkeypatch):
+    from tripweave import model_intent, travel_research
+
+    app, url = studio
+    engine = make_engine(url)
+    configure_planning_adapters(monkeypatch)
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        path = f"/api/v1/trips/{trip['id']}/planning-runs"
+        run = client.post(path, json={"prompt": "Please untangle my commitments", "revision": trip["revision"],
+                                     "research": True}).json()
+        run_path = path + "/" + run["id"]
+
+        def model(*_):
+            assert client.post(run_path + "/cancel").status_code == 200
+            return {"status": "completed", "output": [{"type": "function_call", "name": "dispatch_plan",
+                     "arguments": '{"action":"check","day":null,"pace":null}'}]}
+
+        def unexpected():
+            pytest.fail("Research continued after the planning run was cancelled")
+
+        monkeypatch.setattr(model_intent, "post_json", model)
+        monkeypatch.setattr(travel_research, "configured", unexpected)
+        assert run_once(engine)
+        assert client.get(run_path).json()["state"] == "cancelled"
+
+
+def test_worker_retry_uses_local_path_and_honors_deadline(studio, monkeypatch):
+    from tripweave import model_intent, planning_runs
+
+    app, url = studio
+    engine = make_engine(url)
+    configure_planning_adapters(monkeypatch)
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        path = f"/api/v1/trips/{trip['id']}/planning-runs"
+        payload = {"prompt": "Check the schedule", "revision": trip["revision"], "research": True}
+        run = client.post(path, json=payload).json()
+        run_path = path + "/" + run["id"]
+        assert claim(engine)[0] == run["id"]
+        with Session(engine) as db:
+            db.get(PlanningRun, run["id"]).lease_until = now() - timedelta(seconds=1)
+            db.commit()
+        monkeypatch.setattr(model_intent, "post_json", lambda *_: pytest.fail("Paid call retried"))
+        assert run_once(engine)
+        result = client.get(run_path).json()
+        assert result["state"] == "complete"
+        assert result["output"]["trace"][2]["outcome"] == "unavailable"
+        monkeypatch.setattr(planning_runs, "WORK_SECONDS", 0)
+        expired = client.post(path, json=payload).json()
+        assert run_once(engine)
+        failed = client.get(path + "/" + expired["id"]).json()
+        assert failed["state"] == "failed"
+        assert "time limit" in failed["output"]["message"]
+
+
+def test_travel_outage_keeps_deterministic_results(studio, monkeypatch):
+    from tripweave import travel_research
+    from tripweave.provider_http import ProviderUnavailable
+
+    app, url = studio
+    configure_planning_adapters(monkeypatch)
+
+    def unavailable(*_):
+        raise ProviderUnavailable("Private provider response")
+
+    monkeypatch.setattr(travel_research, "post_json", unavailable)
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = add(client, create(client)).json()
+        path = f"/api/v1/trips/{trip['id']}/planning-runs"
+        run = client.post(path, json={"prompt": "Check the schedule", "revision": trip["revision"],
+                                     "research": True}).json()
+        assert run_once(make_engine(url))
+        result = client.get(path + "/" + run["id"]).json()
+        assert result["state"] == "complete"
+        assert result["output"]["check"]["status"] == "partially_verified"
+        assert result["output"]["trace"][2]["outcome"] == "unavailable"
+        assert "Private provider response" not in str(result)
+
+
+def test_planning_quota_is_atomic_across_trips(studio):
+    app, _ = studio
+    with TestClient(app) as client:
+        auth = client.post("/api/v1/auth/guest")
+        assert auth.status_code == 201
+        cookie = {COOKIE: auth.cookies[COOKIE]}
+        trip_rows = [create(client) for _ in range(13)]
+
+    def submit(trip):
+        with TestClient(app, cookies=cookie) as worker:
+            path = f"/api/v1/trips/{trip['id']}/planning-runs"
+            return worker.post(path, json={"prompt": "Check the schedule", "revision": trip["revision"]}).status_code
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        assert sorted(pool.map(submit, trip_rows)) == [202] * 12 + [429]
+
+
+def test_conflicting_fresh_hours_for_same_place_remain_unknown(studio):
+    from datetime import date, time
+    from tripweave import evidence
+    from tripweave.models import Activity, HoursEstimate, Trip
+
+    app, url = studio
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        state = add(client, create(client), start_time="09:00").json()
+        state = add(client, state, start_time="11:00").json()
+    day = date.fromisoformat(state["start_date"])
+    with Session(make_engine(url)) as db:
+        trip = db.get(Trip, state["id"])
+        first, second = (db.get(Activity, row["id"]) for row in state["activities"])
+        second.place_id = first.place_id
+        expiry = now() + timedelta(days=1)
+        for stop, opens in ((first, time(8)), (second, time(10))):
+            db.add(HoursEstimate(trip_id=trip.id, activity_id=stop.id, day=day, timezone=trip.timezone,
+                                 opens_at=opens, closes_at=time(14), source="test fixture",
+                                 recorded_at=now(), expires_at=expiry))
+        db.commit()
+        assert evidence.snapshot(db, trip).openings == {}
+        row = db.get(HoursEstimate, (trip.id, day, second.id))
+        row.expires_at = now() - timedelta(seconds=1)
+        db.commit()
+        openings = evidence.snapshot(db, trip).openings
+        assert openings[(first.place_id, day)].confidence == "estimated"

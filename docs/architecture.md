@@ -65,7 +65,7 @@ Build an independent pure validator for fixed starts, overlaps, durations, openi
 
 The schedule check uses saved trip limits and dated evidence. A hard daily limit counts activity minutes. The preferred duration produces a pacing advisory. Manual evidence carries its source, recorded time and expiry, and can only produce estimated or stale status. An estimated conflict yields an advisory while a verified conflict yields a hard error. Hours entered for a different trip timezone are treated as stale. The repair preview shifts overlapping unlocked starts and stops if a hard conflict remains.
 
-The route optimizer checks one day with up to ten distinct scheduled starts. A bitmask dynamic program finds the lowest transit total within those slots using directional, current travel evidence. Locked stops retain their slots. Activity durations, available opening windows and transit gaps constrain the search. Both the original route and the proposed route need evidence for every leg to report a comparison. Applying a preview reruns the calculation and validation within the revision and audit workflow. Cross-day optimization and choosing new time slots from provider-backed windows are later work.
+The route optimizer checks one day with up to ten distinct scheduled starts. A bitmask dynamic program finds the lowest transit total within those slots using directional, current travel evidence. Locked stops retain their slots. Activity durations, available opening windows and transit gaps constrain the search. Both the original route and the proposed route need evidence for every leg to report a comparison. Applying a preview reruns the calculation and validation within the revision and audit workflow. The schedule builder proposes new start times on already assigned days around fixed activities and evidence-backed transit. Undo restores the latest applied proposal with a revision guard. Cross-day reassignment remains later work.
 
 ## Trip access and public snapshots
 
@@ -75,9 +75,7 @@ Publishing creates a fixed projection containing the itinerary name, destination
 
 ### Pilot provider decision
 
-For a Chengdu pilot, evaluate Amap first. Its routes API documents walking, driving and public transit, and its POI API exposes descriptive hours fields. Test the actual venues and dates before trusting the fields, especially holiday exceptions and ambiguous descriptions. Confirm account eligibility, permitted storage and display, coordinate reference systems, spending limits and how long provider data may be kept before enabling requests. [Amap routes](https://lbs.amap.com/api/webservice/guide/api/newroute) · [Amap places](https://lbs.amap.com/api/webservice/guide/api/newpoisearch) · [Amap platform terms](https://lbs.amap.com/pages/terms)
-
-Google is a comparison candidate if the pilot geography changes. Its country coverage table and Places policies should inform the evaluation, particularly display and persistence. The manual evidence lifetime is a product choice. A future provider adapter must use its own retention and freshness rules. [Google Maps coverage](https://developers.google.com/maps/coverage) · [Places policies](https://developers.google.com/maps/documentation/places/web-service/policies?hl=en)
+The candidate pilot is Lisbon. Its starter itinerary is available from the trip selector. The [managed release plan](release.md) records provider candidates, attribution and data retention checks, and release gates. The original Chengdu fixture remains available for regression tests and the locked-reservation demonstration.
 
 ## 7. Frontend architecture
 

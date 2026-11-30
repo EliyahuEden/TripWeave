@@ -53,7 +53,7 @@ export type Trip = TripSummary & {
   travel_time_status: "unknown" | "estimated" | "partially_estimated" | "stale";
 };
 
-export type Identity = { email: string | null };
+export type Identity = { email: string | null; verification_required?: boolean };
 
 export type Feasibility = {
   status: "feasible" | "infeasible" | "partially_verified";
@@ -72,6 +72,7 @@ export type ScheduleProposal = {
   revision: number;
   result: Feasibility;
   route: { day: string; before_minutes: number; after_minutes: number; estimated: boolean } | null;
+  unscheduled_ids?: string[];
   unavailable: "missing_travel" | "missing_starts" | "route_too_large" | "no_improvement" | null;
   changes: { activity_id: string; old_start_time: string | null; start_time: string | null;
     old_position: number; position: number }[];
@@ -85,17 +86,23 @@ export type PlanningRun = {
   day: string | null;
   created_at: string;
   updated_at: string;
-  interpreter: "local-rules-v1";
+  interpreter: "local-rules-v1" | "openai-structured-v1" | "provider-tool-v2";
   applied_revision: number | null;
+  reverted_revision: number | null;
   output: {
-    intent: { version: 1; action: "check" | "repair" | "route"; day: string | null } | null;
+    intent: { version: 1; action: "check" | "repair" | "route" | "build"; day: string | null; pace: "standard" | "relaxed" | null } | null;
+    model_usage?: { model: string; input_tokens: number; output_tokens: number; estimated_usd?: string | null } | null;
     check: Feasibility | null;
     proposal: ScheduleProposal | null;
     message: string | null;
     trace: {
-      tool: "interpret_request" | "load_trip_evidence" | "check_schedule" | "repair_schedule" | "compare_route";
+      tool: "interpret_request" | "model_dispatch" | "load_trip_evidence" | "lookup_places" | "routing_evidence" | "opening_evidence"
+        | "check_schedule" | "repair_schedule" | "compare_route" | "build_schedule" | "research_validation" | "stage_proposal";
       outcome: "ok" | "needs_input" | "unavailable" | "proposal_ready" | "failed";
       elapsed_ms: number;
+      provider?: string | null;
+      policy_version?: string | null;
+      evidence_count?: number | null;
     }[];
   } | null;
 };

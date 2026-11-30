@@ -18,6 +18,18 @@ class User(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     email: Mapped[str | None] = mapped_column(String(320), unique=True)
     password_hash: Mapped[str | None] = mapped_column(String(512))
+    email_verified_at: Mapped[datetime | None]
+
+
+class AccountLink(Base):
+    __tablename__ = "account_links"
+    __table_args__ = (CheckConstraint("purpose IN ('confirm', 'reset')"),)
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    purpose: Mapped[str] = mapped_column(String(8))
+    created_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    used_at: Mapped[datetime | None]
 
 
 class LoginSession(Base):
@@ -149,12 +161,16 @@ class PlanProposal(Base):
     applied_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     route_day: Mapped[calendar_date | None]
     repair_day: Mapped[calendar_date | None]
+    build_day: Mapped[calendar_date | None]
+    build_pace: Mapped[str | None] = mapped_column(String(12))
+    reverted_revision: Mapped[int | None]
 
 
 class PlanningRun(Base):
     __tablename__ = "planning_runs"
     __table_args__ = (
         CheckConstraint("state IN ('queued', 'running', 'review', 'complete', 'needs_input', 'cancelled', 'stale', 'failed')"),
+        Index("uq_planning_run_request_key", "trip_id", "actor_id", "request_key", unique=True),
         Index("ix_planning_runs_queue", "state", "created_at"),
         Index("ix_planning_runs_history", "trip_id", "actor_id", "created_at"),
         Index("uq_planning_runs_active_trip", "trip_id", unique=True,
@@ -166,6 +182,8 @@ class PlanningRun(Base):
     actor_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     base_revision: Mapped[int]
     prompt: Mapped[str] = mapped_column(String(400))
+    request_key: Mapped[str | None] = mapped_column(String(36))
+    research: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     day: Mapped[calendar_date | None]
     state: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime]

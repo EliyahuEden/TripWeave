@@ -1,3 +1,4 @@
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -6,9 +7,10 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import trips
+from . import travel_research, trips
+from .catalog import CATALOG, LISBON_TRIP, SAMPLE_TRIP
 from .feasibility import Fact, OpeningWindow, Rules, Stop, unique_instant
-from .models import Activity, HoursEstimate, TransitEstimate, Trip, TripDay
+from .models import Activity, HoursEstimate, Place, TransitEstimate, Trip, TripDay
 from .schemas import EvidenceView, HoursView, TransitView
 
 ESTIMATE_LIFETIME = timedelta(days=30)
@@ -70,6 +72,27 @@ class PlanningSnapshot:
     openings: dict[tuple[str, date], Fact[tuple[OpeningWindow, ...]]]
     travel: dict[tuple[str, str, date], Fact[int]]
 
+    def public_places(self, db: Session, trip_id: str, day: date | None) -> tuple[travel_research.PublicPlace, ...]:
+        stop_places = {stop.place_id for stop in self.stops if day is None or stop.day == day}
+        catalog = {
+            (entry.name, entry.latitude, entry.longitude):
+            (LISBON_TRIP if key.startswith("lisbon-") else SAMPLE_TRIP)["timezone"]
+            for key, entry in CATALOG.items()
+        }
+        if not stop_places:
+            return ()
+        rows = db.scalars(select(Place).where(
+            Place.trip_id == trip_id, Place.id.in_(stop_places), Place.source == "sample",
+        ).order_by(Place.id))
+        places = []
+        for row in rows:
+            key = (row.name, row.latitude, row.longitude)
+            if key in catalog:
+                places.append(travel_research.PublicPlace(row.id, *key, timezone=catalog[key]))
+            if len(places) == travel_research.MAX_PLACES:
+                break
+        return tuple(places)
+
     def options(self):
         return dict(at=self.at, openings=self.openings, travel=self.travel, locks=self.locks, rules=self.rules)
 
@@ -80,7 +103,8 @@ def snapshot(db: Session, trip: Trip) -> PlanningSnapshot:
     stops = tuple(Stop(row.id, row.place_id, row.day, row.start_time, row.duration_minutes) for row in rows)
     by_id = {stop.id: stop for stop in stops}
     zone = ZoneInfo(trip.timezone)
-    openings = {}
+    at = trips.now().replace(tzinfo=UTC)
+    opening_candidates = defaultdict(list)
     for row in day_rows(db, HoursEstimate, trip.id):
         stop = by_id.get(row.activity_id)
         if stop is None or stop.day != row.day or row.timezone != trip.timezone:
@@ -92,17 +116,28 @@ def snapshot(db: Session, trip: Trip) -> PlanningSnapshot:
             if start is None or end is None or end <= start:
                 continue
             windows = (OpeningWindow(start, end),)
-        openings[stop.place_id, row.day] = Fact(windows, "estimated", row.source, row.expires_at.replace(tzinfo=UTC))
-    travel = {}
+        opening_candidates[stop.place_id, row.day].append(
+            Fact(windows, "estimated", row.source, row.expires_at.replace(tzinfo=UTC)))
+    travel_candidates = defaultdict(list)
     for row in day_rows(db, TransitEstimate, trip.id):
         first, last = by_id.get(row.from_id), by_id.get(row.to_id)
         if first is not None and last is not None and first.day == row.day == last.day:
-            travel[first.place_id, last.place_id, row.day] = Fact(
-                row.minutes, "estimated", row.source, row.expires_at.replace(tzinfo=UTC))
+            travel_candidates[first.place_id, last.place_id, row.day].append(
+                Fact(row.minutes, "estimated", row.source, row.expires_at.replace(tzinfo=UTC)))
     dates = frozenset(db.scalars(select(TripDay.date).where(TripDay.trip_id == trip.id)))
     if db.scalar(select(Trip.revision).where(Trip.id == trip.id)) != trip.revision:
         raise HTTPException(409, "Trip changed while loading the schedule. Try again.")
     return PlanningSnapshot(
-        rows, stops, tuple(by_id[row.id] for row in rows if row.locked), zone, trips.now().replace(tzinfo=UTC),
-        Rules(trip.daily_limit_minutes, trip.preferred_daily_minutes, dates), openings, travel,
+        rows, stops, tuple(by_id[row.id] for row in rows if row.locked), zone, at,
+        Rules(trip.daily_limit_minutes, trip.preferred_daily_minutes, dates),
+        _unambiguous(opening_candidates, at), _unambiguous(travel_candidates, at),
     )
+
+
+def _unambiguous(candidates, at):
+    facts = {}
+    for key, values in candidates.items():
+        current = [fact for fact in values if fact.usable(at)]
+        if current and len({fact.value for fact in current}) == 1:
+            facts[key] = min(current, key=lambda fact: fact.valid_until)
+    return facts

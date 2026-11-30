@@ -9,13 +9,14 @@ import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEven
 import { ActivityForm, Dialog, TripForm, type NewActivity } from "./forms";
 import { CoordinateMap } from "./coordinate-map";
 import { CollaborationPanel } from "./collaboration";
+import { TripMode } from "./trip-mode";
 import { PlanningEvidenceEditor } from "./planning-evidence";
 import { dayLong, ScheduleProposalDetails, ScheduleResult } from "./planning-review";
 import { PlanningWorkspace } from "./planning-workspace";
 import { ApiError, dateLabel, dateRange, request, tripDays, type Activity, type ActivityDetails,
   type Feasibility, type Identity, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
-type Modal = "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | null;
+type Modal = "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "trip-mode" | null;
 const icons = { Sightseeing: Compass, Food: Utensils, Nature: Leaf, Culture: Shapes, Stay: TentTree, Other: MapPin };
 export default function Studio() {
   const [trip, setTrip] = useState<Trip | null>(null);
@@ -27,6 +28,7 @@ export default function Studio() {
   const [modal, setModal] = useState<Modal>(null);
   const [editing, setEditing] = useState<Activity | undefined>();
   const [loading, setLoading] = useState(true);
+  const [verificationPending, setVerificationPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const dragId = useRef<string | null>(null);
@@ -35,6 +37,7 @@ export default function Studio() {
   const [notice, setNotice] = useState("");
   const [feasibility, setFeasibility] = useState<Feasibility | null>(null);
   const [proposal, setProposal] = useState<ScheduleProposal | null>(null);
+  const [timelinePreview, setTimelinePreview] = useState<ScheduleProposal | null>(null);
   const [showEvidence, setShowEvidence] = useState(false);
   const [planningError, setPlanningError] = useState("");
   const picker = useRef<HTMLDetailsElement>(null);
@@ -47,9 +50,16 @@ export default function Studio() {
     setPlanningError("");
     setFeasibility(null);
     setProposal(null);
+    setTimelinePreview(null);
     const url = new URL(window.location.href);
-    if (value.id === "sample") url.searchParams.delete("trip");
-    else url.searchParams.set("trip", value.id);
+    if (value.id === "sample" || value.id === "sample-lisbon") {
+      url.searchParams.delete("trip");
+      if (value.id === "sample-lisbon") url.searchParams.set("example", "lisbon");
+      else url.searchParams.delete("example");
+    } else {
+      url.searchParams.delete("example");
+      url.searchParams.set("trip", value.id);
+    }
     window.history.replaceState(null, "", url);
   }, []);
 
@@ -70,7 +80,8 @@ export default function Studio() {
       setTrips(list);
       const requested = new URL(window.location.href).searchParams.get("trip");
       const entry = list.find(item => item.id === requested) || list.find(item => !item.archived);
-      choose(await request<Trip>(entry ? "/trips/" + entry.id : "/sample"));
+      const lisbon = new URL(window.location.href).searchParams.get("example") === "lisbon";
+      choose(await request<Trip>(entry && !lisbon ? "/trips/" + entry.id : lisbon ? "/sample/lisbon" : "/sample"));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to load the studio.");
     } finally {
@@ -105,6 +116,7 @@ export default function Studio() {
     setTrip(value);
     setFeasibility(null);
     setProposal(null);
+    setTimelinePreview(null);
     setTrips(current => current.some(entry => entry.id === value.id) ?
       current.map(entry => entry.id === value.id ? value : entry) : [value, ...current]);
     setDay(current => current >= value.start_date && current <= value.end_date ? current : value.start_date);
@@ -114,7 +126,7 @@ export default function Studio() {
   const liveRevision = trip?.revision;
   const liveRole = trip?.role;
   useEffect(() => {
-    if (!liveTripId || liveTripId === "sample" || modal || busy) return;
+    if (!liveTripId || liveTripId.startsWith("sample") || modal || busy) return;
     let active = true;
     let checking = false;
     async function checkRevision() {
@@ -151,6 +163,7 @@ export default function Studio() {
   function open(next: Modal, activity?: Activity) {
     setError("");
     setEditing(activity);
+    setVerificationPending(false);
     setModal(next);
   }
 
@@ -160,7 +173,7 @@ export default function Studio() {
 
   function switchTrip(id: string) {
     if (picker.current) picker.current.open = false;
-    void run(async () => choose(await request<Trip>(id === "sample" ? "/sample" : "/trips/" + id)));
+    void run(async () => choose(await request<Trip>(id === "sample-lisbon" ? "/sample/lisbon" : id === "sample" ? "/sample" : "/trips/" + id)));
   }
 
   function saveTrip(data: TripInput) {
@@ -179,7 +192,7 @@ export default function Studio() {
   function copySample() {
     void run(async () => {
       await ensureIdentity();
-      const value = await request<Trip>("/trips/sample", "POST");
+      const value = await request<Trip>(trip?.id === "sample-lisbon" ? "/trips/sample/lisbon" : "/trips/sample", "POST");
       choose(value);
       sync(value);
       setNotice("Sample trip copied");
@@ -190,8 +203,10 @@ export default function Studio() {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     void run(async () => {
-      setIdentity(await request<Identity>(modal === "sign-up" ? "/auth/signup" : "/auth/login", "POST",
-        { email: data.get("email"), password: data.get("password") }));
+      const result = await request<Identity>(modal === "sign-up" ? "/auth/signup" : "/auth/login", "POST",
+        { email: data.get("email"), password: data.get("password") });
+      if (result.verification_required) { setVerificationPending(true); return; }
+      setIdentity(result);
       setModal(null);
       await boot();
     });
@@ -231,12 +246,25 @@ export default function Studio() {
   }
 
   const dates = trip ? tripDays(trip) : [];
-  const activities = trip?.activities.filter(activity => activity.day === day) ?? [];
+  const changes = new Map(timelinePreview?.changes.map(change => [change.activity_id, change]));
+  const activities = (trip?.activities.filter(activity => activity.day === day) ?? []).map(activity => {
+    const change = changes.get(activity.id);
+    return change ? { ...activity, start_time: change.start_time, position: change.position } : activity;
+  }).sort((a, b) => a.position - b.position);
+
+  function previewOnTrip(value: ScheduleProposal) {
+    setTimelinePreview(value);
+    const first = trip?.activities.find(activity => activity.id === value.changes[0]?.activity_id);
+    if (first) setDay(first.day);
+    setSelected(null);
+    window.requestAnimationFrame(() => document.getElementById("trip-preview")?.focus());
+  }
   const focused = activities.find(activity => activity.id === selected);
   const editable = Boolean(trip && trip.role !== "viewer" && !trip.archived);
-  const preview = trip?.id === "sample";
+  const preview = trip?.id === "sample" || trip?.id === "sample-lisbon";
   const chengduPhoto = trip?.sample && trip.destinations.includes("Chengdu, China");
-  const canEdit = editable && !busy;
+  const timelineEditable = editable && !timelinePreview;
+  const canEdit = timelineEditable && !busy;
 
   return <>
     <a href="#itinerary" className="skip-link">Skip to itinerary</a>
@@ -250,7 +278,8 @@ export default function Studio() {
               {trips.map(entry => <button key={entry.id} type="button" onClick={() => switchTrip(entry.id)} disabled={busy}>
                 <span>{entry.name}{entry.archived ? " · Archived" : ""}</span>{trip?.id === entry.id && <Check size={15} />}
               </button>)}
-              <button type="button" onClick={() => switchTrip("sample")} disabled={busy}><span>Chengdu sample itinerary</span>{preview && <Check size={15} />}</button>
+              <button type="button" onClick={() => switchTrip("sample")} disabled={busy}><span>Chengdu sample itinerary</span>{trip?.id === "sample" && <Check size={15} />}</button>
+              <button type="button" onClick={() => switchTrip("sample-lisbon")} disabled={busy}><span>Lisbon sample itinerary</span>{trip?.id === "sample-lisbon" && <Check size={15} />}</button>
             </div>
           </details>
           {identity?.email ? <button className="button quiet account" aria-label="Sign out" onClick={() => void run(async () => {
@@ -285,6 +314,7 @@ export default function Studio() {
             </div>
           </div>
           <div className="banner-actions">
+            {!preview && <button className="button banner-button" disabled={busy} onClick={() => open("trip-mode")}><Clock3 size={15} /> Trip mode</button>}
             {preview && <button className="button banner-button" onClick={copySample} disabled={busy}><Plus size={16} /> Copy sample trip</button>}
             {editable && <button className="button banner-button" onClick={() => open("trip")} disabled={busy}><Pencil size={15} /> Trip details</button>}
             {editable && trip.role === "owner" && <button className="button banner-button" onClick={() => open("access")} disabled={busy}>
@@ -299,6 +329,10 @@ export default function Studio() {
         </section>
 
         {error && !modal && <p role="alert" className="message error">{error}</p>}
+        {timelinePreview && <div className="message proposal-preview" id="trip-preview" tabIndex={-1}>
+          <div><strong>Viewing proposed schedule</strong><p>The saved itinerary is unchanged.</p></div>
+          <button className="button secondary" type="button" onClick={() => setTimelinePreview(null)}>Return to saved itinerary</button>
+        </div>}
         <nav className="days" aria-label="Trip days">
           {dates.map((date, index) => <button key={date} type="button" className={date === dropDate ? "drop-target" : ""}
             aria-pressed={day === date} onClick={() => selectDay(date)}
@@ -316,7 +350,7 @@ export default function Studio() {
           <section className="timeline-panel" aria-labelledby="day-title">
             <div className="panel-heading">
               <div><h2 id="day-title">{day && dateLabel(day, dayLong)}</h2><p>{activities.length} {activities.length === 1 ? "activity" : "activities"}</p></div>
-              {editable && <button className="button secondary" onClick={() => open("activity")} disabled={busy}><Plus size={16} /> Add activity</button>}
+              {timelineEditable && <button className="button secondary" onClick={() => open("activity")} disabled={busy}><Plus size={16} /> Add activity</button>}
             </div>
             {activities.length ? <ol className="timeline">
               {activities.map(activity => {
@@ -336,7 +370,7 @@ export default function Studio() {
                       </span>
                       <ChevronDown size={16} className="row-chevron" />
                     </button>
-                    {editable && <span className="drag-handle" draggable={canEdit} aria-hidden="true"
+                    {timelineEditable && <span className="drag-handle" draggable={canEdit} aria-hidden="true"
                       onDragStart={event => {
                         dragId.current = activity.id;
                         event.dataTransfer.setData("text/plain", activity.id);
@@ -349,7 +383,7 @@ export default function Studio() {
                     {activity.notes && <p>{activity.notes}</p>}
                     <small>{activity.place.source === "sample" ? "Sample place" : "Manual entry"}{activity.place.hours_status === "estimated" ? " · Estimated hours" :
                       activity.place.hours_status === "stale" ? " · Hours estimate is stale" : " · Opening hours unknown"}</small>
-                    {editable && <div className="activity-actions">
+                    {timelineEditable && <div className="activity-actions">
                       <button type="button" className="button quiet" onClick={() => open("activity", activity)} disabled={busy}><Pencil size={14} /> Edit</button>
                       <button type="button" className="icon-button" aria-label="Move activity up" disabled={busy || activity.position === 0}
                         onClick={() => moveTo(activity.id, day, activity.position - 1)}><ArrowUp size={16} /></button>
@@ -374,13 +408,13 @@ export default function Studio() {
             onSelect={id => setSelected(id)} />
         </div>
 
-        {!preview && <PlanningWorkspace key={trip.id} trip={trip} day={day} editable={editable} busy={busy}
-          onApply={(review, onSaved, onError) => void run(async () => {
-            const saved = await request<Trip>("/trips/" + trip.id + "/schedule-proposals/" + review.id + "/apply", "POST", {
-              revision: review.revision,
+        {!preview && <PlanningWorkspace key={trip.id} trip={trip} day={day} editable={editable} busy={busy} onPreview={previewOnTrip}
+          onApply={(review, action, onSaved, onError) => void run(async () => {
+            const saved = await request<Trip>("/trips/" + trip.id + "/schedule-proposals/" + review.id + "/" + action, "POST", {
+              revision: action === "undo" ? trip.revision : review.revision,
             });
             sync(saved);
-            setNotice("Proposal applied");
+            setNotice(action === "undo" ? "Proposal undone" : "Proposal applied");
             onSaved(saved.revision);
           }, true, onError)} />}
         {!preview && <section className="schedule-check" aria-labelledby="schedule-check-title">
@@ -419,6 +453,8 @@ export default function Studio() {
             <h3 id="proposal-title">{proposal.route || proposal.unavailable ? "Day route comparison" : "Proposed timing changes"}</h3>
             <ScheduleProposalDetails proposal={proposal} activities={trip.activities} />
             <div className="proposal-actions">
+              {proposal.id && <button className="button secondary" type="button" disabled={busy}
+                onClick={() => previewOnTrip(proposal)}>Preview on trip</button>}
               {proposal.id && <button className="button primary" disabled={busy} onClick={() => void run(async () => {
                 const saved = await request<Trip>("/trips/" + trip.id + "/schedule-proposals/" + proposal.id + "/apply", "POST", { revision: proposal.revision });
                 sync(saved);
@@ -445,7 +481,7 @@ export default function Studio() {
     {modal && <Dialog title={
       modal === "create" ? "Create a trip" : modal === "trip" ? "Trip details" :
       modal === "activity" ? editing ? "Edit activity" : "Add an activity" : modal === "limits" ? "Daily planning limits" :
-      modal === "access" ? "People & sharing" : modal === "sign-up" ? "Create an account" : "Sign in"
+      modal === "access" ? "People & sharing" : modal === "trip-mode" ? "Trip mode" : modal === "sign-up" ? "Create an account" : "Sign in"
     } onClose={() => { setModal(null); setError(""); }} busy={busy}>
       {error && <p className="message error" role="alert">{error}</p>}
       {(modal === "create" || modal === "trip") && <>
@@ -457,6 +493,7 @@ export default function Studio() {
             setNotice("Trip archived");
           }, true)}>Archive trip</button>}
       </>}
+      {modal === "trip-mode" && trip && <TripMode trip={trip} selectedDay={day} />}
       {modal === "access" && trip && <CollaborationPanel trip={trip} busy={busy} onBusy={setBusy} refreshTrip={sync} />}
       {modal === "limits" && trip && <form onSubmit={event => {
         event.preventDefault();
@@ -478,7 +515,8 @@ export default function Studio() {
       {modal === "activity" && <ActivityForm activity={editing} catalog={catalog} busy={busy}
         onAdd={(value: NewActivity) => updateActivity("POST", "", { ...value, day }, "Activity added")}
         onEdit={(value: ActivityDetails) => updateActivity("PUT", "/" + editing?.id, value, "Activity saved")} />}
-      {(modal === "sign-in" || modal === "sign-up") && <form onSubmit={submitAuth}>
+      {verificationPending && <p role="status">Check your email to verify your account and set your password.</p>}
+      {!verificationPending && (modal === "sign-in" || modal === "sign-up") && <form onSubmit={submitAuth}>
         {modal === "sign-up" && identity && !identity.email && <p className="form-description">Your guest trips will move to this account.</p>}
         <label>Email<input name="email" type="email" autoComplete="username" required autoFocus /></label>
         <label>Password<input name="password" type="password" autoComplete={modal === "sign-in" ? "current-password" : "new-password"}
@@ -487,6 +525,7 @@ export default function Studio() {
         <button type="button" className="button quiet" disabled={busy} onClick={() => open(modal === "sign-in" ? "sign-up" : "sign-in")}>
           {modal === "sign-in" ? "Create an account" : "Use an existing account"}
         </button>
+        <a className="button quiet" href="/account">Account recovery</a>
       </form>}
     </Dialog>}
   </>;

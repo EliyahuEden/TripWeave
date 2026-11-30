@@ -4,7 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from .catalog import SAMPLE_TRIP, sample_trip
+from .catalog import sample_trip
 from .models import Activity, AuditEvent, Destination, HoursEstimate, Place, TransitEstimate, Trip, TripDay, TripMember
 from .schemas import ActivityView, PlaceView, TripInput, TripSummary, TripView
 
@@ -105,9 +105,10 @@ def create_trip(db: Session, user_id: str, data: TripInput, *, sample: bool = Fa
     return trip
 
 
-def seed_trip(db: Session, user_id: str):
-    trip = create_trip(db, user_id, TripInput(**SAMPLE_TRIP), sample=True)
-    for entry in sample_trip().activities:
+def seed_trip(db: Session, user_id: str, city: str = "chengdu"):
+    sample = sample_trip(city)
+    trip = create_trip(db, user_id, TripInput.model_validate({field: getattr(sample, field) for field in TripInput.model_fields}), sample=True)
+    for entry in sample.activities:
         place = save_place(db, trip.id, entry.place.model_dump(exclude={"source", "hours_status", "recorded_at"}), "sample")
         db.add(Activity(trip_id=trip.id, place_id=place.id, **entry.model_dump(exclude={"id", "place"})))
     return trip

@@ -1,0 +1,94 @@
+services:
+  - name: tripweave-web
+    type: web
+    runtime: docker
+    region: frankfurt
+    plan: 0.5c-512mb
+    rootDir: apps/web
+    healthCheckPath: /healthz
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: HOSTNAME
+        value: "0.0.0.0"
+      - key: TRIPWEAVE_API_HOSTPORT
+        fromService:
+          type: pserv
+          name: tripweave-api
+          property: hostport
+
+  - name: tripweave-api
+    type: pserv
+    runtime: docker
+    region: frankfurt
+    plan: 0.5c-512mb
+    rootDir: apps/api
+    autoDeployTrigger: checksPass
+    preDeployCommand: alembic upgrade head
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: TRIPWEAVE_DEPLOYMENT
+        value: production
+      - key: TRIPWEAVE_PLANNER_MODE
+        value: external
+      - key: TRIPWEAVE_SECURE_COOKIE
+        value: "1"
+      - key: TRIPWEAVE_REQUIRE_VERIFIED_EMAIL
+        value: "1"
+      - key: TRIPWEAVE_RATE_LIMITS
+        value: "1"
+      - key: TRIPWEAVE_METRICS_TOKEN
+        generateValue: true
+      - key: TRIPWEAVE_ORIGINS
+        sync: false
+      - key: TRIPWEAVE_PUBLIC_URL
+        sync: false
+      - key: TRIPWEAVE_SMTP_HOST
+        sync: false
+      - key: TRIPWEAVE_SMTP_USER
+        sync: false
+      - key: TRIPWEAVE_SMTP_PASSWORD
+        sync: false
+      - key: TRIPWEAVE_SMTP_FROM
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tripweave-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: tripweave-cache
+          property: connectionString
+
+  - name: tripweave-planner
+    type: worker
+    runtime: docker
+    region: frankfurt
+    plan: 0.5c-512mb
+    rootDir: apps/api
+    dockerCommand: python -m tripweave.planner_worker
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tripweave-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: tripweave-cache
+          property: connectionString
+
+  - name: tripweave-cache
+    type: keyvalue
+    region: frankfurt
+    plan: 256mb
+    ipAllowList: []
+
+databases:
+  - name: tripweave-db
+    region: frankfurt
+    plan: basic-256mb
+    postgresMajorVersion: "18"
+    ipAllowList: []

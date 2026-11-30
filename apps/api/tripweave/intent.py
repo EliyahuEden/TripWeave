@@ -7,10 +7,11 @@ from .planning_contracts import PlanningIntent
 _CHECK = r"(?:check (?:the )?(?:schedule|itinerary|plan)|(?:find|check for) (?:timing )?(?:conflicts|overlaps)|validate (?:the )?(?:schedule|itinerary|plan))"
 _REPAIR = r"(?:(?:fix|repair|resolve) (?:the )?(?:timing|overlaps|schedule|timing conflicts))"
 _ROUTE = r"(?:(?:compare|optimi[sz]e|shorten) (?:the )?(?:day )?route|(?:reduce|minimi[sz]e) (?:the )?(?:travel|transit) time)"
+_BUILD = r"(?:build (?:a )?(?:relaxed )?(?:schedule|plan|itinerary)|plan (?:the )?trip|schedule (?:the )?unscheduled activities)"
 _SCOPE = r"(?:day [1-9][0-9]?|[0-9]{4}-[0-9]{2}-[0-9]{2}|this day|all days|the whole trip|the entire trip)"
-_COMMAND = re.compile(fr"(?P<command>{_CHECK}|{_REPAIR}|{_ROUTE})(?: (?:on |for |in )?(?P<scope>{_SCOPE}))?")
+_COMMAND = re.compile(fr"(?P<command>{_CHECK}|{_REPAIR}|{_ROUTE}|{_BUILD})(?: (?:on |for |in )?(?P<scope>{_SCOPE}))?")
 _ROUTE_BY_DAY = re.compile(fr"(?:compare|optimi[sz]e|shorten) (?:the )?(?P<scope>{_SCOPE})(?:'s)? route")
-HELP = "Try “Check the schedule”, “Fix overlaps”, or “Compare route for day 2”."
+HELP = "Try “Check the schedule”, “Fix overlaps”, “Build a relaxed plan”, or “Compare route for day 2”."
 
 
 @dataclass(frozen=True)
@@ -25,7 +26,7 @@ def interpret(prompt: str, days: tuple[date, ...], context_day: date | None) -> 
     match = _COMMAND.fullmatch(normalized)
     if match:
         command = match["command"]
-        action = "check" if re.fullmatch(_CHECK, command) else "repair" if re.fullmatch(_REPAIR, command) else "route"
+        action = "check" if re.fullmatch(_CHECK, command) else "repair" if re.fullmatch(_REPAIR, command) else "build" if re.fullmatch(_BUILD, command) else "route"
         scope = match["scope"]
     else:
         route_match = _ROUTE_BY_DAY.fullmatch(normalized)
@@ -52,4 +53,5 @@ def interpret(prompt: str, days: tuple[date, ...], context_day: date | None) -> 
             return Interpretation(None, "Choose a date within this trip.")
     if action == "route" and day is None:
         return Interpretation(None, "Compare one day at a time. Name a trip day in the request.")
-    return Interpretation(PlanningIntent(action=action, day=day))
+    pace = ("relaxed" if "relaxed" in normalized else "standard") if action == "build" else None
+    return Interpretation(PlanningIntent(action=action, day=day, pace=pace))

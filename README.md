@@ -1,8 +1,10 @@
 # TripWeave
 
-TripWeave is a planning studio for building a multi-day itinerary around places, dates and scheduled commitments. The local studio opens with a read-only Chengdu example. Copy the example or create a private trip to try the full editing workflow.
+TripWeave is a planning studio for building a multi-day itinerary around places, dates and scheduled commitments. The local studio opens with a read-only Chengdu example and offers a Lisbon sample under **My trips**. Copy an example or create a private trip to try the full editing workflow.
 
-See the [architecture and roadmap](docs/architecture.md) for the schema, API design, validation and optimization approach, agent workflow, and remaining release gates.
+Watch the [local walkthrough](docs/tripweave-demo.webm) or see the [verification coverage](docs/evaluation.md).
+
+See the [planning safety review](docs/planning-audit.md) for provider configuration and data boundaries. See the [managed release plan](docs/release.md) for the Render recommendation, Lisbon provider evaluation, and hosted configuration. See the [architecture and roadmap](docs/architecture.md) for the schema, API design, validation and optimization approach, agent workflow, and remaining release gates.
 
 ## Run locally
 
@@ -49,9 +51,10 @@ On macOS or Linux, use `.venv/bin/python`, `../../.venv/bin/python`, and `npm` i
 7. If activities overlap, use **Preview timing changes** and review the diff. **Apply timing changes** saves the revision after checking it again. The repair preserves locked starts and reports missing hours and transit data.
 8. In **Schedule check**, set **Daily limits** and open **Planning evidence** to enter dated hours or directional travel estimates from your own sources. Entries are labeled estimated and expire after 30 days.
 9. Choose **Compare day route** to see whether reassigning unlocked activities to the existing start times saves transit. Supply current estimates for the existing route and any alternatives you want considered. The preview shows the estimated change and waits for approval.
-10. In **Planning assistant**, try **Check the schedule**, **Fix overlaps for day 2**, or **Compare route for this day**. The local interpreter supports these planning commands and asks for clarification on other requests. Review the run’s tool trace and approve a current proposal if you want to apply it. Recent runs are private to the account that started them.
+10. In **Planning assistant**, try **Check the schedule**, **Fix overlaps for day 2**, or **Compare route for this day**. The local interpreter supports these planning commands and asks for clarification on other requests. Review the run’s tool trace and approve a current proposal if you want to apply it. Use **Build a relaxed plan** to propose start times for unscheduled visits on their existing days. The planner preserves commitments and leaves visits open when the evidence cannot support an insertion. **Undo proposal** restores the schedule when that proposal is still the latest trip change. Recent runs are private to the account that started them. **Allow external planning assistance when available** grants consent for that run. The standard setup uses local rules and the trace indicates when optional research is unavailable.
 11. As a trip owner, open **People & sharing** to generate a one-time viewer or editor invitation. The recipient signs in and accepts the link. You can change a member’s role, remove access, or revoke unused invitations.
 12. Use **Publish shared link** to create a separate read-only snapshot. The link can be opened without an account. Share links include the trip name, destinations, dates and scheduled stops. Private notes, location coordinates, members and planning history stay in the private trip. Copy links when they are created. A link generated on localhost is only reachable from the same machine. Replacing a shared link invalidates the old one. Archiving a trip revokes its shared link and pending invitations.
+13. Open **Trip mode** for the next stop in the trip's timezone. **Download itinerary** saves an offline HTML copy with notes.
 
 The map plots coordinates locally. The Chengdu catalog and scheduled example are illustrative. Hours, routing and travel durations are unknown. Local email/password and guest sessions are available for development. Public deployment requires the release controls in the architecture plan.
 

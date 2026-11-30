@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 from datetime import UTC, timedelta
 from time import perf_counter
 from uuid import uuid4
@@ -8,19 +9,98 @@ from sqlalchemy import Engine, and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import evidence, proposals, trips
-from .feasibility import validate
-from .intent import interpret
-from .models import PlanProposal, PlanningRun, Trip, TripDay, TripMember
+from . import evidence, model_intent, proposals, travel_research, trips
+from .feasibility import Fact, validate
+from .intent import HELP, interpret
+from .models import PlanProposal, PlanningRun, Trip, TripDay, TripMember, User
 from .planning_contracts import PlanningOutput, PlanningRequest, PlanningRunView, ToolTrace
+from .provider_http import ProviderUnavailable
 
 LOG = logging.getLogger("uvicorn.error")
 ACTIVE = ("queued", "running")
 MAX_ATTEMPTS = 3
 LEASE = timedelta(seconds=30)
+WORK_SECONDS = 20
+
+
+class LeaseLost(Exception):
+    pass
+
+
+class WorkTimedOut(Exception):
+    pass
+
+
+def _research(plan, scoped, places, provider, budget, mark):
+    matched = {}
+    started = perf_counter()
+    unavailable = not places
+    for place in places:
+        try:
+            match = provider.lookup(place, budget())
+            if match is not None:
+                matched[place.place_id] = (place, match)
+        except ProviderUnavailable:
+            unavailable = True
+            break
+    budget()
+    mark("lookup_places", started, "unavailable" if unavailable or not matched else "ok",
+         provider=provider.name, evidence_count=len(matched))
+
+    started = perf_counter()
+    pairs = {}
+    unique_ids = {match.provider_id for _, match in matched.values()}
+    if len(matched) > 1 and len(matched) == len(unique_ids):
+        try:
+            keys = tuple(matched)
+            pairs = {(keys[origin], keys[dest]): minutes for (origin, dest), minutes in
+                     provider.routes(tuple(match for _, match in matched.values()), budget()).items()}
+        except ProviderUnavailable:
+            pass
+    budget()
+    mark("routing_evidence", started, "ok" if pairs else "unavailable", provider=provider.name,
+         evidence_count=len(pairs))
+    started = perf_counter()
+    found_openings = set()
+    for stop in scoped:
+        matched_place = matched.get(stop.place_id)
+        if matched_place is not None:
+            place, match = matched_place
+            if place.timezone != plan.zone.key:
+                continue
+            fact = travel_research.opening_fact(match, stop.day, plan.zone)
+            if fact is not None:
+                key = (stop.place_id, stop.day)
+                found_openings.add(key)
+                plan.openings.setdefault(key, fact)
+    mark("opening_evidence", started, "ok" if found_openings else "unavailable",
+         provider=provider.name, evidence_count=len(found_openings))
+    by_day = {}
+    for stop in scoped:
+        by_day.setdefault(stop.day, set()).add(stop.place_id)
+    for day, place_ids in by_day.items():
+        for (first, second), minutes in pairs.items():
+            if first in place_ids and second in place_ids:
+                plan.travel.setdefault((first, second, day), Fact(minutes, "estimated", provider.name))
+
 
 
 def create(db: Session, trip: Trip, actor_id: str, data: PlanningRequest) -> PlanningRun:
+    # Serialize this account's admissions before checking its cross-trip allowance.
+    db.execute(update(User).where(User.id == actor_id).values(email=User.email))
+    key = str(data.request_key) if data.request_key else None
+    if key:
+        existing = db.scalar(select(PlanningRun).where(
+            PlanningRun.trip_id == trip.id, PlanningRun.actor_id == actor_id, PlanningRun.request_key == key,
+        ))
+        if existing is not None:
+            if (existing.base_revision, existing.prompt, existing.day, existing.research) != (
+                data.revision, data.prompt, data.day, data.research
+            ):
+                raise HTTPException(409, "This request key was already used for a different run.")
+            db.commit()
+            return existing
+    db.refresh(trip)
     if trip.archived or trip.revision != data.revision:
         raise HTTPException(409, "Trip changed or is archived. Reload before starting a run.")
     if data.day is not None:
@@ -32,7 +112,8 @@ def create(db: Session, trip: Trip, actor_id: str, data: PlanningRequest) -> Pla
     if recent >= 12:
         raise HTTPException(429, "Planning limit reached. Wait a few minutes before starting another run.")
     row = PlanningRun(trip_id=trip.id, actor_id=actor_id, base_revision=trip.revision, prompt=data.prompt,
-                      day=data.day, state="queued", created_at=now, updated_at=now)
+                      day=data.day, request_key=key, research=data.research,
+                      state="queued", created_at=now, updated_at=now)
     db.add(row)
     try:
         db.commit()
@@ -52,10 +133,18 @@ def get_owned(db: Session, trip_id: str, actor_id: str, run_id: str) -> Planning
 
 def view(db: Session, row: PlanningRun) -> PlanningRunView:
     proposal = db.get(PlanProposal, row.proposal_id) if row.proposal_id else None
+    interpreter = "local-rules-v1"
+    if row.output and any(step["tool"] == "model_dispatch" and step.get("provider")
+                          for step in row.output.get("trace", ())):
+        interpreter = "provider-tool-v2"
+    elif row.output and row.output.get("model_usage"):
+        interpreter = "openai-structured-v1"
     return PlanningRunView(
         id=row.id, state=row.state, revision=row.base_revision, prompt=row.prompt, day=row.day,
         created_at=row.created_at.replace(tzinfo=UTC), updated_at=row.updated_at.replace(tzinfo=UTC),
-        output=row.output, applied_revision=proposal.applied_revision if proposal else None,
+        output=row.output, interpreter=interpreter,
+        applied_revision=proposal.applied_revision if proposal else None,
+        reverted_revision=proposal.reverted_revision if proposal else None,
     )
 
 
@@ -106,10 +195,14 @@ def _leased(run_id: str, token: str):
 
 def _finish(db: Session, run: PlanningRun, token: str, state: str, output: PlanningOutput,
             proposal: PlanProposal | None = None):
+    started = perf_counter()
     if proposal is not None:
         db.add(proposal)
         db.flush()
         output.proposal.id = proposal.id
+    if run.research and output.proposal is not None:
+        output.trace.append(ToolTrace(tool="stage_proposal", elapsed_ms=round((perf_counter() - started) * 1000),
+                                      outcome="proposal_ready" if proposal else "unavailable"))
     guards = []
     if state in {"review", "complete", "needs_input"}:
         guards = [
@@ -138,13 +231,31 @@ def _finish(db: Session, run: PlanningRun, token: str, state: str, output: Plann
 def execute(engine: Engine, run_id: str, token: str):
     trace: list[ToolTrace] = []
 
-    def mark(tool, start, outcome="ok"):
-        trace.append(ToolTrace(tool=tool, outcome=outcome, elapsed_ms=round((perf_counter() - start) * 1000)))
+    def mark(tool, start, outcome="ok", **metadata):
+        trace.append(ToolTrace(tool=tool, outcome=outcome, elapsed_ms=round((perf_counter() - start) * 1000),
+                               **metadata))
 
     with Session(engine, expire_on_commit=False) as db:
         run = db.scalar(select(PlanningRun).where(*_leased(run_id, token)))
         if run is None:
             return
+        deadline = perf_counter() + min(WORK_SECONDS, (run.lease_until - trips.now()).total_seconds() - 2)
+
+        def budget():
+            with Session(engine) as guard:
+                if guard.scalar(select(PlanningRun.id).where(*_leased(run_id, token))) is None:
+                    raise LeaseLost()
+                access = guard.scalar(select(Trip.id).join(TripMember).where(
+                    Trip.id == run.trip_id, Trip.revision == run.base_revision, Trip.archived.is_(False),
+                    TripMember.user_id == run.actor_id, TripMember.role.in_(("owner", "editor")),
+                ))
+                if access is None:
+                    raise HTTPException(409, "Trip access or revision changed.")
+            remaining = deadline - perf_counter()
+            if remaining < 0.1:
+                raise WorkTimedOut()
+            return min(2.5, remaining)
+
         try:
             trip, _ = trips.trip_access(db, run.trip_id, run.actor_id, write=True)
             if trip.revision != run.base_revision or trip.archived:
@@ -153,36 +264,81 @@ def execute(engine: Engine, run_id: str, token: str):
             started = perf_counter()
             days = tuple(db.scalars(select(TripDay.date).where(TripDay.trip_id == trip.id).order_by(TripDay.date)))
             parsed = interpret(run.prompt, days, run.day)
+            model_usage = None
             mark("interpret_request", started, "ok" if parsed.intent else "needs_input")
+            if parsed.intent is None and parsed.message == HELP and run.research and run.attempts == 1:
+                provider = model_intent.configured()
+                if provider is None:
+                    mark("model_dispatch", perf_counter(), "unavailable", policy_version=model_intent.PROMPT_VERSION)
+                else:
+                    db.commit()
+                    started = perf_counter()
+                    parsed, model_usage = provider.interpret(run.prompt, days, run.day, budget())
+                    mark("model_dispatch", started, "ok" if parsed.intent else (
+                        "needs_input" if model_usage else "unavailable"), provider=provider.name,
+                         policy_version=model_intent.PROMPT_VERSION)
+                    budget()
             if parsed.intent is None:
-                _finish(db, run, token, "needs_input", PlanningOutput(message=parsed.message, trace=trace))
+                _finish(db, run, token, "needs_input", PlanningOutput(message=parsed.message, trace=trace, model_usage=model_usage))
                 return
 
             intent = parsed.intent
             started = perf_counter()
             plan = evidence.snapshot(db, trip)
             mark("load_trip_evidence", started)
+            scoped = tuple(stop for stop in plan.stops if intent.day is None or stop.day == intent.day)
+            researched = None
+            if run.research:
+                started = perf_counter()
+                provider = travel_research.configured() if run.attempts == 1 else None
+                if provider is None:
+                    mark("lookup_places", started, "unavailable")
+                else:
+                    places = plan.public_places(db, trip.id, intent.day)
+                    db.commit()
+                    researched = replace(plan, openings=plan.openings.copy(), travel=plan.travel.copy())
+                    _research(researched, scoped, places, provider, budget, mark)
+                    if intent.action == "check":
+                        plan = researched
+            budget()
             started = perf_counter()
             if intent.action == "check":
-                scoped = tuple(stop for stop in plan.stops if intent.day is None or stop.day == intent.day)
                 options = plan.options()
                 options["locks"] = tuple(lock for lock in plan.locks if intent.day is None or lock.day == intent.day)
                 result = validate(scoped, plan.zone, **options)
                 mark("check_schedule", started)
-                _finish(db, run, token, "complete", PlanningOutput(intent=intent, check=result, trace=trace))
+                budget()
+                _finish(db, run, token, "complete", PlanningOutput(intent=intent, check=result, trace=trace, model_usage=model_usage))
                 return
 
-            view_result, row = proposals.draft(
+            draft = proposals.draft(
                 db, trip, run.actor_id, intent.day if intent.action == "route" else None,
                 repair_day=intent.day if intent.action == "repair" else None, plan=plan,
+                build_pace=(intent.pace or "standard") if intent.action == "build" else None,
+                build_day=intent.day if intent.action == "build" else None,
             )
-            mark("compare_route" if intent.action == "route" else "repair_schedule", started,
+            view_result, row = draft.view, draft.proposal
+            tool = {"route": "compare_route", "repair": "repair_schedule", "build": "build_schedule"}[intent.action]
+            mark(tool, started,
                  "proposal_ready" if row else "unavailable")
+            research_result = None
+            if researched is not None:
+                started = perf_counter()
+                research_result = validate(draft.candidate, researched.zone, **researched.options())
+                mark("research_validation", started)
             message = None
             if row is None and view_result.result.status == "infeasible":
                 message = "There are hard conflicts to resolve before a proposal can be applied."
+            budget()
             _finish(db, run, token, "review" if row else "complete",
-                    PlanningOutput(intent=intent, proposal=view_result, message=message, trace=trace), row)
+                    PlanningOutput(intent=intent, proposal=view_result, check=research_result, message=message,
+                                   trace=trace, model_usage=model_usage), row)
+        except LeaseLost:
+            return
+        except WorkTimedOut:
+            db.rollback()
+            _finish(db, run, token, "failed", PlanningOutput(
+                message="The planning run reached its time limit. Try a narrower request.", trace=trace))
         except HTTPException as exc:
             db.rollback()
             if exc.status_code in (403, 404, 409):

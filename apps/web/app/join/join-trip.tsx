@@ -60,7 +60,7 @@ export function JoinTrip() {
     {loading ? <p role="status">Checking invitation…</p> : !invite ?
       !error && <p>This invitation is unavailable. Ask the trip owner for a new link.</p> : <>
         <p>{invite.role === "editor" ? "You’ve been invited to edit this itinerary." : "You’ve been invited to view this itinerary."}</p>
-        {profile?.email ? <>
+        {profile?.verification_required ? <p role="status">Check your email to verify your account. Reopen your invitation after you sign in.</p> : profile?.email ? <>
           <p>Accept as <strong>{profile.email}</strong>.</p>
           <div className="access-actions">
             <button className="button primary" disabled={busy} type="button" onClick={() => void run(async () => {

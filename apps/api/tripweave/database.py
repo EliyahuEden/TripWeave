@@ -7,7 +7,10 @@ DEFAULT_DATABASE = Path(__file__).resolve().parents[1] / "tripweave.sqlite3"
 
 
 def database_url() -> str:
-    return os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_DATABASE.as_posix()}")
+    value = os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_DATABASE.as_posix()}")
+    if value.startswith(("postgres://", "postgresql://")):
+        return "postgresql+psycopg://" + value.split("://", 1)[1]
+    return value
 
 
 def make_engine(url: str):

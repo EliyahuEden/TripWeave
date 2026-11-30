@@ -157,9 +157,14 @@ test("runs the local planner, shows its trace, and requires approval", async ({ 
   await expect(assistant.getByRole("button", { name: "Approve and apply" })).toHaveCount(0);
 
   await prompt.fill("Fix overlaps for this day");
+  const consent = assistant.getByRole("checkbox", { name: "Allow external planning assistance when available" });
+  await expect(consent).not.toBeChecked();
+  await consent.check();
   await run.click();
   await expect(assistant.getByRole("status")).toHaveText("Ready for review");
+  await expect(consent).not.toBeChecked();
   await assistant.getByText("Tool trace", { exact: true }).click();
+  await expect(assistant.getByText(/Look up public starter places · Unavailable/)).toBeVisible();
   await expect(assistant.getByText(/Repair and validate schedule · Proposal ready/)).toBeVisible();
   await expect(assistant.getByText(/Late tea.*19:00 → 21:00/)).toBeVisible();
   await expect(tea.getByText("19:00")).toBeVisible();
@@ -226,4 +231,49 @@ test("invites a viewer, updates their role, and shares a separate read-only snap
     await viewer.close();
     await reader.close();
   }
+});
+
+test("builds a pending visit, supports undo, and downloads an offline itinerary", async ({ page }) => {
+  const api = page.request;
+  expect((await api.post("/api/v1/auth/guest")).ok()).toBeTruthy();
+  const day = "2027-05-10";
+  const response = await api.post("/api/v1/trips", { data: {
+    name: "Offline trip test", destinations: ["Test city"], start_date: day, end_date: day, timezone: "Etc/UTC",
+  } });
+  expect(response.ok()).toBeTruthy();
+  const trip: Trip = await response.json();
+  const added = await api.post("/api/v1/trips/" + trip.id + "/activities", { data: {
+    revision: trip.revision, day, duration_minutes: 45, place: { name: "Art stop" }, notes: "Bring water.",
+  } });
+  expect(added.ok()).toBeTruthy();
+
+  await page.goto("/?trip=" + trip.id);
+  const assistant = page.getByRole("region", { name: "Planning assistant" });
+  await assistant.getByRole("button", { name: "Build a relaxed plan", exact: true }).click();
+  await assistant.getByRole("button", { name: "Run planner" }).click();
+  await expect(assistant.getByRole("status")).toHaveText("Ready for review");
+  await assistant.getByRole("button", { name: "Preview on trip" }).click();
+  await expect(page.getByText("Viewing proposed schedule", { exact: true })).toBeVisible();
+  await expect(page.locator(".timeline")).toContainText("09:00");
+  await page.getByRole("button", { name: "Return to saved itinerary" }).click();
+  await expect(page.locator(".timeline")).toContainText("Any time");
+  await assistant.getByRole("button", { name: "Approve and apply" }).click();
+  await expect(page.locator(".timeline")).toContainText("09:00");
+  await assistant.getByRole("button", { name: "Undo proposal" }).click();
+  await expect(assistant.getByRole("status")).toHaveText("Undone");
+  await expect(page.locator(".timeline")).toContainText("Any time");
+
+  await page.getByRole("button", { name: "Trip mode", exact: true }).click();
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download itinerary" }).click();
+  expect((await downloaded).suggestedFilename()).toBe("tripweave-itinerary.html");
+});
+
+
+test("rejects oversized JSON at the web API boundary", async ({ request }) => {
+  const result = await request.post("/api/v1/auth/login", {
+    data: { email: "test@example.com", password: "a".repeat(65536) },
+  });
+  expect(result.status()).toBe(413);
+  expect(result.headers()["cache-control"]).toBe("no-store");
 });

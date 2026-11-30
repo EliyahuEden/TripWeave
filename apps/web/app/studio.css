@@ -113,6 +113,8 @@ h1 { margin-block: 12px 9px; font-family: var(--title); font-size: clamp(2.75rem
 .check-result > button { margin-top: 8px; }
 .proposal { border-top: 1px solid var(--line); padding-top: 12px; }
 .proposal h3 { margin-block: 0 4px; }
+.proposal-preview { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--wash); }
+.proposal-preview p { font-size: 13px; }
 .proposal-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .schedule-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 18px 12px; }
 .schedule-tools .quiet { justify-content: start; }

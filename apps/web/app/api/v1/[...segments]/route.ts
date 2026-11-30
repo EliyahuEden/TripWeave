@@ -1,11 +1,31 @@
 import type { NextRequest } from "next/server";
+import { backendUrl } from "../../../backend-url";
+
+const MAX_BODY_BYTES = 64 * 1024;
+
+async function boundedBody(request: NextRequest) {
+  if (!request.body) return undefined;
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(MAX_BODY_BYTES);
+  let length = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) return bytes.slice(0, length);
+    if (length + value.byteLength > MAX_BODY_BYTES) {
+      void reader.cancel().catch(() => {});
+      return null;
+    }
+    bytes.set(value, length);
+    length += value.byteLength;
+  }
+}
 
 async function proxy(request: NextRequest, context: { params: Promise<{ segments: string[] }> }) {
   const { segments } = await context.params;
   if (segments.some(segment => !/^[a-z0-9-]+$/.test(segment))) {
     return Response.json({ detail: "API resource not found." }, { status: 404 });
   }
-  const backend = process.env.TRIPWEAVE_API_URL || "http://127.0.0.1:8000";
+  const backend = backendUrl();
   const url = new URL("/api/v1/" + segments.map(encodeURIComponent).join("/"), backend);
   url.search = request.nextUrl.search;
   const headers = new Headers();
@@ -15,15 +35,19 @@ async function proxy(request: NextRequest, context: { params: Promise<{ segments
   }
   const method = request.method;
   try {
+    const body = method === "GET" ? undefined : await boundedBody(request);
+    if (body === null) {
+      return Response.json({ detail: "Request payload is too large." },
+        { status: 413, headers: { "cache-control": "no-store" } });
+    }
     const upstream = await fetch(url, {
-      method, headers,
-      body: method === "GET" ? undefined : await request.text(),
+      method, headers, body,
       signal: AbortSignal.timeout(10000),
       cache: "no-store",
       redirect: "error",
     });
     const responseHeaders = new Headers({ "cache-control": "no-store" });
-    for (const name of ["content-type", "x-request-id"]) {
+    for (const name of ["content-type", "x-request-id", "retry-after"]) {
       const value = upstream.headers.get(name);
       if (value) responseHeaders.set(name, value);
     }

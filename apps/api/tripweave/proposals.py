@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import date
 
 from fastapi import HTTPException
@@ -5,22 +6,34 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import evidence, trips
-from .feasibility import validate
+from .feasibility import Stop, validate
+from .generator import Pace, build_schedule
 from .models import PlanProposal, Trip
 from .optimizer import optimize_day
 from .repair import propose_schedule
 from .schemas import RouteComparison, ScheduleChange, ScheduleProposal
 
 
+@dataclass
+class ScheduleDraft:
+    view: ScheduleProposal
+    proposal: PlanProposal | None
+    candidate: tuple[Stop, ...]
+
+
 def draft(
     db: Session, trip: Trip, actor_id: str, route_day: date | None = None, *,
     repair_day: date | None = None, plan: evidence.PlanningSnapshot | None = None,
-) -> tuple[ScheduleProposal, PlanProposal | None]:
+    build_pace: Pace | None = None, build_day: date | None = None,
+) -> ScheduleDraft:
     plan = plan if plan is not None else evidence.snapshot(db, trip)
     originals = {row.id: row for row in plan.rows}
     route = None
     unavailable = None
-    if route_day is None:
+    remaining = []
+    if build_pace is not None:
+        candidate, remaining = build_schedule(plan, build_day, build_pace)
+    elif route_day is None:
         if repair_day is None:
             candidate = propose_schedule(plan.stops, plan.locks, plan.zone)
         else:
@@ -51,14 +64,18 @@ def draft(
                 activity_id=stop.id, old_start_time=old.start_time, start_time=stop.start,
                 old_position=old.position, position=position,
             ))
-    view = ScheduleProposal(revision=trip.revision, result=result, changes=changes, route=route, unavailable=unavailable)
-    if not changes or result.status == "infeasible":
-        return view, None
+    view = ScheduleProposal(revision=trip.revision, result=result, changes=changes, route=route, unavailable=unavailable,
+                            unscheduled_ids=remaining)
+    if not changes or result.status == "infeasible" or (build_pace is not None and not any(
+        change.old_start_time is None and change.start_time is not None for change in changes
+    )):
+        return ScheduleDraft(view, None, candidate)
     row = PlanProposal(
         trip_id=trip.id, actor_id=actor_id, base_revision=trip.revision, recorded_at=trips.now(),
         changes=[change.model_dump(mode="json") for change in changes], route_day=route_day, repair_day=repair_day,
+        build_day=build_day, build_pace=build_pace,
     )
-    return view, row
+    return ScheduleDraft(view, row, candidate)
 
 
 def apply(db: Session, trip: Trip, actor_id: str, proposal_id: str, expected_revision: int):
@@ -67,13 +84,29 @@ def apply(db: Session, trip: Trip, actor_id: str, proposal_id: str, expected_rev
         raise HTTPException(404, "Schedule proposal not found.")
     if row.base_revision != expected_revision or trip.revision != expected_revision or row.applied_revision is not None:
         raise HTTPException(409, "This proposal is no longer current. Preview changes again.")
-    view, checked = draft(db, trip, actor_id, row.route_day, repair_day=row.repair_day)
-    if checked is None or checked.changes != row.changes:
+    checked = draft(db, trip, actor_id, row.route_day, repair_day=row.repair_day,
+                    build_day=row.build_day, build_pace=row.build_pace)
+    if checked.proposal is None or checked.proposal.changes != row.changes:
         raise HTTPException(409, "Schedule revalidation changed the proposal. Preview changes again.")
     trips.bump(db, trip, expected_revision, actor_id, "proposal.applied")
-    for change in view.changes:
+    for change in checked.view.changes:
         activity = trips.get_activity(db, trip.id, change.activity_id)
         activity.start_time = change.start_time
         activity.position = change.position
     row.applied_revision = trip.revision
     row.applied_by = actor_id
+
+
+def undo(db: Session, trip: Trip, actor_id: str, proposal_id: str, expected_revision: int):
+    row = db.scalar(select(PlanProposal).where(PlanProposal.trip_id == trip.id, PlanProposal.id == proposal_id))
+    if row is None:
+        raise HTTPException(404, "Schedule proposal not found.")
+    if row.applied_revision != expected_revision or row.reverted_revision is not None:
+        raise HTTPException(409, "Only the most recent applied proposal can be undone.")
+    trips.bump(db, trip, expected_revision, actor_id, "proposal.undone")
+    for item in row.changes:
+        change = ScheduleChange.model_validate(item)
+        activity = trips.get_activity(db, trip.id, change.activity_id)
+        activity.start_time = change.old_start_time
+        activity.position = change.old_position
+    row.reverted_revision = trip.revision

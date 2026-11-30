@@ -1,0 +1,58 @@
+import os
+from datetime import timedelta
+
+from fastapi import HTTPException
+from redis import Redis
+from redis.exceptions import RedisError
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import trips
+from .account_links import fingerprint
+from .models import AuditEvent, PlanningRun, TripInvitation
+
+LIMITS = {"signup": (40, 3600), "login": (100, 60), "mail": (40, 600), "complete": (60, 60), "guest": (150, 600)}
+
+
+def rate_limit(redis: Redis | None, operation: str, email: str | None = None):
+    if os.getenv("TRIPWEAVE_RATE_LIMITS") != "1":
+        return
+    if redis is None:
+        raise HTTPException(503, "Account service is temporarily unavailable.")
+    maximum, seconds = LIMITS[operation]
+    keys = [(f"tripweave:auth:v1:{operation}", maximum, seconds)]
+    if email is not None and operation in {"login", "mail"}:
+        keys.append((f"tripweave:auth:v1:{operation}:{fingerprint(email.casefold())}", 8, 600))
+    try:
+        with redis.pipeline() as pipeline:
+            for key, _, interval in keys:
+                pipeline.incr(key)
+                pipeline.expire(key, interval, nx=True)
+            counters = pipeline.execute()[::2]
+    except RedisError as exc:
+        raise HTTPException(503, "Account service is temporarily unavailable.") from exc
+    exceeded = [interval for count, (_, maximum, interval) in zip(counters, keys) if count > maximum]
+    if exceeded:
+        raise HTTPException(429, "Too many requests. Try again later.",
+                            headers={"Retry-After": str(max(exceeded))})
+
+
+def metrics(db: Session) -> str:
+    start = trips.now() - timedelta(days=1)
+    lines = ["# TYPE tripweave_planning_runs_24h gauge"]
+    runs = db.execute(select(PlanningRun.state, func.count()).where(PlanningRun.created_at >= start)
+                      .group_by(PlanningRun.state))
+    lines.extend(f'tripweave_planning_runs_24h{{state="{state}"}} {count}' for state, count in runs)
+    usage = db.execute(select(
+        func.coalesce(func.sum(PlanningRun.output["model_usage"]["input_tokens"].as_integer()), 0),
+        func.coalesce(func.sum(PlanningRun.output["model_usage"]["output_tokens"].as_integer()), 0),
+    ).where(PlanningRun.created_at >= start)).one()
+    lines.extend(["# TYPE tripweave_model_tokens_24h gauge",
+                  f'tripweave_model_tokens_24h{{direction="input"}} {usage[0]}',
+                  f'tripweave_model_tokens_24h{{direction="output"}} {usage[1]}'])
+    accepted = db.scalar(select(func.count()).select_from(AuditEvent)
+                         .where(AuditEvent.recorded_at >= start, AuditEvent.action == "proposal.applied"))
+    invites = db.scalar(select(func.count()).select_from(TripInvitation).where(TripInvitation.used_at >= start))
+    lines.extend(["# TYPE tripweave_proposals_applied_24h gauge", f"tripweave_proposals_applied_24h {accepted}",
+                  "# TYPE tripweave_invites_accepted_24h gauge", f"tripweave_invites_accepted_24h {invites}"])
+    return "\n".join(lines) + "\n"

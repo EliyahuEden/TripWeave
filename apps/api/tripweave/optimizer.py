@@ -4,7 +4,7 @@ from functools import lru_cache
 from typing import Literal, Mapping
 from zoneinfo import ZoneInfo
 
-from .feasibility import Fact, OpeningWindow, Stop, unique_instant
+from .feasibility import Fact, OpeningWindow, Stop, unique_instant, usable_travel
 
 MAX_STOPS = 10
 Unavailable = Literal["missing_travel", "missing_starts", "route_too_large", "no_improvement"]
@@ -36,7 +36,7 @@ def optimize_day(
         if first.place_id == second.place_id:
             return 0, False
         fact = travel.get((first.place_id, second.place_id, first.day))
-        if fact and fact.usable(at):
+        if usable_travel(fact, at):
             return fact.value, fact.confidence == "estimated"
         return None
 

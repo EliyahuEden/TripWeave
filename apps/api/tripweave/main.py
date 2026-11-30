@@ -7,18 +7,19 @@ from datetime import date, timedelta
 from threading import Event, Thread
 from time import perf_counter
 from typing import Annotated
+from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pwdlib import PasswordHash
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from . import evidence, planner_worker, planning_runs, proposals, schemas, sharing, sharing_contracts, trips
+from . import account_links, evidence, operations, planner_worker, planning_runs, proposals, schemas, sharing, sharing_contracts, trips
 from .catalog import CATALOG, sample_trip
 from .database import database_url, make_engine
 from .feasibility import Result, unique_instant, validate
@@ -35,14 +36,30 @@ def token_digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_app(url: str | None = None, *, embedded_planner: bool | None = None) -> FastAPI:
+def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
+               require_verified: bool | None = None, send_account_mail=None) -> FastAPI:
     engine = make_engine(url or database_url())
     secure = os.getenv("TRIPWEAVE_SECURE_COOKIE", "0") == "1"
+    require_verified = require_verified if require_verified is not None else os.getenv("TRIPWEAVE_REQUIRE_VERIFIED_EMAIL") == "1"
+    mail = send_account_mail or account_links.mailer()
+    if require_verified and mail is None:
+        raise RuntimeError("Verified email requires configured account mail delivery.")
     allowed_origins = set(os.getenv(
         "TRIPWEAVE_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
     ).split(","))
     if embedded_planner is None:
         embedded_planner = os.getenv("TRIPWEAVE_PLANNER_MODE", "embedded") == "embedded"
+    production = os.getenv("TRIPWEAVE_DEPLOYMENT") == "production"
+    if production:
+        https_origins = all(
+            (parts := urlsplit(origin)).scheme == "https" and parts.hostname and not
+            (parts.username or parts.password or parts.path or parts.query or parts.fragment)
+            for origin in allowed_origins
+        )
+        if not (secure and require_verified and https_origins and not embedded_planner
+                and os.getenv("TRIPWEAVE_RATE_LIMITS") == "1" and os.getenv("REDIS_URL")):
+            raise RuntimeError("Production requires secure cookies, verified email, HTTPS origins, Redis rate limits and an external planner.")
+    cookie = "__Host-tripweave_session" if production else COOKIE
     worker_wake = Event()
     redis = planner_worker.connect_signal()
 
@@ -73,7 +90,7 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None) 
         request_id = uuid4().hex
         start = perf_counter()
         origin = request.headers.get("origin")
-        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and origin and origin not in allowed_origins:
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and (production or origin) and origin not in allowed_origins:
             response = JSONResponse({"detail": "Request origin is not allowed."}, status_code=403)
         else:
             response = await call_next(request)
@@ -93,25 +110,27 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None) 
     DB = Annotated[Session, Depends(database)]
 
     def current_user(request: Request, db: DB) -> User:
-        token = request.cookies.get(COOKIE)
+        token = request.cookies.get(cookie)
         session = db.get(LoginSession, token_digest(token)) if token else None
         if session is None or session.expires_at <= trips.now():
             raise HTTPException(401, "Sign in to access your trips.")
         user = db.get(User, session.user_id)
         if user is None:
             raise HTTPException(401, "Sign in to access your trips.")
+        if require_verified and user.email_verified_at is None and (production or user.email is not None):
+            raise HTTPException(401, "Verify your email before signing in.")
         return user
 
     Actor = Annotated[User, Depends(current_user)]
 
     def set_session(db: Session, request: Request, response: Response, user: User):
-        previous = request.cookies.get(COOKIE)
+        previous = request.cookies.get(cookie)
         if previous:
             db.execute(delete(LoginSession).where(LoginSession.token_hash == token_digest(previous)))
         token = secrets.token_urlsafe(32)
         db.add(LoginSession(token_hash=token_digest(token), user_id=user.id,
                             expires_at=trips.now() + SESSION_LENGTH))
-        response.set_cookie(COOKIE, token, httponly=True, secure=secure, samesite="lax",
+        response.set_cookie(cookie, token, httponly=True, secure=secure, samesite="lax",
                             max_age=int(SESSION_LENGTH.total_seconds()))
         return schemas.Identity(email=user.email)
 
@@ -133,13 +152,23 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None) 
             raise HTTPException(503, "Database unavailable or schema missing.") from exc
         return {"status": "ready"}
 
+    @app.get("/metrics", include_in_schema=False)
+    def read_metrics(request: Request, db: DB):
+        token = os.getenv("TRIPWEAVE_METRICS_TOKEN")
+        supplied = request.headers.get("authorization", "")
+        if not token or not secrets.compare_digest(supplied.encode(), f"Bearer {token}".encode()):
+            raise HTTPException(404, "Metrics are unavailable.")
+        return PlainTextResponse(operations.metrics(db), media_type="text/plain; version=0.0.4",
+                                 headers={"Cache-Control": "no-store"})
+
     @app.get("/api/v1/auth/me")
     def identity(user: Actor) -> schemas.Identity:
         return schemas.Identity(email=user.email)
 
     @app.post("/api/v1/auth/signup", status_code=201)
     def signup(data: schemas.Credentials, request: Request, response: Response, db: DB) -> schemas.Identity:
-        token = request.cookies.get(COOKIE)
+        operations.rate_limit(redis, "signup")
+        token = request.cookies.get(cookie)
         session = db.get(LoginSession, token_digest(token)) if token else None
         guest = db.get(User, session.user_id) if session and session.expires_at > trips.now() else None
         email = data.email.casefold()
@@ -155,45 +184,84 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None) 
                 user = User(email=email, password_hash=password_hash)
                 db.add(user)
             db.flush()
+            if require_verified:
+                account_links.send_link(db, user, "confirm", mail)
+                return schemas.Identity(email=user.email, verification_required=True)
             identity = set_session(db, request, response, user)
             db.commit()
         except IntegrityError as exc:
+            db.rollback()
+            existing = db.scalar(select(User.id).where(User.email == email)) if production else None
+            if existing is not None:
+                return schemas.Identity(email=email, verification_required=True)
             raise HTTPException(409, "An account with this email already exists.") from exc
         return identity
 
     @app.post("/api/v1/auth/login")
     def login(data: schemas.Credentials, request: Request, response: Response, db: DB) -> schemas.Identity:
+        operations.rate_limit(redis, "login", str(data.email))
         user = db.scalar(select(User).where(User.email == data.email.casefold()))
+        if user is not None:
+            db.execute(update(User).where(User.id == user.id).values(email=User.email))
+            db.refresh(user)
         valid, replacement = passwords.verify_and_update(data.password, user.password_hash) if user and user.password_hash else (False, None)
         if not valid:
             if user is None:
                 passwords.hash(data.password)
             raise HTTPException(401, "Email or password is incorrect.")
+        if require_verified and user.email_verified_at is None:
+            raise HTTPException(403, "Verify your email before signing in.")
         if replacement:
             user.password_hash = replacement
         identity = set_session(db, request, response, user)
         db.commit()
         return identity
 
+    @app.post("/api/v1/auth/account-link/{purpose}", status_code=204)
+    def account_mail(purpose: account_links.Kind, data: schemas.AccountEmail, db: DB):
+        operations.rate_limit(redis, "mail", str(data.email))
+        if mail is None:
+            raise HTTPException(503, "Account email delivery is not configured for this environment.")
+        user = db.scalar(select(User).where(User.email == data.email.casefold()))
+        if user is not None and (purpose == "reset" or user.email_verified_at is None):
+            account_links.send_link(db, user, purpose, mail)
+
+    @app.post("/api/v1/auth/complete/{purpose}")
+    def complete_account(purpose: account_links.Kind, data: schemas.PasswordReset,
+                         request: Request, response: Response, db: DB) -> schemas.Identity:
+        operations.rate_limit(redis, "complete")
+        user = account_links.consume(db, data.token, purpose)
+        user.password_hash = passwords.hash(data.password)
+        user.email_verified_at = trips.now()
+        account_links.revoke_sessions(db, user.id)
+        result = set_session(db, request, response, user)
+        db.commit()
+        return result
+
     @app.post("/api/v1/auth/guest", status_code=201)
     def guest_login(request: Request, response: Response, db: DB) -> schemas.Identity:
         try:
             return schemas.Identity(email=current_user(request, db).email)
-        except HTTPException:
-            user = User()
-            db.add(user)
-            db.flush()
-            identity = set_session(db, request, response, user)
-            db.commit()
-            return identity
+        except HTTPException as exc:
+            if exc.status_code != 401:
+                raise
+        if production:
+            raise HTTPException(401, "Create a verified account or sign in to save private trips.")
+        operations.rate_limit(redis, "guest")
+        user = User()
+        db.add(user)
+        db.flush()
+        identity = set_session(db, request, response, user)
+        db.commit()
+        return identity
 
     @app.post("/api/v1/auth/logout", status_code=204)
     def logout(request: Request, response: Response, db: DB):
-        token = request.cookies.get(COOKIE)
+        token = request.cookies.get(cookie)
         if token:
             db.execute(delete(LoginSession).where(LoginSession.token_hash == token_digest(token)))
             db.commit()
-        response.delete_cookie(COOKIE, secure=secure, httponly=True, samesite="lax")
+        response.delete_cookie(cookie, secure=secure, httponly=True, samesite="lax")
 
     @app.get("/api/v1/sample")
     def preview() -> schemas.TripView:
@@ -212,6 +280,14 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None) 
     @app.post("/api/v1/trips", status_code=201)
     def create(data: schemas.TripInput, user: Actor, db: DB) -> schemas.TripView:
         return finish(db, trips.create_trip(db, user.id, data), "owner")
+
+    @app.get("/api/v1/sample/lisbon")
+    def lisbon_preview() -> schemas.TripView:
+        return sample_trip("lisbon")
+
+    @app.post("/api/v1/trips/sample/lisbon", status_code=201)
+    def copy_lisbon(user: Actor, db: DB) -> schemas.TripView:
+        return finish(db, trips.seed_trip(db, user.id, "lisbon"), "owner")
 
     @app.post("/api/v1/trips/sample", status_code=201)
     def copy_sample(user: Actor, db: DB) -> schemas.TripView:
@@ -378,7 +454,8 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None) 
         trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
         if trip.archived or trip.revision != data.revision:
             raise HTTPException(409, "Trip changed or is archived. Reload before previewing.")
-        view, row = proposals.draft(db, trip, user.id, data.route_day)
+        draft = proposals.draft(db, trip, user.id, data.route_day)
+        view, row = draft.view, draft.proposal
         if row is not None:
             db.add(row)
             db.flush()
@@ -391,6 +468,13 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None) 
                          user: Actor, db: DB) -> schemas.TripView:
         trip, role = trips.trip_access(db, trip_id, user.id, write=True)
         proposals.apply(db, trip, user.id, proposal_id, data.revision)
+        return finish(db, trip, role)
+
+    @app.post("/api/v1/trips/{trip_id}/schedule-proposals/{proposal_id}/undo")
+    def undo_schedule(trip_id: str, proposal_id: str, data: schemas.Revision,
+                      user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        proposals.undo(db, trip, user.id, proposal_id, data.revision)
         return finish(db, trip, role)
 
     @app.put("/api/v1/trips/{trip_id}")

@@ -103,6 +103,16 @@ class MoveActivity(Revision):
 
 class Identity(BaseModel):
     email: str | None
+    verification_required: bool = False
+
+
+class AccountEmail(Payload):
+    email: EmailStr
+
+
+class PasswordReset(Payload):
+    token: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+    password: str = Field(min_length=10, max_length=128)
 
 
 class TripSummary(BaseModel):
@@ -226,5 +236,6 @@ class ScheduleProposal(BaseModel):
     revision: int
     result: Result
     changes: list[ScheduleChange]
+    unscheduled_ids: list[str] = Field(default_factory=list)
     route: RouteComparison | None = None
     unavailable: Literal["missing_travel", "missing_starts", "route_too_large", "no_improvement"] | None = None

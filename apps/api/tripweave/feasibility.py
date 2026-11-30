@@ -24,6 +24,10 @@ class Fact(Generic[T]):
         return self.confidence == "verified" and self.usable(at)
 
 
+def usable_travel(fact: Fact[int] | None, at: datetime) -> bool:
+    return bool(fact and fact.usable(at) and type(fact.value) is int and 0 <= fact.value <= 1440)
+
+
 @dataclass(frozen=True)
 class OpeningWindow:
     start: datetime
@@ -95,7 +99,7 @@ def validate(
     for day, ordered in sorted(by_day.items()):
         if rules.allowed_dates is not None and day not in rules.allowed_dates:
             diagnostics.append(Diagnostic("outside_trip_dates", "conflict", day))
-        total = sum(stop.duration_minutes for stop in ordered)
+        total = sum(stop.duration_minutes for stop in ordered if stop.start is not None)
         if rules.daily_limit_minutes is not None and total > rules.daily_limit_minutes:
             diagnostics.append(Diagnostic("daily_limit_exceeded", "conflict", day))
         if rules.preferred_daily_minutes is not None and total > rules.preferred_daily_minutes:
@@ -137,18 +141,24 @@ def validate(
                 diagnostics.append(Diagnostic("overlap", "conflict", day, (latest_end, activity_id)))
             if latest_end is None or intervals[latest_end][1] < end:
                 latest_end = activity_id
-        for first, second in zip(ordered, ordered[1:]):
-            ids = (first.id, second.id)
-            first_interval = intervals.get(first.id)
-            second_interval = intervals.get(second.id)
-            if first_interval and second_interval and second_interval[0] < first_interval[0]:
-                diagnostics.append(Diagnostic("timeline_out_of_order", "conflict", day, ids))
+        timed = [stop for stop in ordered if stop.id in intervals]
+        for first, second in zip(timed, timed[1:]):
+            if intervals[second.id][0] < intervals[first.id][0]:
+                diagnostics.append(Diagnostic("timeline_out_of_order", "conflict", day, (first.id, second.id)))
+
+        stops_by_id = {stop.id: stop for stop in timed}
+        for first_id, second_id in zip(by_start, by_start[1:]):
+            first, second = stops_by_id[first_id], stops_by_id[second_id]
+            ids = (first_id, second_id)
+            first_interval, second_interval = intervals[first_id], intervals[second_id]
             if first.place_id == second.place_id:
                 continue
             leg = travel.get((first.place_id, second.place_id, day))
+            if not usable_travel(leg, at):
+                leg = None
             if leg is None or not leg.verified(at):
                 diagnostics.append(Diagnostic("travel_time_unverified", "uncertain", day, ids))
-            if leg is not None and leg.usable(at) and first_interval and second_interval and leg.value is not None:
+            if leg is not None and leg.usable(at):
                 if first_interval[1] + timedelta(minutes=leg.value) > second_interval[0]:
                     diagnostics.append(Diagnostic(
                         "insufficient_travel_time" if leg.verified(at) else "insufficient_estimated_travel_time",
