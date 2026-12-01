@@ -31,9 +31,10 @@ def build_schedule(plan: PlanningSnapshot, target: date | None, pace: Pace) -> t
             candidate.extend(stops)
             remaining.extend(stop.id for stop in pending)
             continue
-        starts = [(unique_instant(day, stop.start, plan.zone), stop) for stop in stops if stop.start is not None]
-        start_day = unique_instant(day, time(9), plan.zone)
-        end_day = unique_instant(day, time(21), plan.zone)
+        zone = plan.zone_for(day)
+        starts = [(unique_instant(day, stop.start, zone), stop) for stop in stops if stop.start is not None]
+        start_day = unique_instant(day, time(9), zone)
+        end_day = unique_instant(day, time(21), zone)
         if start_day is None or end_day is None or any(start is None for start, _ in starts):
             candidate.extend(stops)
             remaining.extend(stop.id for stop in pending)
@@ -75,8 +76,8 @@ def build_schedule(plan: PlanningSnapshot, target: date | None, pace: Pace) -> t
                                 break
                             if instant < commitment.end:
                                 instant = commitment.end
-                        wall = instant.astimezone(plan.zone).time()
-                        if instant + duration <= min(latest, closes) and unique_instant(day, wall, plan.zone) == instant:
+                        wall = instant.astimezone(zone).time()
+                        if instant + duration <= min(latest, closes) and unique_instant(day, wall, zone) == instant:
                             slot = index, instant, wall
                             break
                     if slot is not None:

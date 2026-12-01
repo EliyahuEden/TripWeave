@@ -49,11 +49,12 @@ export type Activity = ActivityDetails & {
 };
 
 export type TripStage = {
-  destination: string; start_date: string; end_date: string; kind: "stay" | "travel" | "rest"; notes: string;
+  destination: string; start_date: string; end_date: string; kind: "stay" | "travel" | "rest"; notes: string; timezone: string | null;
 };
 
 export type Trip = TripSummary & {
   stages: TripStage[];
+  activity_starts: Record<string, string>;
   activities: Activity[];
   travel_time_status: "unknown" | "estimated" | "partially_estimated" | "stale";
 };
@@ -104,6 +105,7 @@ export type PlanningRun = {
   created_at: string;
   updated_at: string;
   kind?: "command" | "starter";
+  follow_up_to?: string | null;
   progress?: string[];
   interpreter: "local-rules-v1" | "openai-structured-v1" | "provider-tool-v2";
   applied_revision: number | null;
@@ -117,7 +119,7 @@ export type PlanningRun = {
     evidence_review?: EvidenceReview | null;
     variants?: StarterVariant[];
     trace: {
-      tool: "interpret_request" | "model_dispatch" | "load_trip_evidence" | "lookup_places" | "routing_evidence" | "opening_evidence"
+      tool: "load_run_context" | "interpret_request" | "model_dispatch" | "load_trip_evidence" | "lookup_places" | "routing_evidence" | "opening_evidence"
         | "check_schedule" | "repair_schedule" | "compare_route" | "build_schedule" | "research_validation" | "stage_proposal";
       outcome: "ok" | "needs_input" | "unavailable" | "proposal_ready" | "failed";
       elapsed_ms: number;
@@ -157,6 +159,10 @@ export function tripDays(trip: Pick<TripInput, "start_date" | "end_date">): stri
   return dates;
 }
 
+export function timezoneForDay(trip: Pick<Trip, "stages" | "timezone">, day: string) {
+  return trip.stages.find(stage => stage.start_date <= day && day <= stage.end_date)?.timezone ?? trip.timezone;
+}
+
 export function dateLabel(value: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat("en", { ...options, timeZone: "UTC" }).format(new Date(value + "T00:00:00Z"));
 }
@@ -173,6 +179,7 @@ export type CommitmentCategory = "flight" | "train" | "road" | "ferry" | "lodgin
 
 export type Commitment = {
   category: CommitmentCategory | null; location: string; notes: string;
+  departure_city: string | null; arrival_city: string | null; duration_minutes: number; active_days: string[];
   id: string; kind: "transfer" | "reservation"; title: string; trip_day: string; through_day: string;
   start: { day: string; time: string; timezone: string };
   end: { day: string; time: string; timezone: string };

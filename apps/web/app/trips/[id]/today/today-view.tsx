@@ -50,7 +50,7 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
       <div><h1>{trip.name}</h1><p>Trip mode · {trip.destinations.join(" · ")}</p></div>
       <Link className="button secondary" href={studioHref(id, selected)}>Open planning studio</Link>
     </div>
-    <TripMode trip={trip} selectedDay={selected} standalone />
+    <TripMode trip={trip} selectedDay={selected} initialDay={day && day === selected ? day : undefined} standalone />
     {city && <p className="library-credits"><PhotoCredit city={city} /></p>}
     </div>
   </AtlasPage>;

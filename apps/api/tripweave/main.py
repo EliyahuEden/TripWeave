@@ -26,7 +26,7 @@ from .feasibility import Result, unique_instant, validate
 from .models import Activity, AuditEvent, HoursEstimate, LoginSession, Place, SavedCatalogPlace, TransitEstimate, Trip, TripCommitment, TripMember, User
 from .planning_contracts import PlanningRequest, PlanningRunView, StarterRunRequest
 from .starter_contracts import StarterBrief, StarterBriefUpdate, StarterBriefView
-from . import commitments, itinerary_import, itinerary_versions, starter, travel_management, weather
+from . import commitments, intercity, itinerary_import, itinerary_versions, starter, travel_management, weather
 
 log = logging.getLogger("uvicorn.error")
 passwords = PasswordHash.recommended()
@@ -349,7 +349,11 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         trips.bump(db, trip, data.revision, user.id, "trip.stages_updated")
         destinations = trips.summary(db, trip, role).destinations
         ordered = trips.validate_stages(data.stages, trip.start_date, trip.end_date, destinations)
-        trip.stages = [stage.model_dump(mode="json") for stage in ordered]
+        stages = [stage.model_dump(mode="json") for stage in ordered]
+        zones = trips.stage_zones(stages)
+        trips.protect_activity_times(db, trip, trip.timezone, zones)
+        commitments.require_covered(db, trip.id, commitments.calendar(trip.start_date, trip.end_date, trip.timezone, zones))
+        trip.stages = stages
         return finish(db, trip, role)
 
     @app.get("/api/v1/trips/{trip_id}/forecast")
@@ -361,6 +365,40 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         if not contact or not weather.supported_day(trips.summary(db, trip, role).destinations, trip.stages or [], day):
             return None
         return weather.forecast(redis, contact, day, trips.now().replace(tzinfo=UTC))
+
+    @app.get("/api/v1/trips/{trip_id}/intercity/evidence")
+    def intercity_evidence(trip_id: str, user: Actor, db: DB) -> intercity.EvidenceView:
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        cities = trips.summary(db, trip, role).destinations
+        return intercity.view(trip, cities, trips.now().date())
+
+    @app.put("/api/v1/trips/{trip_id}/intercity/evidence")
+    def save_intercity_evidence(trip_id: str, data: intercity.EvidenceUpdate, user: Actor, db: DB) -> intercity.EvidenceView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        cities = trips.summary(db, trip, role).destinations
+        at = trips.now().replace(tzinfo=UTC)
+        intercity.replace_evidence(db, trip, user.id, cities, data, at)
+        result = intercity.view(trip, cities, at.date())
+        db.commit()
+        return result
+
+    @app.post("/api/v1/trips/{trip_id}/intercity/compare")
+    def compare_intercity(trip_id: str, data: intercity.ReviewInput, user: Actor, db: DB) -> intercity.Review:
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        return intercity.compare(db, trip, role, trips.summary(db, trip, role).destinations, data, trips.now().date())
+
+    @app.post("/api/v1/trips/{trip_id}/intercity/apply")
+    def apply_intercity(trip_id: str, data: intercity.ApplyOrder, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        review = intercity.compare(db, trip, role, trips.summary(db, trip, role).destinations, data, trips.now().date())
+        if not review.can_apply:
+            raise HTTPException(409, "Changing the city order requires a trip without saved stages, activities or commitments.")
+        order = next((order for order in review.alternatives if order.id == data.order_id), None)
+        if order is None:
+            raise HTTPException(409, "The route changed or its evidence expired. Compare the options again.")
+        trips.bump(db, trip, data.revision, user.id, "trip.intercity_order_applied")
+        trips.replace_destinations(db, trip, order.cities)
+        return finish(db, trip, role)
 
     @app.get("/api/v1/trips/{trip_id}/state")
     def trip_state(trip_id: str, user: Actor, db: DB) -> sharing_contracts.TripState:
@@ -422,7 +460,7 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         sharing.revoke_share(db, trip_id)
         db.commit()
 
-    @app.post("/api/v1/shared-itinerary")
+    @app.post("/api/v1/shared-itinerary", response_model_exclude_defaults=True)
     def read_shared_itinerary(data: sharing_contracts.LinkToken, db: DB) -> sharing_contracts.PublicItinerary:
         return sharing.public_itinerary(db, data.token)
 
@@ -452,12 +490,12 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         trip, role = trips.trip_access(db, trip_id, user.id, write=True)
         trips.bump(db, trip, data.revision, user.id, "planning.hours_saved")
         evidence.ensure_on_day(db, trip_id, day, activity_id)
-        zone = ZoneInfo(trip.timezone)
+        zone = ZoneInfo(trips.stage_zones(trip.stages).get(day, trip.timezone))
         if data.opens_at is not None and any(unique_instant(day, value, zone) is None
                                              for value in (data.opens_at, data.closes_at)):
             raise HTTPException(422, "Choose opening hours outside the clock change.")
         evidence.upsert(db, HoursEstimate, trip_id, day, data.source, {"activity_id": activity_id},
-                        {"opens_at": data.opens_at, "closes_at": data.closes_at, "timezone": trip.timezone})
+                        {"opens_at": data.opens_at, "closes_at": data.closes_at, "timezone": zone.key})
         return finish(db, trip, role)
 
     @app.put("/api/v1/trips/{trip_id}/evidence/{day}/transit/{from_id}/{to_id}")
@@ -525,20 +563,26 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     @app.get("/api/v1/trips/{trip_id}/commitments")
     def list_commitments(trip_id: str, user: Actor, db: DB) -> commitments.CommitmentList:
         trip, _ = trips.trip_access(db, trip_id, user.id)
+        days = commitments.calendar(trip.start_date, trip.end_date, trip.timezone, trips.stage_zones(trip.stages))
         return commitments.CommitmentList(revision=trip.revision, items=[
-            commitments.view(row, trip.timezone) for row in commitments.rows(db, trip_id)
+            commitments.view(row, trip.timezone, days) for row in commitments.rows(db, trip_id)
         ])
 
     @app.post("/api/v1/trips/{trip_id}/commitments", status_code=201)
     def add_commitment(trip_id: str, data: commitments.CommitmentInput, user: Actor, db: DB) -> commitments.CreatedCommitment:
-        trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
         trips.bump(db, trip, data.revision, user.id, "commitment.created")
+        if data.departure_city is not None:
+            cities = trips.summary(db, trip, role).destinations
+            if data.departure_city not in cities or data.arrival_city not in cities:
+                raise HTTPException(422, "Choose transfer cities from this trip.")
         if len(commitments.rows(db, trip_id)) >= 60:
             raise HTTPException(422, "Remove a commitment before adding another.")
-        row = commitments.create(trip, data)
+        days = commitments.calendar(trip.start_date, trip.end_date, trip.timezone, trips.stage_zones(trip.stages))
+        row = commitments.create(trip, data, days)
         db.add(row)
         db.commit()
-        return commitments.CreatedCommitment(**commitments.view(row, trip.timezone).model_dump(), revision=trip.revision)
+        return commitments.CreatedCommitment(**commitments.view(row, trip.timezone, days).model_dump(), revision=trip.revision)
 
     @app.delete("/api/v1/trips/{trip_id}/commitments/{commitment_id}")
     def remove_commitment(trip_id: str, commitment_id: str, data: schemas.Revision, user: Actor, db: DB) -> schemas.TripView:
@@ -637,19 +681,17 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     def edit_trip(trip_id: str, data: schemas.TripUpdate, user: Actor, db: DB) -> schemas.TripView:
         trip, role = trips.trip_access(db, trip_id, user.id, write=True)
         trips.bump(db, trip, data.revision, user.id, "trip.updated")
-        if any(not commitments.covers(row.starts_at, row.ends_at, data.start_date, data.end_date, data.timezone)
-               for row in commitments.rows(db, trip_id)):
-            raise HTTPException(409, "Keep fixed commitments within the updated trip dates.")
-        if data.timezone != trip.timezone and db.scalar(select(Activity.id).where(
-            Activity.trip_id == trip_id, Activity.locked.is_(True)
-        ).limit(1)):
-            raise HTTPException(409, "Unlock scheduled activities before changing the trip timezone.")
         try:
             trips.validate_stages([schemas.TripStage.model_validate(stage) for stage in trip.stages or []],
                                   data.start_date, data.end_date, data.destinations)
         except HTTPException as exc:
             raise HTTPException(409, "Update the journey stages before changing their destinations or dates.") from exc
+        zones = trips.stage_zones(trip.stages)
+        trips.protect_activity_times(db, trip, data.timezone, zones)
+        commitments.require_covered(db, trip.id, commitments.calendar(data.start_date, data.end_date, data.timezone, zones))
         trips.update_calendar(db, trip, data)
+        if trip.intercity_estimates:
+            trip.intercity_estimates = intercity.keep_for_destinations(trip.intercity_estimates, data.destinations)
         for key in ("name", "start_date", "end_date", "timezone"):
             setattr(trip, key, getattr(data, key))
         return finish(db, trip, role)

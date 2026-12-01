@@ -1,6 +1,8 @@
+import csv
+import io
 from collections import defaultdict
 from datetime import date, time
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid5
 
 from fastapi import HTTPException
@@ -13,7 +15,11 @@ from .models import Activity, Place, PlanProposal, Trip
 from .schemas import Name, Revision
 
 
+ImportFormat = Literal["tsv", "csv"]
+
+
 class ImportRequest(Revision):
+    format: ImportFormat = "tsv"
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=6000)]
 
 
@@ -39,17 +45,32 @@ class ImportPreview(BaseModel):
     result: Result | None = None
 
 
-def parse(text: str, allowed: frozenset[date]) -> tuple[list[ImportRow], list[str]]:
-    lines = [(index, line) for index, line in enumerate(text.splitlines(), 1) if line.strip()]
+def parse(text: str, allowed: frozenset[date], format: ImportFormat = "tsv") -> tuple[list[ImportRow], list[str]]:
+    text = text.removeprefix("\ufeff")
+    if format == "csv":
+        reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+        try:
+            lines = [(reader.line_num, fields) for fields in reader if any(field.strip() for field in fields)]
+        except csv.Error:
+            return [], [f"Line {reader.line_num}: check the comma-separated fields and quotation marks."]
+        if lines and [field.strip().casefold() for field in lines[0][1]] in (
+            ["date", "start_time", "duration_minutes", "place"],
+            ["date", "start_time", "duration_minutes", "place", "fixed"],
+        ):
+            lines = lines[1:]
+    else:
+        lines = [(index, line.split("\t")) for index, line in enumerate(text.splitlines(), 1) if line.strip()]
     if not 1 <= len(lines) <= 40:
         return [], ["Paste between 1 and 40 itinerary rows."]
     rows, issues = [], []
     seen = set()
-    for index, line in lines:
-        fields = line.split("\t")
+    for index, fields in lines:
         try:
             raw_day, raw_time, raw_minutes, name = (value.strip() for value in fields[:4])
-            if len(fields) not in (4, 5) or (len(fields) == 5 and fields[4].strip().casefold() != "fixed"):
+            if len(fields) not in (4, 5):
+                raise ValueError()
+            flag = fields[4].strip().casefold() if len(fields) == 5 else ""
+            if len(fields) == 5 and flag not in ({"", "fixed"} if format == "csv" else {"fixed"}):
                 raise ValueError()
             day = date.fromisoformat(raw_day)
             if day.isoformat() != raw_day or day not in allowed:
@@ -58,7 +79,7 @@ def parse(text: str, allowed: frozenset[date]) -> tuple[list[ImportRow], list[st
             start = None if raw_time == "-" else time.fromisoformat(raw_time)
             if start is not None and (len(raw_time) != 5 or start.isoformat(timespec="minutes") != raw_time):
                 raise ValueError()
-            row = ImportRow(day=day, start_time=start, duration_minutes=int(raw_minutes), name=name, locked=len(fields) == 5)
+            row = ImportRow(day=day, start_time=start, duration_minutes=int(raw_minutes), name=name, locked=flag == "fixed")
             key = (row.day, row.start_time, row.name.casefold())
             if key in seen:
                 issues.append(f"Line {index}: duplicate visit in the pasted itinerary.")
@@ -86,7 +107,7 @@ def preview(db: Session, trip: Trip, actor: str, data: ImportRequest) -> ImportP
     if trip.revision != data.revision or trip.archived:
         raise HTTPException(409, "Trip changed or is archived. Reload before previewing imports.")
     plan = evidence.snapshot(db, trip)
-    rows, issues = parse(data.text, plan.rules.allowed_dates or frozenset())
+    rows, issues = parse(data.text, plan.rules.allowed_dates or frozenset(), data.format)
     result = _validate(plan, rows) if rows and not issues else None
     view = ImportPreview(rows=rows, issues=issues, result=result, revision=trip.revision)
     if result and result.status != "infeasible":

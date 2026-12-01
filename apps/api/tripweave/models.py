@@ -71,6 +71,7 @@ class Trip(Base):
     preferred_daily_minutes: Mapped[int | None]
     starter_brief: Mapped[dict | None] = mapped_column(JSON)
     stages: Mapped[list[dict] | None] = mapped_column(JSON)
+    intercity_estimates: Mapped[list[dict] | None] = mapped_column(JSON)
     budget: Mapped[dict | None] = mapped_column(JSON)
     budget_revision: Mapped[int] = mapped_column(default=0, server_default="0")
 
@@ -89,6 +90,8 @@ class TripCommitment(Base):
     category: Mapped[str | None] = mapped_column(String(16))
     location: Mapped[str | None] = mapped_column(String(180))
     notes: Mapped[str | None] = mapped_column(String(400))
+    departure_city: Mapped[str | None] = mapped_column(String(120))
+    arrival_city: Mapped[str | None] = mapped_column(String(120))
 
 
 class TripMember(Base):
@@ -230,6 +233,7 @@ class PlanningRun(Base):
     base_revision: Mapped[int]
     prompt: Mapped[str] = mapped_column(String(400))
     request_key: Mapped[str | None] = mapped_column(String(36))
+    continuation: Mapped[dict | None] = mapped_column(JSON)
     kind: Mapped[str] = mapped_column(String(12), default="command", server_default="command")
     progress: Mapped[list[str] | None] = mapped_column(JSON)
     research: Mapped[bool] = mapped_column(default=False, server_default=text("false"))

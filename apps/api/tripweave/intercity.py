@@ -1,0 +1,205 @@
+"""Compare city orders using current, explicitly user-entered directional estimates."""
+
+import hashlib
+from datetime import date, datetime, timedelta
+from functools import lru_cache
+from typing import Annotated, Literal, Sequence
+
+from fastapi import HTTPException
+from pydantic import BaseModel, Field, StringConstraints, model_validator
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import trips
+from .models import Activity, Trip, TripCommitment
+from .schemas import Name, Payload, Revision
+
+Mode = Literal["train", "flight", "road", "ferry", "other"]
+Routes = dict[tuple[str, str], "Estimate"]
+MAX_OPTIONS = 3
+MAX_AGE = timedelta(days=90)
+
+
+class EstimateInput(Payload):
+    origin: Name
+    destination: Name
+    mode: Mode
+    minutes: int = Field(strict=True, ge=1, le=10_080)
+    source: Name
+    checked_on: date
+    valid_through: date
+
+    @model_validator(mode="after")
+    def ordered_dates_and_direction(self):
+        if self.origin == self.destination or not timedelta(0) <= self.valid_through - self.checked_on <= MAX_AGE:
+            raise ValueError("Choose different cities and a validity window of at most 90 days.")
+        return self
+
+
+class Estimate(EstimateInput):
+    recorded_at: datetime
+
+    def key(self):
+        return self.origin, self.destination, self.mode
+
+
+class EvidenceUpdate(Revision):
+    estimates: list[EstimateInput] = Field(max_length=180)
+
+
+class EstimateView(Estimate):
+    status: Literal["estimated", "stale"]
+
+
+class EvidenceView(BaseModel):
+    revision: int
+    estimates: list[EstimateView]
+
+
+class Criteria(Payload):
+    mode: Mode | None = None
+    keep_endpoints: bool = True
+
+
+class ReviewInput(Revision, Criteria):
+    pass
+
+
+class ApplyOrder(ReviewInput):
+    order_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+class Leg(BaseModel):
+    origin: str
+    destination: str
+    status: Literal["estimated", "stale", "unknown"]
+    evidence: Estimate | None = None
+
+
+class RouteOrder(BaseModel):
+    id: str
+    cities: list[str]
+    total_minutes: int
+    legs: list[Estimate]
+
+
+class Review(BaseModel):
+    revision: int
+    baseline: list[Leg]
+    baseline_minutes: int | None
+    alternatives: list[RouteOrder]
+    can_apply: bool
+
+
+def eligible(destinations: list[str]) -> bool:
+    return len(destinations) > 1 and len({name.casefold() for name in destinations}) == len(destinations)
+
+
+def keep_for_destinations(rows: list[dict] | None, destinations: list[str]) -> list[dict]:
+    names = set(destinations)
+    return [row for row in rows or [] if row["origin"] in names and row["destination"] in names]
+
+
+def read(trip: Trip, destinations: list[str]) -> list[Estimate]:
+    return [Estimate.model_validate(row) for row in keep_for_destinations(trip.intercity_estimates, destinations)]
+
+
+def view(trip: Trip, destinations: list[str], today: date) -> EvidenceView:
+    return EvidenceView(
+        revision=trip.revision,
+        estimates=[EstimateView(**item.model_dump(), status="estimated" if item.checked_on <= today <= item.valid_through else "stale")
+                   for item in read(trip, destinations)],
+    )
+
+
+def replace_evidence(db: Session, trip: Trip, user_id: str, destinations: list[str], data: EvidenceUpdate, at: datetime):
+    if not eligible(destinations):
+        raise HTTPException(422, "Use at least two distinct destination names.")
+    names = set(destinations)
+    previous = {item.key(): item for item in read(trip, destinations)}
+    replacement = {}
+    for item in data.estimates:
+        key = item.origin, item.destination, item.mode
+        if item.origin not in names or item.destination not in names:
+            raise HTTPException(422, "Choose cities from this trip.")
+        if key in replacement:
+            raise HTTPException(422, "Save one estimate per direction and travel mode.")
+        if item.checked_on > at.date():
+            raise HTTPException(422, "The source check date cannot be in the future.")
+        old = previous.get(key)
+        values = item.model_dump()
+        replacement[key] = old if old and old.model_dump(exclude={"recorded_at"}) == values else Estimate(**values, recorded_at=at)
+    trips.bump(db, trip, data.revision, user_id, "trip.intercity_evidence_updated")
+    trip.intercity_estimates = [item.model_dump(mode="json") for item in replacement.values()]
+
+
+def route_orders(destinations: Sequence[str], current: Routes, keep_endpoints: bool) -> list[RouteOrder]:
+    """Return the best distinct alternatives, with deterministic tie-breaking and no inferred legs."""
+    count = len(destinations)
+    if count < 2:
+        return []
+    all_visited = (1 << count) - 1
+    last = count - 1
+    baseline = tuple(range(count))
+
+    @lru_cache
+    def suffix(visited: int, previous: int) -> list[tuple[int, tuple[int, ...]]]:
+        if visited == all_visited:
+            return [(0, ())]
+        options = []
+        for index, city in enumerate(destinations):
+            next_visited = visited | (1 << index)
+            if next_visited == visited or (keep_endpoints and index == last and next_visited != all_visited):
+                continue
+            edge = None if previous < 0 else current.get((destinations[previous], city))
+            if previous >= 0 and edge is None:
+                continue
+            for minutes, tail in suffix(next_visited, index):
+                options.append((minutes + (edge.minutes if edge else 0), (index, *tail)))
+        return sorted(options)[:MAX_OPTIONS + 1]
+
+    candidates = suffix(1, 0) if keep_endpoints else suffix(0, -1)
+    alternatives = []
+    for minutes, path in candidates:
+        order = (0, *path) if keep_endpoints else path
+        if order == baseline:
+            continue
+        cities = [destinations[index] for index in order]
+        legs = [current[(a, b)] for a, b in zip(cities, cities[1:])]
+        signature = "|".join(leg.model_dump_json() for leg in legs).encode()
+        alternatives.append(RouteOrder(id=hashlib.sha256(signature).hexdigest(),
+                                       cities=cities, total_minutes=minutes, legs=legs))
+    return alternatives[:MAX_OPTIONS]
+
+
+def compare(db: Session, trip: Trip, role: str, destinations: list[str], options: ReviewInput, today: date) -> Review:
+    if trip.revision != options.revision:
+        raise HTTPException(409, "Trip changed. Reload before comparing routes.")
+    if not eligible(destinations):
+        raise HTTPException(422, "Use at least two distinct destination names.")
+    current: Routes = {}
+    stale = set()
+    estimates = sorted(read(trip, destinations), key=lambda item: (item.minutes, item.mode))
+    for item in estimates:
+        if options.mode and item.mode != options.mode:
+            continue
+        key = item.origin, item.destination
+        if item.checked_on <= today <= item.valid_through:
+            current.setdefault(key, item)
+        else:
+            stale.add(key)
+
+    baseline = []
+    for key in zip(destinations, destinations[1:]):
+        item = current.get(key)
+        status = "estimated" if item else "stale" if key in stale else "unknown"
+        baseline.append(Leg(origin=key[0], destination=key[1], status=status, evidence=item))
+    baseline_minutes = sum(leg.evidence.minutes for leg in baseline if leg.evidence) if all(leg.evidence for leg in baseline) else None
+    alternatives = route_orders(destinations, current, options.keep_endpoints)
+    can_apply = role != "viewer" and not trip.archived and not trip.stages and not any(
+        db.scalar(select(model.id).where(model.trip_id == trip.id).limit(1)) for model in (Activity, TripCommitment)
+    )
+    if db.scalar(select(Trip.revision).where(Trip.id == trip.id)) != options.revision:
+        raise HTTPException(409, "Trip changed. Reload before comparing routes.")
+    return Review(revision=trip.revision, baseline=baseline, baseline_minutes=baseline_minutes,
+                  alternatives=alternatives, can_apply=can_apply)

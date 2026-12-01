@@ -148,7 +148,14 @@ class TripStage(Payload):
     start_date: date
     end_date: date
     kind: Literal["stay", "travel", "rest"] = "stay"
+    timezone: str | None = Field(default=None, min_length=1, max_length=80)
     notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+
+
+    @field_validator("timezone")
+    @classmethod
+    def valid_stage_timezone(cls, value: str | None):
+        return TripInput.valid_zone(value) if value is not None else None
 
 
 class TripStagesUpdate(Revision):
@@ -157,6 +164,7 @@ class TripStagesUpdate(Revision):
 
 class TripView(TripSummary):
     stages: list[TripStage] = Field(default_factory=list)
+    activity_starts: dict[str, datetime] = Field(default_factory=dict)
     activities: list[ActivityView]
     travel_time_status: Literal["unknown", "estimated", "partially_estimated", "stale"] = "unknown"
 

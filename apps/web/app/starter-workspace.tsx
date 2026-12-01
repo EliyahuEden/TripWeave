@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowUpRight, MapPin } from "lucide-react";
+import Image from "next/image";
+import { ArrowUpRight, Coffee, Footprints, MapPin, Route } from "lucide-react";
 import { CoordinateMap } from "./coordinate-map";
-import { dateLabel, request, type Activity, type PlanningRun, type SamplePlace, type StarterBrief, type Trip } from "./types";
+import { dateLabel, dateRange, request, type Activity, type PlanningRun, type SamplePlace, type StarterBrief, type Trip } from "./types";
 
 const initial: StarterBrief = { pace: "balanced", travelers: 2, protect_arrival: false, interests: [], must_visit: [], notes: "" };
 const stages: Record<string, string> = {
@@ -21,12 +22,13 @@ function running(run?: PlanningRun) {
   return run?.state === "queued" || run?.state === "running";
 }
 
-export function StarterWorkspace({ trip, catalog, onTrip, onRevision, busy }: {
-  trip: Trip; catalog: SamplePlace[]; onTrip: (trip: Trip) => void; onRevision: (revision: number) => void; busy: boolean;
+export function StarterWorkspace({ trip, catalog, onTrip, onRevision, busy, standalone = false }: {
+  trip: Trip; catalog: SamplePlace[]; onTrip: (trip: Trip) => void; onRevision: (revision: number) => void; busy: boolean; standalone?: boolean;
 }) {
   const root = "/trips/" + trip.id;
   const [brief, setBrief] = useState<StarterBrief>(initial);
   const [run, setRun] = useState<PlanningRun>();
+  const [editBrief, setEditBrief] = useState(false);
   const [choice, setChoice] = useState("");
   const [mapDay, setMapDay] = useState("");
   const [mapStop, setMapStop] = useState<string | null>(null);
@@ -95,6 +97,7 @@ export function StarterWorkspace({ trip, catalog, onTrip, onRevision, busy }: {
         revision: saved.revision, request_key: requestKey.current.key,
       }));
       requestKey.current = null;
+      setEditBrief(false);
       setChoice("");
       setMapDay("");
       setMapStop(null);
@@ -116,22 +119,25 @@ export function StarterWorkspace({ trip, catalog, onTrip, onRevision, busy }: {
   }) ?? [];
   const approvedOther = variants.some(item => item.id !== variant?.id && item.applied_revision && !item.reverted_revision);
 
-  return <section className="planning-workspace starter-workspace" aria-labelledby="starter-heading">
+  const comparing = standalone && Boolean(variant);
+  return <section className="planning-workspace starter-workspace" data-comparing={comparing && !editBrief} data-has-drafts={Boolean(variant)} aria-labelledby="starter-heading">
     <div className="panel-heading"><div>
       <h2 id="starter-heading" tabIndex={-1}>Draft your Lisbon days</h2>
       <p>Plan with sample places and durations. Visits stay flexible until you add times.</p>
-    </div><MapPin size={19} aria-hidden="true" /></div>
+    </div>{comparing ? <button type="button" className="button secondary" aria-expanded={editBrief} onClick={() => setEditBrief(!editBrief)}>{editBrief ? "Close brief" : "Edit planning brief"}</button> : <MapPin size={19} aria-hidden="true" />}</div>
     <div className="planning-layout">
-      <div className="planning-entry">
+      <div className="planning-entry" hidden={comparing && !editBrief}>
         {loading && !error ? <p role="status">Loading the planning brief…</p> : loading ? <button className="button secondary" onClick={() => {
           setError("");
           setAttempt(value => value + 1);
         }}>Reload planning brief</button> : <form className="planning-form starter-form" onSubmit={generate}>
-          <label>Preferred pace
-            <select value={brief.pace} onChange={event => setBrief({ ...brief, pace: event.target.value as StarterBrief["pace"] })}>
-              <option value="balanced">Balanced</option><option value="relaxed">Relaxed</option><option value="active">Active</option>
-            </select>
-          </label>
+          <fieldset className="pace-picker"><legend>Preferred pace</legend><div>
+            {(["relaxed", "balanced", "active"] as const).map(pace => {
+              const Icon = { relaxed: Coffee, balanced: Route, active: Footprints }[pace];
+              return <label key={pace}><input type="radio" name="pace" checked={brief.pace === pace}
+                onChange={() => setBrief({ ...brief, pace })} /><Icon size={19} aria-hidden="true" /><strong>{names[pace]}</strong><small>{paceDescriptions[pace]}</small></label>;
+            })}
+          </div></fieldset>
           <label className="starter-check"><input type="checkbox" checked={brief.protect_arrival}
             onChange={event => setBrief({ ...brief, protect_arrival: event.target.checked })} /> Leave arrival day open</label>
           <fieldset><legend>Interests</legend><div className="starter-checks">
@@ -173,8 +179,10 @@ export function StarterWorkspace({ trip, catalog, onTrip, onRevision, busy }: {
           <div className="starter-variants draft-cards" role="group" aria-label="Draft options">
             {variants.map(item => <button key={item.id} type="button" className="button secondary" aria-pressed={variant.id === item.id}
               onClick={() => { setChoice(item.id); setMapDay(""); setMapStop(null); }}>
-                <strong>{names[item.pace]}</strong><span>{paceDescriptions[item.pace]}</span>
+                {comparing && <Image className="variant-photo" src={item.pace === "relaxed" ? "/lisbon.webp" : item.pace === "balanced" ? "/places/lisbon-tower.webp" : "/places/lisbon-monastery.webp"} width={300} height={100} alt="" />}
+                <span className="draft-icon" aria-hidden="true">{item.pace === "relaxed" ? <Coffee /> : item.pace === "balanced" ? <Route /> : <Footprints />}</span><strong>{names[item.pace]}</strong><span>{paceDescriptions[item.pace]}</span>
                 <small>{item.visits.length} {item.visits.length === 1 ? "visit" : "visits"} / {new Set(item.visits.map(visit => visit.day)).size} planned days</small>
+              <small>{item.visits.reduce((sum, visit) => sum + visit.duration_minutes, 0)} min of sample visits</small>
               </button>)}
           </div>
           <p>Opening hours and travel times are unknown. These drafts suggest days using estimated visit durations.</p>
@@ -206,7 +214,10 @@ export function StarterWorkspace({ trip, catalog, onTrip, onRevision, busy }: {
               setRun(await request<PlanningRun>(root + "/planning-runs/" + run?.id));
               setMessage("Draft visits added to your itinerary.");
             })}>Approve and add visits</button>}
-        </> : !activeRun && !run?.output?.message && <p>Generated drafts will be ready to compare here.</p>}
+        </> : !activeRun && !run?.output?.message && <div className="brief-cover"><Image src="/places/lisbon-monastery.webp" alt="Jerónimos Monastery in Lisbon" width={640} height={260} />
+            <div><h3>Your planning brief</h3><p>{dateRange(trip)}</p><dl><div><dt>Preferred pace</dt><dd>{names[brief.pace]}</dd></div>
+            <div><dt>Must-visit places</dt><dd>{brief.must_visit.length}</dd></div></dl>
+            <small>Generate drafts to compare day plans before adding visits.</small></div></div>}
       </div>
     </div>
   </section>;

@@ -1,5 +1,6 @@
 "use client";
 
+import { AtlasLoading } from "../atlas-feedback";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -79,9 +80,10 @@ export function TravelSettings() {
 
   if (signIn) return <div className="atlas-panel"><p>Sign in to manage your account.</p>
     <Link href="/sign-in?next=%2Fsettings" className="button primary">Sign in</Link></div>;
-  if (!settings) return failure ? <p role="alert" className="message error">{failure}</p> : <p role="status">Loading settings…</p>;
+  if (!settings) return failure ? <p role="alert" className="message error">{failure}</p> : <AtlasLoading>Loading settings…</AtlasLoading>;
 
   return <form className="atlas-form" onSubmit={save}>
+    <nav className="settings-index" aria-label="Account sections"><a href="#profile-heading">Profile</a><a href="#preferences-heading">Travel preferences</a><a href="#settings-privacy">Privacy &amp; data</a></nav>
     <div className="settings-grid">
       <section className="atlas-panel" aria-labelledby="profile-heading">
         <h2 id="profile-heading">Personal information</h2>

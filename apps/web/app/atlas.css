@@ -322,3 +322,41 @@
 
 .trip-forecast { display: flex; align-items: start; gap: 8px; margin-block: 9px; padding: 9px; background: var(--wash); border-radius: 8px; line-height: 1.45; }
 .trip-forecast small { color: var(--muted); }
+
+.intercity-panel { margin-bottom: 14px; }
+.intercity-path { display: flex; flex-wrap: wrap; gap: 6px 10px; list-style: none; padding: 0; margin-block: 12px; }
+.intercity-path li, .route-pair { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.intercity-path li { font-weight: 680; }
+.intercity-path svg, .route-pair svg { color: var(--atlas-accent); }
+.intercity-editor { border-block-start: 1px solid var(--line); padding-block: 9px; }
+.intercity-editor summary, .intercity-options summary { font-size: 14px; font-weight: 650; }
+.intercity-editor form { margin-block-start: 12px; max-width: 640px; }
+.intercity-criteria { grid-template-columns: minmax(0, 210px) auto auto; align-items: end; justify-content: start; margin-block: 8px; }
+.intercity-criteria .intercity-endpoints { display: flex; align-items: center; gap: 6px; min-height: 42px; }
+.intercity-endpoints input { width: 18px; height: 18px; min-height: auto; }
+.intercity-results { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.3fr); border-block-start: 1px solid var(--line); gap: 16px; margin-block-start: 16px; padding-block-start: 15px; }
+.intercity-results h3 { font: 590 1.4rem/1.1 var(--title); margin: 0 0 6px; }
+.intercity-legs, .intercity-options { list-style: none; padding: 0; margin-block: 7px 0; }
+.intercity-legs > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px 9px; align-items: start; border-block-start: 1px solid var(--line); padding-block: 7px; font-size: 14px; }
+.intercity-legs small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.intercity-legs strong { text-align: end; }
+.intercity-options > li { border-block-start: 1px solid var(--line); padding-block: 8px 10px; }
+.intercity-options .intercity-path { margin-block: 0 5px; }
+.intercity-options details { margin-block: 7px; }
+@media (max-width: 760px) {
+  .intercity-results, .intercity-criteria { grid-template-columns: minmax(0, 1fr); }
+}
+
+.journey-transfers { margin-block-start: 14px; }
+.journey-transfers h2 svg { color: var(--atlas-accent); }
+.transfer-cities { display: flex; gap: 5px; margin-top: 4px; }
+
+.planning-context { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--wash); }
+.planning-context div { min-width: 0; overflow-wrap: anywhere; }
+.planning-context small, .planning-context strong { display: block; }
+.planning-context small { color: var(--muted); }
+
+.paste-import, .paste-import form, .paste-import form > * { min-width: 0; }
+.paste-import code { overflow-wrap: anywhere; }
+.stage-fields small { display: block; color: var(--muted); margin-top: 4px; }

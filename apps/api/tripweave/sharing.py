@@ -153,8 +153,10 @@ def publish(db: Session, trip: Trip, actor_id: str, revision: int) -> CreatedSha
     public = PublicItinerary(
         published_at=at.replace(tzinfo=UTC), name=view.name, destinations=view.destinations,
         start_date=view.start_date, end_date=view.end_date, timezone=view.timezone,
+        day_timezones={day: name for day, name in trips.stage_zones(trip.stages).items() if name != trip.timezone},
         activities=[PublicStop(day=row.day, name=row.place.name, category=row.place.category,
-                               start_time=row.start_time, duration_minutes=row.duration_minutes)
+                               start_time=row.start_time, duration_minutes=row.duration_minutes,
+                               unresolved_start=row.start_time is not None and row.id not in view.activity_starts)
                     for row in view.activities],
     )
     row = db.get(ShareGrant, trip.id)
@@ -164,7 +166,7 @@ def publish(db: Session, trip: Trip, actor_id: str, revision: int) -> CreatedSha
     row.published_at = at
     row.published_by = actor_id
     row.token_hash = digest(token)
-    row.snapshot = public.model_dump(mode="json")
+    row.snapshot = public.model_dump(mode="json", exclude_defaults=True)
     db.commit()
     return CreatedShare(published_at=public.published_at, token=token)
 

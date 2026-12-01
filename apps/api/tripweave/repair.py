@@ -1,6 +1,7 @@
 from collections import defaultdict
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, timedelta
+from typing import Mapping
 from zoneinfo import ZoneInfo
 
 from .feasibility import OpeningWindow, Stop, unique_instant
@@ -8,7 +9,7 @@ from .feasibility import OpeningWindow, Stop, unique_instant
 
 def propose_schedule(
     stops: tuple[Stop, ...], locks: tuple[Stop, ...], zone: ZoneInfo,
-    commitments: tuple[OpeningWindow, ...] = (),
+    commitments: tuple[OpeningWindow, ...] = (), *, day_zones: Mapping[date, ZoneInfo] | None = None,
 ) -> tuple[Stop, ...]:
     """Move colliding unlocked starts later that day, preserving locked start times."""
     locked_ids = {stop.id for stop in locks}
@@ -17,7 +18,8 @@ def propose_schedule(
         grouped[stop.day].append(stop)
     candidate = []
     for day, group in sorted(grouped.items()):
-        starts = {stop.id: unique_instant(day, stop.start, zone) if stop.start is not None else None
+        local_zone = day_zones.get(day, zone) if day_zones else zone
+        starts = {stop.id: unique_instant(day, stop.start, local_zone) if stop.start is not None else None
                   for stop in group}
         timed = sorted((stop for stop in group if starts[stop.id] is not None), key=lambda stop: starts[stop.id])
         blocked = [(starts[stop.id], starts[stop.id] + timedelta(minutes=stop.duration_minutes))
@@ -34,7 +36,7 @@ def propose_schedule(
                     if instant < end:
                         instant = end
                 blocked.append((instant, instant + duration))
-            local = instant.astimezone(zone)
+            local = instant.astimezone(local_zone)
             if local.date() == day:
                 adjusted[stop.id] = (instant, replace(stop, start=local.time()))
             else:

@@ -35,17 +35,18 @@ def draft(
         candidate, remaining = build_schedule(plan, build_day, build_pace)
     elif route_day is None:
         if repair_day is None:
-            candidate = propose_schedule(plan.stops, plan.locks, plan.zone, plan.rules.commitments)
+            candidate = propose_schedule(plan.stops, plan.locks, plan.zone, plan.rules.commitments,
+                                         day_zones=plan.rules.day_zones)
         else:
             targeted = tuple(stop for stop in plan.stops if stop.day == repair_day)
-            repaired = propose_schedule(targeted, plan.locks, plan.zone, plan.rules.commitments)
+            repaired = propose_schedule(targeted, plan.locks, plan.zone_for(repair_day), plan.rules.commitments)
             candidate = tuple(stop for stop in plan.stops if stop.day < repair_day) + repaired + tuple(
                 stop for stop in plan.stops if stop.day > repair_day)
     else:
         if route_day not in plan.rules.allowed_dates:
             raise HTTPException(422, "Choose a day within the trip dates.")
         optimized = optimize_day(tuple(stop for stop in plan.stops if stop.day == route_day),
-                                 plan.locks, plan.zone, at=plan.at, openings=plan.openings, travel=plan.travel,
+                                 plan.locks, plan.zone_for(route_day), at=plan.at, openings=plan.openings, travel=plan.travel,
                                  commitments=plan.rules.commitments)
         candidate = tuple(stop for stop in plan.stops if stop.day < route_day) + optimized.stops + tuple(
             stop for stop in plan.stops if stop.day > route_day)

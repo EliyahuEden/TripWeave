@@ -1,5 +1,7 @@
 "use client";
 
+import Image from "next/image";
+import { atlasCity } from "./atlas-shell";
 import { Copy, Link2, UserRoundPlus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, request, type Trip } from "./types";
@@ -31,8 +33,8 @@ function LinkField({ label, url }: { label: string; url: string }) {
   </div>;
 }
 
-export function CollaborationPanel({ trip, busy, onBusy, refreshTrip }: {
-  trip: Trip; busy: boolean; onBusy: (value: boolean) => void; refreshTrip: (value: Trip) => void;
+export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover = false }: {
+  trip: Trip; showCover?: boolean; busy: boolean; onBusy: (value: boolean) => void; refreshTrip: (value: Trip) => void;
 }) {
   const [access, setAccess] = useState<Access | null>(null);
   const [role, setRole] = useState<Role>("viewer");
@@ -40,6 +42,7 @@ export function CollaborationPanel({ trip, busy, onBusy, refreshTrip }: {
   const [shareUrl, setShareUrl] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const city = atlasCity(trip.destinations);
   const root = "/trips/" + trip.id;
 
   async function load() {
@@ -129,6 +132,7 @@ export function CollaborationPanel({ trip, busy, onBusy, refreshTrip }: {
 
       <section aria-labelledby="share-title">
         <h3 id="share-title">Share a read-only itinerary</h3>
+        {showCover && <div className="share-cover">{city && <Image src={city === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg"} alt="" width={520} height={120} />}<div><strong>{trip.name}</strong><small>{trip.destinations.join(" · ")}</small></div></div>}
         <p>Anyone with the link can see the trip name, destinations, and scheduled stops. The snapshot stays as published and excludes private notes and planning history.</p>
         {access.share && <p>Published {dateText(access.share.published_at)}. Publishing again replaces the current link.</p>}
         <div className="access-actions">

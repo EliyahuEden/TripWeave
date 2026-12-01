@@ -27,7 +27,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
           <Image src="/lisbon.webp" alt="Alfama rooftops overlooking the Tagus River in Lisbon" fill preload sizes="(max-width: 760px) 100vw, 80vw" />
         </div>
         <Link href={sampleHref("lisbon")} className="hero-sample">
-          <small>Sample itinerary</small>
+          <Image src="/places/lisbon-tower.webp" alt="" width={90} height={96} /><small>Sample itinerary</small>
           <strong>Two days in Lisbon</strong>
           <span>View places and day plans <ArrowRight size={15} aria-hidden="true" /></span>
         </Link>
@@ -61,7 +61,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
       </section>
     </main>
     <footer className="journey-footer"><div className="shell">
-      <span>TripWeave</span><small><PhotoCredit city="lisbon" /> · <PhotoCredit city="chengdu" /></small>
+      <span>TripWeave</span><small><PhotoCredit city="lisbon" /> · <PhotoCredit city="chengdu" /> · <Link href="/photography">Place photography</Link></small>
     </div></footer>
   </div>;
 }

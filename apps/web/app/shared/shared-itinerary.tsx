@@ -8,7 +8,8 @@ import { ApiError, dateLabel, dateRange, request, tripDays } from "../types";
 
 type Snapshot = {
   name: string; destinations: string[]; start_date: string; end_date: string; timezone: string; published_at: string;
-  activities: { day: string; name: string; category: string; duration_minutes: number; start_time: string | null }[];
+  day_timezones?: Record<string, string>;
+  activities: { day: string; name: string; category: string; duration_minutes: number; start_time: string | null; unresolved_start?: boolean }[];
 };
 
 export function SharedItinerary() {
@@ -60,10 +61,10 @@ export function SharedItinerary() {
         <p>{activities.length} {activities.length === 1 ? "activity" : "activities"}</p></div></div>
       {!!activities.length ? <ol className="timeline shared-timeline">{activities.map((row, index) => <li key={index}>
         <span>{row.start_time?.slice(0, 5) ?? "Any time"}</span>
-        <span><strong>{row.name}</strong><small>{row.category} · {row.duration_minutes} min</small></span>
+        <span><strong>{row.name}</strong><small>{row.category} · {row.duration_minutes} min{row.unresolved_start && " · Check local start time"}</small></span>
       </li>)}</ol> : <div className="empty-day"><strong>No activities planned</strong></div>}
     </section>
     <footer className="studio-footer"><span>Published {new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(trip.published_at))}</span>
-      <span>Times shown in {trip.timezone}</span></footer>
+      <span>Times shown in {trip.day_timezones?.[day] ?? trip.timezone}</span></footer>
   </LinkShell>;
 }

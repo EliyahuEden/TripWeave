@@ -48,8 +48,11 @@ def draft(plan: evidence.PlanningSnapshot, trip: Trip, brief: StarterBrief, pace
     dates = [day for day in sorted(plan.rules.allowed_dates or ()) if day >= first and day not in plan.protected_days]
     available = {}
     for day in dates:
-        start = unique_instant(day, time(9), plan.zone)
-        end = unique_instant(day, time(21), plan.zone)
+        zone = plan.zone_for(day)
+        if zone.key != "Europe/Lisbon":
+            continue
+        start = unique_instant(day, time(9), zone)
+        end = unique_instant(day, time(21), zone)
         if start is None or end is None:
             continue
         reserved = sum(max(0, (min(end, block.end) - max(start, block.start)).total_seconds())

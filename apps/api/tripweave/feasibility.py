@@ -1,5 +1,5 @@
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Generic, Literal, Mapping, TypeVar
 from zoneinfo import ZoneInfo
@@ -49,6 +49,10 @@ class Rules:
     preferred_daily_minutes: int | None = None
     allowed_dates: frozenset[date] | None = None
     commitments: tuple[OpeningWindow, ...] = ()
+    day_zones: Mapping[date, ZoneInfo] = field(default_factory=dict)
+
+    def zone_for(self, day: date, fallback: ZoneInfo) -> ZoneInfo:
+        return self.day_zones.get(day, fallback)
 
 
 @dataclass(frozen=True)
@@ -100,7 +104,9 @@ def validate(
         diagnostics.append(Diagnostic("empty_itinerary", "uncertain"))
     for stop in stops:
         by_day[stop.day].append(stop)
+    latest_previous = None
     for day, ordered in sorted(by_day.items()):
+        local_zone = rules.zone_for(day, zone)
         if rules.allowed_dates is not None and day not in rules.allowed_dates:
             diagnostics.append(Diagnostic("outside_trip_dates", "conflict", day))
         total = sum(stop.duration_minutes for stop in ordered if stop.start is not None)
@@ -118,7 +124,7 @@ def validate(
             if stop.start is None:
                 diagnostics.append(Diagnostic("start_unknown", "uncertain", day, ids))
                 continue
-            start = unique_instant(day, stop.start, zone)
+            start = unique_instant(day, stop.start, local_zone)
             if start is None:
                 diagnostics.append(Diagnostic("local_time_ambiguous_or_missing", "conflict", day, ids))
                 continue
@@ -126,7 +132,7 @@ def validate(
             intervals[stop.id] = (start, end)
             if any(start < window.end and end > window.start for window in rules.commitments):
                 diagnostics.append(Diagnostic("overlaps_fixed_commitment", "conflict", day, ids))
-            if (end - timedelta(microseconds=1)).astimezone(zone).date() != day:
+            if (end - timedelta(microseconds=1)).astimezone(local_zone).date() != day:
                 diagnostics.append(Diagnostic("activity_past_day_end", "conflict", day, ids))
             opening = openings.get((stop.place_id, day))
             if opening is None or not opening.verified(at):
@@ -140,6 +146,8 @@ def validate(
                 ))
 
         by_start = sorted(intervals, key=lambda activity_id: intervals[activity_id][0])
+        if by_start and latest_previous is not None and intervals[by_start[0]][0] < latest_previous[0]:
+            diagnostics.append(Diagnostic("cross_day_order", "conflict", day, (latest_previous[1], by_start[0])))
         latest_end = None
         for activity_id in by_start:
             start, end = intervals[activity_id]
@@ -147,6 +155,8 @@ def validate(
                 diagnostics.append(Diagnostic("overlap", "conflict", day, (latest_end, activity_id)))
             if latest_end is None or intervals[latest_end][1] < end:
                 latest_end = activity_id
+        if latest_end is not None and (latest_previous is None or latest_previous[0] < intervals[latest_end][1]):
+            latest_previous = (intervals[latest_end][1], latest_end)
         timed = [stop for stop in ordered if stop.id in intervals]
         for first, second in zip(timed, timed[1:]):
             if intervals[second.id][0] < intervals[first.id][0]:

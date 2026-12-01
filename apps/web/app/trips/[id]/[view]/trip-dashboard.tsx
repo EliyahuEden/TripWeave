@@ -4,9 +4,14 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, CalendarDays, Compass, MapPin, Ticket } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Alternatives, supportsStarter } from "../../../trip-alternatives";
+import { placePhoto } from "../../../place-photography";
+import { AtlasLoading } from "../../../atlas-feedback";
 import { AtlasBreadcrumb, AtlasPage, atlasCity } from "../../../atlas-shell";
 import { CollaborationPanel } from "../../../collaboration";
+import { IntercityRoute } from "../../../intercity-route";
 import { ItineraryVersions } from "../../../itinerary-versions";
+import { JourneyTransfers } from "../../../journey-transfers";
 import { JourneyDetails } from "../../../journey-details";
 import { studioHref, type TripViewName } from "../../../journey-routes";
 import { PhotoCredit } from "../../../public-shell";
@@ -19,6 +24,7 @@ const sections = {
   overview: ["Trip overview", "See what’s planned and pick up where you left off."],
   stages: ["Route & stages", "Set which destination each date belongs to and mark travel or rest days."],
   planning: ["AI planning workspace", "Review itinerary suggestions, evidence and the planning trace."],
+  alternatives: ["Trip alternatives", "Compare the visits and tradeoffs in each available plan."],
   conflicts: ["Schedule inspector", "Find timing conflicts and review possible fixes."],
   commitments: ["Travel commitments", "Keep track of the transfers and reservations you’ve already arranged."],
   sharing: ["People & sharing", "Manage access and share a read-only snapshot."],
@@ -54,7 +60,7 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
     <AtlasBreadcrumb tripName={trip?.name}>{title}</AtlasBreadcrumb>
     {!trip ? <div className="atlas-panel">
       {failure ? <><p role="alert">{failure}</p>{signIn && <Link className="button primary"
-        href={"/sign-in?next=" + encodeURIComponent(next)}>Sign in</Link>}</> : <p role="status">Loading your trip…</p>}
+        href={"/sign-in?next=" + encodeURIComponent(next)}>Sign in</Link>}</> : <AtlasLoading>Loading your trip…</AtlasLoading>}
     </div> : <>
       <header className={"atlas-trip-header" + (city ? " with-photo" : "")}>
         {city && <Image src={city === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg"} alt="" fill sizes="(max-width: 780px) 100vw, 1000px" />}
@@ -82,7 +88,9 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
             <ul className="overview-days">{tripDays(trip).map((day, index) => {
               const activities = trip.activities.filter(item => item.day === day);
               const stage = trip.stages.find(item => day >= item.start_date && day <= item.end_date);
+              const picture = activities.find(item => item.place.source === "sample" && placePhoto(item.place.name));
               return <li key={day}><Link href={studioHref(id, day)}>
+                {picture && <Image src={placePhoto(picture.place.name)!.src} width={225} height={85} alt="" className="overview-photo" />}
                 <small>Day {index + 1}{stage && " / " + stage.destination}{stage?.kind === "travel" ? " / Travel" : stage?.kind === "rest" ? " / Rest" : ""}</small>
                 <strong>{dateLabel(day, { weekday: "long", month: "short", day: "numeric" })}</strong>
                 <span>{activities.map(item => item.place.name).join(" · ") || "No activities planned"}</span>
@@ -91,15 +99,26 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
             })}</ul>
           </section>
         </>}
+        {view === "alternatives" && (supportsStarter(trip) ? <Alternatives trip={trip} onTrip={setTrip} /> :
+          trip.destinations.length > 1 && new Set(trip.destinations.map(city => city.toLowerCase())).size === trip.destinations.length ?
+            <IntercityRoute trip={trip} onTrip={setTrip} /> : <section className="atlas-panel atlas-empty">
+              <Compass aria-hidden="true" /><h2>Plan comparisons</h2><p>Starter drafts are available for editable Lisbon trips. Trips with multiple distinct destinations can compare city orders using saved travel estimates.</p>
+              <Link className="button secondary" href={studioHref(id)}>View your itinerary</Link>
+            </section>)}
         {view === "history" && <ItineraryVersions trip={trip} onTrip={setTrip} />}
         {(view === "commitments" || view === "history") && <section className="atlas-panel">
           <JourneyDetails trip={trip} editable={canManage && !trip.archived} onTrip={setTrip} onBusy={setBusy} view={view} />
         </section>}
         {view === "sharing" && <section className="atlas-panel">
-          <CollaborationPanel trip={trip} busy={busy} onBusy={setBusy} refreshTrip={setTrip} />
+          <CollaborationPanel showCover trip={trip} busy={busy} onBusy={setBusy} refreshTrip={setTrip} />
         </section>}
         {(view === "planning" || view === "conflicts") && <TripPlanning trip={trip} onTrip={setTrip} view={view} />}
-        {view === "stages" && <TripStages trip={trip} onTrip={setTrip} />}
+        {view === "stages" && <>
+          {trip.destinations.length > 1 && new Set(trip.destinations.map(city => city.toLowerCase())).size === trip.destinations.length &&
+            <IntercityRoute trip={trip} onTrip={setTrip} />}
+          <TripStages trip={trip} onTrip={setTrip} />
+          <JourneyTransfers trip={trip} />
+        </>}
         {view === "budget" && <TripBudget trip={trip} />}
       </>}
       {city && <p className="library-credits"><PhotoCredit city={city} /></p>}

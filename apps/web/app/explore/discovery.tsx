@@ -5,6 +5,8 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { ArrowUpRight, Bookmark, Clock3, MapPin } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { AtlasLoading } from "../atlas-feedback";
+import { placePhoto } from "../place-photography";
 import { CoordinateMap } from "../coordinate-map";
 import { PhotoCredit } from "../public-shell";
 import { studioHref } from "../journey-routes";
@@ -63,6 +65,7 @@ export function Discovery({ initialPlace }: { initialPlace?: string }) {
   }), [catalog, search, city, category, onlySaved, saved]);
   const place = initialPlace ? catalog?.find(item => item.id === initialPlace) :
     results.find(item => item.id === selected) ?? results[0];
+  const photo = place && placePhoto(place.name);
   const currentCity = place ? cityOf(place) : undefined;
   const trip = trips.find(item => item.id === chosenTrip) ?? trips[0];
   const addHref = trip && place ? studioHref(trip.id) + "?place=" + encodeURIComponent(place.id) : null;
@@ -99,23 +102,24 @@ export function Discovery({ initialPlace }: { initialPlace?: string }) {
     </div>}
     {error && <p role="alert" className="message error">{error} <button className="button quiet"
       onClick={() => { setError(""); setAttempt(value => value + 1); }}>Retry</button></p>}
-    {!catalog ? <p role="status">Loading sample places…</p> : !place ? <p role="status">
+    {!catalog ? <AtlasLoading>Loading sample places…</AtlasLoading> : !place ? <p role="status">
       {initialPlace ? "This place is unavailable in the sample catalog." : onlySaved && !saved.length ? "Your shortlist is empty." : "No sample places match these filters."}
     </p> : <div className={"discovery-layout" + (initialPlace ? " place-page-layout" : "")}>
+      <div className="discovery-places">
       {!initialPlace && <div>
         <p className="run-scope" role="status">{results.length} sample {results.length === 1 ? "place" : "places"}</p>
         <ul className="discovery-list" aria-label="Place results">
           {results.map(item => <li key={item.id}>
             <button type="button" aria-pressed={place.id === item.id} onClick={() => setSelected(item.id)}>
-              <MapPin size={16} aria-hidden="true" /><span><strong>{item.name}</strong><small>{cityNames[cityOf(item)]} · {item.category}</small></span>
+              {placePhoto(item.name) ? <Image className="result-thumb" src={placePhoto(item.name)!.src} width={76} height={68} alt="" /> : <span className="result-symbol"><MapPin size={22} aria-hidden="true" /></span>}<span><strong>{item.name}</strong><small>{cityNames[cityOf(item)]} · {item.category}</small></span>
             </button>
           </li>)}
         </ul>
       </div>}
       <div className="discovery-detail atlas-panel">
         {initialPlace && currentCity && <figure className="place-city-photo">
-          <div><Image src={currentCity === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg"} alt="" fill sizes="(max-width: 720px) 100vw, 700px" /></div>
-          <figcaption>{cityNames[currentCity]} city view · <PhotoCredit city={currentCity} /></figcaption>
+          <div><Image src={photo?.src ?? (currentCity === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg")} alt="" fill sizes="(max-width: 720px) 100vw, 700px" /></div>
+          <figcaption>{photo ? <>{place.name} · <Link href="/photography">{photo.author} · {photo.license}</Link></> : <>{cityNames[currentCity]} city view · <PhotoCredit city={currentCity} /></>}</figcaption>
         </figure>}
         {initialPlace ? <h1>{place.name}</h1> : <h2>{place.name}</h2>}
         <p>{cityNames[cityOf(place)]} · {place.duration_minutes} min sample visit. Opening hours and travel times are unknown.</p>
@@ -136,8 +140,8 @@ export function Discovery({ initialPlace }: { initialPlace?: string }) {
           </select></label>
           <Link href={addHref} className="button primary">Add to trip</Link>
         </div> : <Link href="/plan" className="journey-text-link">Create a trip to add places</Link>}
-        {!initialPlace && <CoordinateMap key={cityOf(place)} activities={pins} selected={place.id} onSelect={setSelected} />}
-      </div>
+        </div></div>
+      {!initialPlace && <div className="discovery-map"><CoordinateMap key={cityOf(place)} activities={pins} selected={place.id} onSelect={setSelected} /></div>}
       {initialPlace && <div className="place-context">
         <CoordinateMap key={cityOf(place)} activities={pins} selected={place.id} onSelect={id => router.replace("/explore/" + id)} />
         <section className="atlas-panel" aria-label="More places in this destination">

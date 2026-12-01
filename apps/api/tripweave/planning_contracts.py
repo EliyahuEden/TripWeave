@@ -10,7 +10,7 @@ from .starter_contracts import StarterStage, StarterVariant
 
 RunState = Literal["queued", "running", "review", "complete", "needs_input", "cancelled", "stale", "failed"]
 ToolName = Literal[
-    "interpret_request", "model_dispatch", "load_trip_evidence", "lookup_places", "routing_evidence", "opening_evidence",
+    "load_run_context", "interpret_request", "model_dispatch", "load_trip_evidence", "lookup_places", "routing_evidence", "opening_evidence",
     "check_schedule", "repair_schedule", "compare_route", "build_schedule", "research_validation", "stage_proposal",
 ]
 
@@ -19,6 +19,7 @@ class PlanningRequest(Revision):
     prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
     day: date | None = None
     request_key: UUID | None = None
+    follow_up_to: UUID | None = None
     research: bool = False
 
 
@@ -38,6 +39,11 @@ class PlanningIntent(Payload):
         if self.action == "route" and self.day is None:
             raise ValueError("Route comparison requires one trip day.")
         return self
+
+
+class Continuation(BaseModel):
+    run_id: str
+    intent: PlanningIntent
 
 
 class ToolTrace(BaseModel):
@@ -91,6 +97,7 @@ class PlanningRunView(BaseModel):
     updated_at: datetime
     kind: Literal["command", "starter"] = "command"
     progress: list[StarterStage] = Field(default_factory=list)
+    follow_up_to: str | None = None
     interpreter: Literal["local-rules-v1", "openai-structured-v1", "provider-tool-v2"] = "local-rules-v1"
     output: PlanningOutput | None = None
     applied_revision: int | None = None

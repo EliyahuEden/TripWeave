@@ -6,6 +6,7 @@ import { dateLabel, request, type Activity, type PlanningEvidence } from "./type
 type Props = {
   url: string;
   day: string;
+  timezone: string;
   revision: number;
   activities: Activity[];
   editable: boolean;
@@ -13,7 +14,7 @@ type Props = {
   onChange: (path: string, method: "PUT" | "DELETE", data: object) => void;
 };
 
-export function PlanningEvidenceEditor({ url, day, revision, activities, editable, busy, onChange }: Props) {
+export function PlanningEvidenceEditor({ url, day, timezone, revision, activities, editable, busy, onChange }: Props) {
   const [selectedMode, setMode] = useState<"hours" | "transit">("transit");
   const mode = activities.length < 2 ? "hours" : selectedMode;
   const [first, setFirst] = useState("");
@@ -50,7 +51,7 @@ export function PlanningEvidenceEditor({ url, day, revision, activities, editabl
 
   return <div className="evidence-body">
     <p className="form-description">Estimates for {dateLabel(day, { weekday: "long", month: "short", day: "numeric" })}.
-      Use your own sources. Estimates expire after 30 days.</p>
+      Enter opening hours in {timezone}. Estimates expire after 30 days.</p>
     {error && <div><p className="message error" role="alert">{error}</p>
       <button type="button" className="button secondary" onClick={() => setRetry(retry + 1)}>Retry evidence</button></div>}
     {!evidence && !error && <p className="form-description" role="status">Loading estimates…</p>}

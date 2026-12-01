@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, Check, History, ListChecks } from "lucide-react";
+import { ArrowUpRight, Check, History, ListChecks, MessageSquare, NotebookPen } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { dayLong, ScheduleProposalDetails, ScheduleResult } from "./planning-review";
 import { ApiError, dateLabel, request, type PlanningRun, type ScheduleProposal, type Trip } from "./types";
@@ -19,6 +19,7 @@ const labels = {
   needs_input: "Needs clarification", cancelled: "Cancelled", stale: "Trip changed", failed: "Could not finish",
 };
 const toolNames = {
+  load_run_context: "Load the selected run’s planning intent",
   interpret_request: "Interpret request", load_trip_evidence: "Load trip and available evidence",
   check_schedule: "Check schedule", repair_schedule: "Repair and validate schedule", compare_route: "Compare and validate route",
   build_schedule: "Place unscheduled visits and validate", research_validation: "Check draft against external estimates",
@@ -38,6 +39,7 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
   const [runs, setRuns] = useState<PlanningRun[] | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [continuation, setContinuation] = useState<PlanningRun>();
   const [research, setResearch] = useState(false);
   const retry = useRef<{ payload: string; key: string } | null>(null);
   const [pending, setPending] = useState(false);
@@ -96,17 +98,25 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
 
   async function start(text: string, clearDraft: boolean) {
     if (!text.trim() || pending || busy || activeId) return;
+    if (clearDraft && continuation && continuation.revision !== trip.revision) {
+      setError("Remove the older context before submitting a new request.");
+      return;
+    }
     setPending(true);
     setError("");
     try {
-      const body = { prompt: text.trim(), day, revision: trip.revision, research };
+      const body = { prompt: text.trim(), day, revision: trip.revision, research,
+        ...(clearDraft && continuation ? { follow_up_to: continuation.id } : {}) };
       const payload = JSON.stringify(body);
       if (retry.current?.payload !== payload) retry.current = { payload, key: crypto.randomUUID() };
       const run = await request<PlanningRun>(path, "POST", { ...body, request_key: retry.current.key });
       retry.current = null;
       remember(run);
       setSelectedId(run.id);
-      if (clearDraft) setPrompt("");
+      if (clearDraft) {
+        setPrompt("");
+        setContinuation(undefined);
+      }
       setResearch(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not start the planning run.");
@@ -138,9 +148,14 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
     <div className="planning-layout">
       <div className="planning-entry">
         {editable ? <form className="planning-form" onSubmit={send}>
+          {continuation && <div className="planning-context">
+            <div><small>{continuation.revision === trip.revision ? "Continuing from" : "Older context"}</small>
+              <strong>{continuation.prompt}</strong></div>
+            <button type="button" className="button quiet" onClick={() => setContinuation(undefined)}>Remove context</button>
+          </div>}
           <label htmlFor="planning-prompt">What should TripWeave check or change?</label>
           <textarea id="planning-prompt" ref={input} maxLength={400} rows={3} value={prompt} required
-            onChange={event => setPrompt(event.target.value)} placeholder="Start with one request" />
+            onChange={event => setPrompt(event.target.value)} placeholder={continuation ? "Same for day 2" : "Start with one request"} />
           <div className="planning-examples">
             {["Build a relaxed plan", "Check the schedule", "Fix overlaps", "Compare route for this day"].map(example =>
               <button type="button" className="button secondary" key={example} onClick={() => fill(example)}>{example}</button>)}
@@ -172,16 +187,24 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
         </details>}
       </div>
       <div className="planning-output check-result">
-        {!selected ? <p className="form-description">{runs === null ? "Loading planning history…" : "Your planning results will appear here."}</p> : <>
+        {!selected ? <div className="planner-empty"><NotebookPen size={26} aria-hidden="true" /><h3>Planning results</h3><p>{runs === null ? (error ? "Planning history is unavailable." : "Loading planning history…") : "Run a request to review its checks and any proposed changes here."}</p></div> : <>
           <div className="run-heading">
-            <h3>{selected.prompt}</h3>
+            <div className="request-bubble"><small><MessageSquare size={14} aria-hidden="true" /> Your request</small><h3>{selected.prompt}</h3></div>
             <span role="status" data-state={selected.state}>{selected.reverted_revision ? "Undone" : selected.applied_revision ? <><Check size={14} /> Applied</> : labels[selected.state]}</span>
           </div>
-          {active(selected) && <p>{progressError ? "Progress is temporarily unavailable. Reconnecting…" :
+          {active(selected) && <p className="planner-progress">{progressError ? "Progress is temporarily unavailable. Reconnecting…" :
             selected.state === "queued" ? "Waiting for the planning worker." : "Reading the trip and checking its constraints."}</p>}
           {active(selected) && <button className="button quiet" type="button" disabled={pending || busy}
             onClick={() => void cancel(selected)}>Cancel run</button>}
+          {Boolean(output?.trace.length) && <div className="run-summary"><ListChecks size={16} aria-hidden="true" /><span>{output!.trace.length} recorded tool steps</span>{output!.trace.some(step => step.outcome === "unavailable") && <span>Some sources unavailable</span>}</div>}
           {output?.intent && <p className="run-scope">{output.intent.day ? dateLabel(output.intent.day, dayLong) : "Whole trip"}</p>}
+          {selected.follow_up_to && <p className="run-scope">Used intent from an earlier run.</p>}
+          {editable && ["complete", "review"].includes(selected.state) && selected.revision === trip.revision && output?.intent &&
+            <button type="button" className="button secondary" disabled={busy || pending || Boolean(activeId)} onClick={() => {
+              setContinuation(selected);
+              setResearch(false);
+              fill("");
+            }}>Continue this run</button>}
           {output?.message && <p>{output.message}</p>}
           {output?.check && <>
             {proposal && <p>Advisory check of the draft</p>}
@@ -226,7 +249,7 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
               {output.model_usage.model} · {output.model_usage.input_tokens} input tokens · {output.model_usage.output_tokens} output tokens
               {output.model_usage.estimated_usd && <> · Estimated USD {output.model_usage.estimated_usd}</>}
             </p>}
-            <ol>{output.trace.map(step => <li key={step.tool}>
+            <ol>{output.trace.map(step => <li key={step.tool} data-outcome={step.outcome}>
               <span>{toolNames[step.tool]} · {outcomes[step.outcome]}
                 {step.provider && <> · {step.provider === "google-maps-platform" ? "Google Maps Platform" : step.provider}</>}
                 {step.evidence_count != null && <> · {step.evidence_count} found</>}

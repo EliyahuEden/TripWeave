@@ -79,13 +79,13 @@ export function ItineraryVersions({ trip, onTrip }: { trip: Trip; onTrip: (trip:
       <div className="version-review" aria-busy={pending}>
         {selected ? <>
           <h3>Revision {selected.revision}</h3>
-          {!selected.timezone_matches && <p>This version used a different trip time zone.</p>}
+          {!selected.timezone_matches && <p>This version used a different time zone for an activity day.</p>}
           {changed ? <div className="version-diff">
             {added.length > 0 && <div><strong>Restored visits</strong><ul>{added.map(item =>
               <li key={item.id}><span>{item.place.name}</span><small>{scheduleLabel(item)}</small></li>)}</ul></div>}
-            {removed.length > 0 && <div><strong>Removed visits</strong><ul>{removed.map(item =>
+            {removed.length > 0 && <div className="removed-visits"><strong>Removed visits</strong><ul>{removed.map(item =>
               <li key={item.id}><span>{item.place.name}</span><small>{scheduleLabel(item)}</small></li>)}</ul></div>}
-            {moved.length > 0 && <div><strong>Changed visits</strong><ul>{moved.map(item => {
+            {moved.length > 0 && <div className="changed-visits"><strong>Changed visits</strong><ul>{moved.map(item => {
               const old = before.get(item.id)!;
               return <li key={item.id}>{item.place.name}
                 <small>Current · {scheduleLabel(old)} · Stop {old.position + 1}{old.locked ? " · Locked" : ""}</small>

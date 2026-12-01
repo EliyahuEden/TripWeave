@@ -198,3 +198,120 @@ test("signs in from the dedicated page and returns to account settings", async (
   await page.getByRole("button", { name: "Download profile" }).click();
   expect((await profile).suggestedFilename()).toBe("tripweave-profile.json");
 });
+
+
+test("reviews a sourced intercity order before saving it and assigning dates", async ({ page }) => {
+  expect((await page.request.post("/api/v1/auth/guest")).status()).toBe(201);
+  const initialOrder = ["Lisbon", "Porto", "Coimbra"];
+  const created = await page.request.post("/api/v1/trips", { data: {
+    name: "Portugal by rail", destinations: initialOrder, start_date: "2027-05-10",
+    end_date: "2027-05-15", timezone: "Europe/Lisbon",
+  } });
+  expect(created.status()).toBe(201);
+  const trip = await created.json() as Trip;
+  const base = "/api/v1/trips/" + trip.id;
+  await page.goto("/trips/" + trip.id + "/stages");
+  const route = page.getByRole("region", { name: "Intercity route comparison" });
+  await route.getByText("Add or update an estimate", { exact: true }).click();
+  async function save(from: string, to: string, minutes: string) {
+    await route.getByRole("combobox", { name: "From", exact: true }).selectOption(from);
+    await route.getByRole("combobox", { name: "To", exact: true }).selectOption(to);
+    await route.getByLabel("Travel time in minutes").fill(minutes);
+    await route.getByLabel("Estimate source").fill("Rail timetable test fixture");
+    await route.getByRole("button", { name: "Save estimate", exact: true }).click();
+    await expect(route.getByText("Travel estimates saved.")).toBeVisible();
+  }
+  await save("Lisbon", "Coimbra", "95");
+  await save("Coimbra", "Porto", "65");
+  await route.getByLabel("Keep first and last city").uncheck();
+  await route.getByRole("button", { name: "Compare city orders" }).click();
+  await expect(route.getByText("Total unknown", { exact: true })).toBeVisible();
+  await expect(route.getByText("2 hr 40 min estimated travel", { exact: true })).toBeVisible();
+  await route.getByRole("button", { name: "Use this order" }).click();
+  expect((await (await page.request.get(base)).json()).destinations).toEqual(initialOrder);
+  await route.getByRole("button", { name: "Confirm city order" }).click();
+  await expect(route.getByText(/City order saved/)).toBeVisible();
+  const ordered = ["Lisbon", "Coimbra", "Porto"];
+  expect((await (await page.request.get(base)).json()).destinations).toEqual(ordered);
+
+  await page.getByRole("button", { name: "Split days across destinations" }).click();
+  await page.getByRole("button", { name: "Save stages" }).click();
+  await expect(page.getByText("Journey stages saved.")).toBeVisible();
+  expect((await (await page.request.get(base)).json()).stages.map((stage: Trip["stages"][number]) => stage.destination)).toEqual(ordered);
+
+  const transfers = page.getByRole("region", { name: "Fixed transfers" });
+  await transfers.getByRole("link", { name: "Open commitments" }).click();
+  await page.getByText("Add a fixed commitment", { exact: true }).click();
+  await page.getByLabel("Commitment name").fill("Rail departure");
+  await page.getByRole("combobox", { name: "Departure city", exact: true }).selectOption("Coimbra");
+  await page.getByRole("combobox", { name: "Arrival city", exact: true }).selectOption("Porto");
+  await page.getByLabel("Start date", { exact: true }).fill("2027-05-14");
+  await page.getByLabel("End date", { exact: true }).fill("2027-05-14");
+  await page.getByLabel("Start time", { exact: true }).fill("09:30");
+  await page.getByLabel("End time", { exact: true }).fill("10:35");
+  await page.getByRole("button", { name: "Save commitment" }).click();
+  await expect(page.getByText("Coimbra to Porto / 65 min from entered times")).toBeVisible();
+  await page.getByRole("link", { name: "Route & stages", exact: true }).click();
+  await expect(transfers.getByText("Rail departure", { exact: true })).toBeVisible();
+  await expect(transfers.getByText(/65 min/)).toBeVisible();
+});
+
+
+test("shows the selected stage time zone in the studio and trip mode", async ({ page }) => {
+  const trip = await makeTrip(page);
+  await page.goto("/trips/" + trip.id + "/stages");
+  await page.getByRole("button", { name: "Add stage", exact: true }).click();
+  await page.getByLabel("Stage time zone").fill("Atlantic/Azores");
+  await page.getByRole("button", { name: "Save stages" }).click();
+  await expect(page.getByText("Journey stages saved.")).toBeVisible();
+  await page.getByRole("link", { name: "Open studio", exact: true }).click();
+  await expect(page.getByText("Times shown in Atlantic/Azores", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Day 2/ }).click();
+  await expect(page.getByText("Times shown in Europe/Lisbon", { exact: true })).toBeVisible();
+  await page.goto("/trips/" + trip.id + "/today?day=2027-05-10");
+  await expect(page.getByText(/Times shown in Atlantic\/Azores/)).toBeVisible();
+  await page.getByLabel("Day in trip").selectOption("2027-05-11");
+  await expect(page.getByText(/Times shown in Europe\/Lisbon/)).toBeVisible();
+});
+
+
+test("continues a selected planning run on another day", async ({ page }) => {
+  const trip = await makeTrip(page);
+  await page.goto("/trips/" + trip.id + "/planning");
+  const prompt = page.getByLabel("What should TripWeave check or change?");
+  await prompt.fill("Check the schedule for day 1");
+  await page.getByRole("button", { name: "Run planner" }).click();
+  await page.getByRole("button", { name: "Continue this run" }).click();
+  await expect(page.getByText("Continuing from", { exact: true })).toBeVisible();
+  await prompt.fill("Same for day 2");
+  await page.getByRole("button", { name: "Run planner" }).click();
+  await expect(page.getByText("Used intent from an earlier run.")).toBeVisible();
+  await expect(page.getByText("Partially verified", { exact: true })).toBeVisible();
+  await expect(page.getByText("Tuesday, May 11", { exact: true })).toBeVisible();
+});
+
+
+test("imports a CSV with a quoted place name through preview and approval", async ({ page }) => {
+  const trip = await makeTrip(page);
+  await page.goto("/trips/" + trip.id + "/studio");
+  await page.getByRole("button", { name: "Import visits" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import an itinerary" });
+  await dialog.getByLabel("Itinerary file").setInputFiles({
+    name: "visits.csv", mimeType: "text/csv",
+    buffer: Buffer.from('date,start_time,duration_minutes,place\n2027-05-10,13:00,45,"Market, West Hall"'),
+  });
+  await expect(dialog.getByRole("combobox", { name: "Row format" })).toHaveValue("csv");
+  const fits = await dialog.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    return [...element.querySelectorAll("input, select, textarea, code")].every(control => {
+      const rect = control.getBoundingClientRect();
+      return rect.left >= bounds.left && rect.right <= bounds.right;
+    });
+  });
+  expect(fits).toBe(true);
+  await dialog.getByRole("button", { name: "Preview import" }).click();
+  await expect(dialog.getByRole("list", { name: "Imported visits preview" })).toContainText("Market, West Hall");
+  expect((await (await page.request.get("/api/v1/trips/" + trip.id)).json()).activities).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Approve import" }).click();
+  await expect(dialog.getByText("Imported visits added.")).toBeVisible();
+});

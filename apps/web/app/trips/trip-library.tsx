@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowUpRight, CalendarDays, MapPin } from "lucide-react";
+import { ArrowUpRight, CalendarDays, Grid2X2, List, MapPin } from "lucide-react";
+import { AtlasLoading } from "../atlas-feedback";
 import { atlasCity } from "../atlas-shell";
 import { sampleHref, studioHref } from "../journey-routes";
 import { PhotoCredit } from "../public-shell";
@@ -14,6 +15,7 @@ export function TripLibrary() {
   const [trips, setTrips] = useState<TripSummary[]>([]);
   const [attempt, setAttempt] = useState(0);
   const [filter, setFilter] = useState("all");
+  const [layout, setLayout] = useState<"grid" | "list">("grid");
   const [sort, setSort] = useState("recent");
   useEffect(() => {
     let active = true;
@@ -28,7 +30,7 @@ export function TripLibrary() {
     return () => { active = false; };
   }, [attempt]);
 
-  if (state === "loading") return <p role="status" className="journey-intro">Loading your trips…</p>;
+  if (state === "loading") return <AtlasLoading>Loading your trips…</AtlasLoading>;
   if (state === "error") return <div className="library-state"><p role="alert">We couldn’t load your trips. Try again.</p>
     <button className="button secondary" onClick={() => { setState("loading"); setAttempt(value => value + 1); }}>Retry</button></div>;
   if (state === "sign-in" || !trips.length) return <div className="library-state">
@@ -52,12 +54,17 @@ export function TripLibrary() {
           <button type="button" className="button secondary" key={value} aria-pressed={filter === value}
             onClick={() => setFilter(value)}>{label}</button>)}
       </div>
-      <label>Sort by <select value={sort} onChange={event => setSort(event.target.value)}>
+      <div className="library-display"><label>Sort by <select value={sort} onChange={event => setSort(event.target.value)}>
         <option value="recent">Newest trip dates</option><option value="date">Trip date</option><option value="name">Trip name</option>
       </select></label>
+        <div className="atlas-segment" role="group" aria-label="Trip display">
+          <button aria-label="Grid view" aria-pressed={layout === "grid"} onClick={() => setLayout("grid")}><Grid2X2 size={17} /></button>
+          <button aria-label="List view" aria-pressed={layout === "list"} onClick={() => setLayout("list")}><List size={17} /></button>
+        </div>
+      </div>
     </div>
     {filtered.length === 0 && <p role="status">No trips match this filter.</p>}
-    <ul className="library-list">{filtered.map(trip => {
+    <ul className="library-list" data-layout={layout}>{filtered.map(trip => {
       const city = atlasCity(trip.destinations);
       const photo = city === "lisbon" ? "/lisbon.webp" : city === "chengdu" ? "/chengdu.jpg" : null;
       return <li key={trip.id}>

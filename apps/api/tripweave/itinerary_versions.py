@@ -41,7 +41,10 @@ def preview(db: Session, trip: Trip, version: int) -> tuple[VersionReview, Itine
     result = validate(candidate, plan.zone, **plan.options())
     return VersionReview(
         revision=row.revision, trip_revision=trip.revision, activities=activities,
-        result=result, timezone_matches=row.timezone == trip.timezone,
+        result=result, timezone_matches=all(
+            source.get("timezone", row.timezone) == plan.zone_for(item.day).key
+            for item, source in zip(activities, row.activities, strict=True) if item.start_time is not None
+        ),
     ), row
 
 
@@ -50,7 +53,7 @@ def restore(db: Session, trip: Trip, version: int, revision: int, actor_id: str)
         raise HTTPException(409, "Trip changed. Preview the version again.")
     review, row = preview(db, trip, version)
     if not review.timezone_matches:
-        raise HTTPException(409, "This version used a different trip time zone.")
+        raise HTTPException(409, "This version used a different time zone for an activity day.")
     if review.result.status == "infeasible":
         raise HTTPException(409, "This version conflicts with current trip constraints.")
     trips.bump(db, trip, revision, actor_id, "itinerary.version_restored")

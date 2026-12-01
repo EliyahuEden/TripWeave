@@ -11,9 +11,9 @@ from sqlalchemy.orm import Session
 
 from . import evidence, model_intent, proposals, provider_budget, starter, travel_research, trips
 from .feasibility import Fact, validate
-from .intent import HELP, interpret
+from .intent import HELP, interpret, interpret_followup
 from .models import PlanProposal, PlanningRun, Trip, TripDay, TripMember, User
-from .planning_contracts import PlanningOutput, PlanningRequest, PlanningRunView, ToolTrace
+from .planning_contracts import Continuation, PlanningIntent, PlanningOutput, PlanningRequest, PlanningRunView, ToolTrace
 from .provider_http import ProviderUnavailable
 from .starter_contracts import StarterBrief, StarterVariant
 
@@ -70,9 +70,10 @@ def _research(plan, scoped, places, provider, budget, mark, charge):
         matched_place = matched.get(stop.place_id)
         if matched_place is not None:
             place, match = matched_place
-            if place.timezone != plan.zone.key:
+            zone = plan.zone_for(stop.day)
+            if place.timezone != zone.key:
                 continue
-            fact = travel_research.opening_fact(match, stop.day, plan.zone)
+            fact = travel_research.opening_fact(match, stop.day, zone)
             if fact is not None:
                 key = (stop.place_id, stop.day)
                 found_openings.add(key)
@@ -93,13 +94,15 @@ def create(db: Session, trip: Trip, actor_id: str, data: PlanningRequest, *, kin
     # Serialize this account's admissions before checking its cross-trip allowance.
     db.execute(update(User).where(User.id == actor_id).values(email=User.email))
     key = str(data.request_key) if data.request_key else None
+    parent_id = str(data.follow_up_to) if data.follow_up_to else None
     if key:
         existing = db.scalar(select(PlanningRun).where(
             PlanningRun.trip_id == trip.id, PlanningRun.actor_id == actor_id, PlanningRun.request_key == key,
         ))
         if existing is not None:
-            if (existing.base_revision, existing.prompt, existing.day, existing.research, existing.kind) != (
-                data.revision, data.prompt, data.day, data.research, kind
+            previous_parent = (existing.continuation or {}).get("run_id")
+            if (existing.base_revision, existing.prompt, existing.day, existing.research, existing.kind, previous_parent) != (
+                data.revision, data.prompt, data.day, data.research, kind, parent_id
             ):
                 raise HTTPException(409, "This request key was already used for a different run.")
             db.commit()
@@ -111,6 +114,15 @@ def create(db: Session, trip: Trip, actor_id: str, data: PlanningRequest, *, kin
         raise HTTPException(422, "Save a Lisbon planning brief before generating drafts.")
     if data.day is not None:
         trips.require_day(db, trip.id, data.day)
+    continuation = None
+    if parent_id:
+        parent = get_owned(db, trip.id, actor_id, parent_id)
+        intent = (parent.output or {}).get("intent")
+        if kind != "command" or parent.kind != "command" or parent.state not in {"review", "complete"} or not intent:
+            raise HTTPException(422, "Choose a completed planning request to continue.")
+        if parent.base_revision != trip.revision:
+            raise HTTPException(409, "The selected request belongs to an older trip version. Start a new planning request.")
+        continuation = Continuation(run_id=parent.id, intent=PlanningIntent.model_validate(intent)).model_dump(mode="json")
     now = trips.now()
     recent = db.scalar(select(func.count()).select_from(PlanningRun).where(
         PlanningRun.actor_id == actor_id, PlanningRun.created_at > now - timedelta(minutes=10),
@@ -119,7 +131,7 @@ def create(db: Session, trip: Trip, actor_id: str, data: PlanningRequest, *, kin
         raise HTTPException(429, "Planning limit reached. Wait a few minutes before starting another run.")
     row = PlanningRun(trip_id=trip.id, actor_id=actor_id, base_revision=trip.revision, prompt=data.prompt,
                       day=data.day, request_key=key, research=data.research, kind=kind,
-                      state="queued", created_at=now, updated_at=now)
+                      state="queued", created_at=now, updated_at=now, continuation=continuation)
     db.add(row)
     try:
         db.commit()
@@ -161,6 +173,7 @@ def view(db: Session, row: PlanningRun) -> PlanningRunView:
         id=row.id, state=row.state, revision=row.base_revision, prompt=row.prompt, day=row.day,
         created_at=row.created_at.replace(tzinfo=UTC), updated_at=row.updated_at.replace(tzinfo=UTC),
         output=output, interpreter=interpreter, kind=row.kind, progress=row.progress or [],
+        follow_up_to=(row.continuation or {}).get("run_id"),
         applied_revision=proposal.applied_revision if proposal else None,
         reverted_revision=proposal.reverted_revision if proposal else None,
     )
@@ -290,7 +303,13 @@ def execute(engine: Engine, run_id: str, token: str):
                 return
             started = perf_counter()
             days = tuple(db.scalars(select(TripDay.date).where(TripDay.trip_id == trip.id).order_by(TripDay.date)))
-            parsed = interpret(run.prompt, days, run.day)
+            if run.continuation:
+                prior = Continuation.model_validate(run.continuation).intent
+                mark("load_run_context", started)
+                started = perf_counter()
+                parsed = interpret_followup(run.prompt, days, run.day, prior)
+            else:
+                parsed = interpret(run.prompt, days, run.day)
             model_usage = None
             mark("interpret_request", started, "ok" if parsed.intent else "needs_input")
             if parsed.intent is None and parsed.message == HELP and run.research and run.attempts == 1:

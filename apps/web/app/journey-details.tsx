@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { dateLabel, dateRange, request, type Commitment, type CommitmentCategory, type Trip } from "./types";
+import { dateLabel, dateRange, request, timezoneForDay, type Commitment, type CommitmentCategory, type Trip } from "./types";
 
 type Detail = { revision: number; items: Commitment[] };
 type Change = { revision: number; action: string; actor: string; recorded_at: string };
@@ -14,6 +14,8 @@ const commitmentCategories: Record<CommitmentCategory, string> = {
 const actions: Record<string, string> = {
   "trip.created": "Created the trip", "sample.created": "Copied a sample trip",
   "itinerary.version_restored": "Restored an itinerary revision",
+  "trip.intercity_evidence_updated": "Updated intercity estimates",
+  "trip.intercity_order_applied": "Changed the city order",
   "trip.stages_updated": "Updated destination stages",
   "trip.updated": "Changed trip details", "trip.archived": "Archived the trip", "trip.restored": "Restored the trip",
   "activity.created": "Added an activity", "activity.updated": "Edited an activity", "activity.moved": "Moved an activity",
@@ -72,6 +74,7 @@ export function JourneyDetails({ trip, editable, onTrip, onBusy, view }: {
     void perform(async () => {
       const added = await request<Commitment & { revision: number }>(base + "/commitments", "POST", {
         revision: trip.revision, title: data.get("title"), kind, category: category || null,
+        departure_city: data.get("departure-city") || null, arrival_city: data.get("arrival-city") || null,
         location: data.get("location"), notes: data.get("notes"), start: endpoint("start"), end: endpoint("end"),
       });
       onTrip({ ...trip, revision: added.revision });
@@ -81,7 +84,7 @@ export function JourneyDetails({ trip, editable, onTrip, onBusy, view }: {
     });
   }
 
-  return <div className="access-panel journey-details">
+  return <div className="access-panel journey-details" data-section={view}>
     {!view && <section aria-labelledby="journey-details-overview">
       <h3 id="journey-details-overview">{trip.name}</h3>
       <p>{trip.destinations.join(" · ")} · {dateRange(trip)}</p>
@@ -102,6 +105,7 @@ export function JourneyDetails({ trip, editable, onTrip, onBusy, view }: {
       <ul className="access-list">
         {detail?.items.filter(item => !filter || (item.category ?? "uncategorized") === filter).map(item => <li key={item.id}>
           <div><strong>{item.title}</strong><small>{item.category ? commitmentCategories[item.category] : item.kind === "transfer" ? "Transfer" : "Reservation"} · User-entered</small>
+            {item.departure_city && item.arrival_city && <small>{item.departure_city} to {item.arrival_city} / {item.duration_minutes} min from entered times</small>}
             <small>Start · {commitmentLabel(item.start)}</small><small>End · {commitmentLabel(item.end)}</small>
             {item.location && <small>Location · {item.location}</small>}
             {item.notes && <small className="trip-note">{item.notes}</small>}</div>
@@ -130,6 +134,17 @@ export function JourneyDetails({ trip, editable, onTrip, onBusy, view }: {
               ["lodging", "dining", "activity", "other"] as const).map(key => <option key={key} value={key}>{commitmentCategories[key]}</option>)}
           </select></label>
         </div>
+        {kind === "transfer" && new Set(trip.destinations).size > 1 && <fieldset>
+          <legend>Journey cities (optional)</legend>
+          <div className="form-pair">
+            <label>Departure city<select name="departure-city">
+              <option value="">Choose a city</option>{[...new Set(trip.destinations)].map(city => <option key={city}>{city}</option>)}
+            </select></label>
+            <label>Arrival city<select name="arrival-city">
+              <option value="">Choose a city</option>{[...new Set(trip.destinations)].map(city => <option key={city}>{city}</option>)}
+            </select></label>
+          </div>
+        </fieldset>}
         <label>Location or station<input name="location" maxLength={180} /></label>
         <label>Commitment notes<textarea name="notes" maxLength={400} rows={2} /></label>
         {category === "lodging" && <p>Enter the check-in time window so your overnight stay leaves room for daytime activities.</p>}
@@ -139,7 +154,7 @@ export function JourneyDetails({ trip, editable, onTrip, onBusy, view }: {
             <label>{endpoint === "start" ? "Start date" : "End date"}<input name={endpoint + "-date"} type="date" defaultValue={trip.start_date} required /></label>
             <label>{endpoint === "start" ? "Start time" : "End time"}<input name={endpoint + "-time"} type="time" required /></label>
           </div>
-          <label>{endpoint === "start" ? "Start timezone" : "End timezone"}<input name={endpoint + "-zone"} defaultValue={trip.timezone} required /></label>
+          <label>{endpoint === "start" ? "Start timezone" : "End timezone"}<input name={endpoint + "-zone"} defaultValue={timezoneForDay(trip, trip.start_date)} required /></label>
         </fieldset>)}
         <button className="button primary" disabled={pending}>Save commitment</button>
       </form>

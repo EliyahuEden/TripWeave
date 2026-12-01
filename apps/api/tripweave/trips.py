@@ -1,10 +1,12 @@
 from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from .catalog import sample_trip
+from .feasibility import unique_instant
 from .models import Activity, AuditEvent, Destination, HoursEstimate, ItineraryVersion, Place, TransitEstimate, Trip, TripDay, TripMember
 from .schemas import ActivityView, PlaceView, TripInput, TripStage, TripSummary, TripView
 
@@ -49,6 +51,7 @@ def detail(db: Session, trip: Trip, role: str) -> TripView:
         .where(Activity.trip_id == trip.id).order_by(Activity.day, Activity.position, Activity.id)
     ).all()
     checked_at = now()
+    zones = stage_zones(trip.stages)
     activities = [
         ActivityView(
             id=activity.id, day=activity.day, position=activity.position, notes=activity.notes,
@@ -57,7 +60,7 @@ def detail(db: Session, trip: Trip, role: str) -> TripView:
                             longitude=place.longitude, source=place.source,
                             recorded_at=place.recorded_at.replace(tzinfo=UTC).isoformat(),
                             hours_status="unknown" if hours is None else
-                            "estimated" if hours.expires_at > checked_at and hours.timezone == trip.timezone else "stale"),
+                            "estimated" if hours.expires_at > checked_at and hours.timezone == zones.get(activity.day, trip.timezone) else "stale"),
         )
         for activity, place, hours in rows
     ]
@@ -73,7 +76,14 @@ def detail(db: Session, trip: Trip, role: str) -> TripView:
             status = "estimated" if fresh == len(active_legs) else "partially_estimated"
         elif durations:
             status = "stale"
-    return TripView(**summary(db, trip, role).model_dump(), activities=activities, travel_time_status=status, stages=trip.stages or [])
+    starts = {}
+    for activity in activities:
+        if activity.start_time is not None:
+            local_zone = ZoneInfo(zones.get(activity.day, trip.timezone))
+            if (instant := unique_instant(activity.day, activity.start_time, local_zone)) is not None:
+                starts[activity.id] = instant
+    return TripView(**summary(db, trip, role).model_dump(), activities=activities, travel_time_status=status,
+                    stages=trip.stages or [], activity_starts=starts)
 
 
 def validate_stages(stages: list[TripStage], start: date, end: date, destinations: list[str]) -> list[TripStage]:
@@ -84,6 +94,26 @@ def validate_stages(stages: list[TripStage], start: date, end: date, destination
     if any(first.end_date >= second.start_date for first, second in zip(ordered, ordered[1:])):
         raise HTTPException(422, "Journey stages cannot overlap on the same day.")
     return ordered
+
+
+def stage_zones(stages: list[dict] | None) -> dict[date, str]:
+    zones = {}
+    for entry in stages or []:
+        if not entry.get("timezone"):
+            continue
+        start, end = date.fromisoformat(entry["start_date"]), date.fromisoformat(entry["end_date"])
+        for offset in range((end - start).days + 1):
+            zones[start + timedelta(days=offset)] = entry["timezone"]
+    return zones
+
+
+def protect_activity_times(db: Session, trip: Trip, new_default: str, new_zones: dict[date, str]):
+    current = stage_zones(trip.stages)
+    timed_days = db.scalars(select(Activity.day).where(
+        Activity.trip_id == trip.id, Activity.start_time.is_not(None),
+    ).distinct())
+    if any(current.get(day, trip.timezone) != new_zones.get(day, new_default) for day in timed_days):
+        raise HTTPException(409, "Clear the affected activity start times before changing their time zone.")
 
 
 def protected_days(trip: Trip) -> frozenset[date]:
@@ -105,9 +135,13 @@ def update_calendar(db: Session, trip: Trip, data: TripInput):
             raise HTTPException(409, "Move activities within the new dates before shortening this trip.")
         db.execute(delete(TripDay).where(TripDay.trip_id == trip.id, TripDay.date.in_(removed)))
     db.add_all(TripDay(trip_id=trip.id, date=day) for day in dates - existing)
+    replace_destinations(db, trip, data.destinations)
+
+
+def replace_destinations(db: Session, trip: Trip, destinations: list[str]):
     db.execute(delete(Destination).where(Destination.trip_id == trip.id))
     db.add_all(Destination(trip_id=trip.id, position=index, name=name)
-               for index, name in enumerate(data.destinations))
+               for index, name in enumerate(destinations))
 
 
 def record(db: Session, trip: Trip, user_id: str, action: str):
@@ -138,6 +172,7 @@ def save_checkpoint(db: Session, trip: Trip, revision: int):
     rows = db.execute(select(Activity, Place).join(Place, Place.id == Activity.place_id)
                       .where(Activity.trip_id == trip.id).order_by(Activity.day, Activity.position, Activity.id)).all()
     activities = []
+    zones = stage_zones(trip.stages)
     for activity, place in rows:
         view = ActivityView(
             id=activity.id, day=activity.day, position=activity.position, notes=activity.notes,
@@ -145,7 +180,8 @@ def save_checkpoint(db: Session, trip: Trip, revision: int):
             place=PlaceView(name=place.name, category=place.category, latitude=place.latitude, longitude=place.longitude,
                             source=place.source, recorded_at=place.recorded_at.replace(tzinfo=UTC).isoformat()),
         )
-        activities.append({"activity": view.model_dump(mode="json"), "place_id": place.id})
+        activities.append({"activity": view.model_dump(mode="json"), "place_id": place.id,
+                           "timezone": zones.get(activity.day, trip.timezone)})
     db.add(ItineraryVersion(trip_id=trip.id, revision=revision, timezone=trip.timezone, activities=activities))
     cutoff = db.scalar(select(ItineraryVersion.revision).where(ItineraryVersion.trip_id == trip.id)
                        .order_by(ItineraryVersion.revision.desc()).offset(24).limit(1))

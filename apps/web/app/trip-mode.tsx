@@ -1,11 +1,13 @@
 "use client";
 
+import Image from "next/image";
+import { placePhoto } from "./place-photography";
 import Link from "next/link";
-import { Download, LockKeyhole, Navigation } from "lucide-react";
+import { CalendarDays, Clock3, Download, LockKeyhole, Navigation } from "lucide-react";
 import { useEffect, useState } from "react";
 import { TripForecast } from "./trip-forecast";
 import { commitmentLabel } from "./journey-details";
-import { dateLabel, request, tripDays, type Commitment, type Trip } from "./types";
+import { dateLabel, request, timezoneForDay, tripDays, type Commitment, type Trip } from "./types";
 
 const longDay = { weekday: "long", month: "long", day: "numeric" } as const;
 
@@ -28,9 +30,9 @@ function snapshot(trip: Trip, commitments: Commitment[]) {
   offline.head.prepend(charset, viewport);
   append(offline.body, "h1", trip.name);
   append(offline.body, "p", "Saved " + new Date().toISOString() + " · Trip revision " + trip.revision + ". Check the live itinerary for changes.");
-  append(offline.body, "p", "Offline itinerary · Times shown in " + trip.timezone);
+  append(offline.body, "p", "Offline itinerary");
   for (const day of tripDays(trip)) {
-    append(offline.body, "h2", dateLabel(day, longDay));
+    append(offline.body, "h2", dateLabel(day, longDay) + " · " + timezoneForDay(trip, day));
     const rows = trip.activities.filter(row => row.day === day);
     if (!rows.length) {
       append(offline.body, "p", "No activities planned.");
@@ -40,6 +42,7 @@ function snapshot(trip: Trip, commitments: Commitment[]) {
     offline.body.append(list);
     for (const row of rows) {
       const item = append(list, "li", `${row.start_time?.slice(0, 5) ?? "Any time"} · ${row.place.name}`);
+      if (row.start_time && !trip.activity_starts[row.id]) append(item, "p", "Check local start time");
       if (row.locked) append(item, "p", "Locked commitment");
       if (row.notes) append(item, "p", row.notes);
     }
@@ -50,6 +53,7 @@ function snapshot(trip: Trip, commitments: Commitment[]) {
     offline.body.append(list);
     for (const item of commitments) {
       const entry = append(list, "li", item.title + " · " + commitmentLabel(item.start) + " to " + commitmentLabel(item.end));
+      if (item.departure_city && item.arrival_city) append(entry, "p", item.departure_city + " to " + item.arrival_city);
       if (item.location) append(entry, "p", item.location);
       if (item.notes) append(entry, "p", item.notes);
     }
@@ -62,8 +66,22 @@ function snapshot(trip: Trip, commitments: Commitment[]) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function TripMode({ trip, selectedDay, standalone = false }: { trip: Trip; selectedDay: string; standalone?: boolean }) {
-  const [viewDay, setViewDay] = useState<string>();
+function localDate(now: Date, timeZone: string) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    }).formatToParts(now);
+    return ["year", "month", "day"].map(type => parts.find(part => part.type === type)?.value).join("-");
+  } catch (cause) {
+    if (cause instanceof RangeError) return null;
+    throw cause;
+  }
+}
+
+export function TripMode({ trip, selectedDay, standalone = false, initialDay }: {
+  trip: Trip; selectedDay: string; standalone?: boolean; initialDay?: string;
+}) {
+  const [viewDay, setViewDay] = useState(initialDay);
   const [commitments, setCommitments] = useState<Commitment[]>([]);
   const [commitmentStatus, setCommitmentStatus] = useState<"loading" | "ready" | "unavailable">("loading");
   useEffect(() => {
@@ -78,37 +96,43 @@ export function TripMode({ trip, selectedDay, standalone = false }: { trip: Trip
     const timer = window.setInterval(() => setNow(new Date()), 60000);
     return () => window.clearInterval(timer);
   }, []);
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: trip.timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit",
-    minute: "2-digit", hourCycle: "h23",
-  }).formatToParts(now);
-  const value = (part: string) => parts.find(item => item.type === part)?.value ?? "";
-  const date = `${value("year")}-${value("month")}-${value("day")}`;
-  const clock = `${value("hour")}:${value("minute")}`;
   const dates = tripDays(trip);
-  const tripIsNow = date >= trip.start_date && date <= trip.end_date;
-  const day = viewDay && dates.includes(viewDay) ? viewDay : tripIsNow ? date : selectedDay;
-  const today = day === date;
+  const dateInZone = new Map<string, string | null>();
+  const activeDates = dates.filter(day => {
+    const zone = timezoneForDay(trip, day);
+    if (!dateInZone.has(zone)) dateInZone.set(zone, localDate(now, zone));
+    return dateInZone.get(zone) === day;
+  });
+  const day = viewDay && dates.includes(viewDay) ? viewDay :
+    activeDates.includes(selectedDay) ? selectedDay : activeDates[0] ?? selectedDay;
+  const today = activeDates.includes(day);
   const rows = trip.activities.filter(row => row.day === day);
-  const next = rows.filter(row => row.start_time && (!today || row.start_time.slice(0, 5) >= clock))
-    .sort((a, b) => (a.start_time ?? "").localeCompare(b.start_time ?? ""))[0];
+  const nowMinute = Math.floor(now.getTime() / 60000) * 60000;
+  const next = rows.filter(row => {
+    const instant = trip.activity_starts[row.id];
+    return instant && (!today || Date.parse(instant) >= nowMinute);
+  }).sort((a, b) => trip.activity_starts[a.id].localeCompare(trip.activity_starts[b.id]))[0];
+  const fixed = commitments.filter(item => item.active_days.includes(day));
   const place = next?.place;
   const stage = trip.stages.find(entry => entry.start_date <= day && day <= entry.end_date);
+  const photo = place?.source === "sample" && placePhoto(place.name);
   return <div className="access-panel trip-day-panel">
     <div className="trip-day-controls">
+      <p className="local-clock"><Clock3 size={16} aria-hidden="true" /><span>Local time<strong>{dateInZone.get(timezoneForDay(trip, day)) ? new Intl.DateTimeFormat(undefined, { timeZone: timezoneForDay(trip, day), hour: "2-digit", minute: "2-digit" }).format(now) : "Unavailable"}</strong></span></p>
       <label>Day in trip<select value={day} onChange={event => setViewDay(event.target.value)}>
-        {dates.map(value => <option key={value} value={value}>{dateLabel(value, longDay)}{value === date ? " (today)" : ""}</option>)}
+        {dates.map(value => <option key={value} value={value}>{dateLabel(value, longDay)}{activeDates.includes(value) ? " (today)" : ""}</option>)}
       </select></label>
       {!standalone && <Link className="button secondary" href={`/trips/${trip.id}/today?day=${day}`}>Open full trip mode</Link>}
     </div>
-    <section>
+    <section id={standalone ? "travel-day" : undefined}>
       <h3>{today ? "Today · " : ""}{dateLabel(day, longDay)}</h3>
       <p>{stage && stage.destination + " / "}{stage?.kind === "travel" ? "Travel day / " :
-        stage?.kind === "rest" ? "Rest day / " : ""}Times shown in {trip.timezone}</p>
+        stage?.kind === "rest" ? "Rest day / " : ""}Times shown in {timezoneForDay(trip, day)}</p>
       <TripForecast key={trip.id + day} tripId={trip.id} day={day} />
-      {next ? <div className="created-link">
+      {next ? <div className="created-link next-stop-card">
         <h3>{today ? "Next scheduled stop" : "First scheduled stop"}</h3>
-        <p><strong>{next.start_time?.slice(0, 5)} · {next.place.name}</strong> · {next.duration_minutes} min</p>
+        {standalone && photo && <Image className="next-stop-image" src={photo.src} alt="" width={640} height={150} />}
+        <div className="next-stop-heading"><time>{next.start_time?.slice(0, 5)}</time><div><strong>{next.place.name}</strong><small>{next.duration_minutes} min{next.locked ? " · Locked" : ""}</small></div></div>
         {next.notes && <p className="trip-note">{next.notes}</p>}
         {place && place.latitude !== null && place.longitude !== null && <a className="button quiet"
           href={`https://www.openstreetmap.org/?mlat=${place.latitude}&mlon=${place.longitude}#map=17/${place.latitude}/${place.longitude}`}
@@ -116,27 +140,30 @@ export function TripMode({ trip, selectedDay, standalone = false }: { trip: Trip
       </div> : <p>{rows.length ? "There are no upcoming scheduled stops." : "There are no activities planned for this day."}</p>}
       {!!rows.length && <ul className="access-list">{rows.map(row => <li key={row.id}>
         <span>{row.start_time?.slice(0, 5) ?? "Any time"} · {row.place.name}
+          {row.start_time && !trip.activity_starts[row.id] && <small>Check local start time</small>}
           {row.locked && <small><LockKeyhole size={13} aria-hidden="true" /> Locked commitment</small>}
           {row.notes && <small className="trip-note">{row.notes}</small>}
         </span>
       </li>)}</ul>}
     </section>
-    <section>
+    <section id={standalone ? "travel-commitments" : undefined}>
       <h3>Fixed commitments</h3>
       {commitmentStatus === "loading" && <p role="status">Loading commitments…</p>}
       {commitmentStatus === "unavailable" && <p>Commitments could not be loaded.</p>}
-      {commitmentStatus === "ready" && !commitments.some(item => item.trip_day <= day && item.through_day >= day) &&
+      {commitmentStatus === "ready" && fixed.length === 0 &&
         <p>No fixed commitments for this day.</p>}
-      <ul className="access-list">{commitments.filter(item => item.trip_day <= day && item.through_day >= day).map(item =>
+      <ul className="access-list">{fixed.map(item =>
         <li key={item.id}><span><strong>{item.title}</strong><small>{commitmentLabel(item.start)} to {commitmentLabel(item.end)}</small>
+          {item.departure_city && item.arrival_city && <small>{item.departure_city} to {item.arrival_city}</small>}
           {item.location && <small>{item.location}</small>}{item.notes && <small className="trip-note">{item.notes}</small>}</span></li>)}</ul>
     </section>
-    <section>
+    <section id={standalone ? "travel-offline" : undefined}>
       <h3>Offline itinerary</h3>
       <p>Save a private copy with all days, your activity notes, and any loaded commitments. It opens in a browser without internet access.</p>
       <button type="button" className="button secondary" disabled={commitmentStatus === "loading"} onClick={() => snapshot(trip, commitments)}>
         <Download size={16} /> Download itinerary
       </button>
     </section>
+    {standalone && <nav className="travel-dock" aria-label="Day of travel"><a href="#travel-day"><CalendarDays size={17} /> Day plan</a><a href="#travel-commitments"><LockKeyhole size={16} /> Commitments</a><a href="#travel-offline"><Download size={16} /> Offline</a></nav>}
   </div>;
 }

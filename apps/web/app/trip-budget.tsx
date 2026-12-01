@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { CirclePlus, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { dateLabel, request, type Trip } from "./types";
@@ -167,6 +168,10 @@ export function TripBudget({ trip }: { trip: Trip }) {
         {budget.expenses.length >= 200 && <p>200 expenses recorded. Remove an expense before adding another.</p>}
       </section>
     </div>
+    {trip.stages.length > 0 && <section className="atlas-panel budget-route" aria-label="Trip stages"><h2>Trip stages</h2>
+      <ol>{trip.stages.map(stage => <li key={stage.start_date}><Link href={"/trips/" + trip.id + "/stages"}>
+        <strong>{stage.destination}</strong><small>{dateLabel(stage.start_date, { month: "short", day: "numeric" })} – {dateLabel(stage.end_date, { month: "short", day: "numeric" })}</small>
+      </Link></li>)}</ol></section>}
     {failure && <div className="atlas-feedback"><p role="alert" className="message error">{failure}</p>
       <button className="button secondary" onClick={refresh}>Reload budget</button></div>}
     {notice && <p className="message" role="status">{notice}</p>}

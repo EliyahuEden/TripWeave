@@ -7,7 +7,9 @@ import {
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AtlasRail } from "./atlas-shell";
+import { placePhoto } from "./place-photography";
+import { AtlasLoading } from "./atlas-feedback";
+import { AtlasRail, atlasCity } from "./atlas-shell";
 import { PhotoCredit } from "./public-shell";
 import { sampleHref, studioHref, studioTarget, tripReturn } from "./journey-routes";
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
@@ -19,9 +21,10 @@ import { PlanningEvidenceEditor } from "./planning-evidence";
 import { dayLong, ScheduleProposalDetails, ScheduleResult } from "./planning-review";
 import { JourneyDetails } from "./journey-details";
 import { ItineraryImport } from "./itinerary-import";
+import { supportsStarter } from "./trip-alternatives";
 import { StarterWorkspace } from "./starter-workspace";
 import { PlanningWorkspace } from "./planning-workspace";
-import { ApiError, dateLabel, dateRange, request, tripDays, type Activity, type ActivityDetails,
+import { ApiError, dateLabel, dateRange, request, timezoneForDay, tripDays, type Activity, type ActivityDetails,
   type Feasibility, type Identity, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
 type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "trip-mode" | null;
@@ -357,12 +360,10 @@ export default function Studio() {
   const focused = activities.find(activity => activity.id === selected);
   const editable = Boolean(trip && trip.role !== "viewer" && !trip.archived);
   const preview = trip?.id === "sample" || trip?.id === "sample-lisbon";
-  const photoCity = trip?.sample && trip.destinations.includes("Chengdu, China") ? "chengdu" :
-    trip?.sample && trip.destinations.includes("Lisbon, Portugal") ? "lisbon" : null;
+  const photoCity = trip ? atlasCity(trip.destinations) : null;
   const timelineEditable = editable && !timelinePreview;
   const canEdit = timelineEditable && !busy;
-  const starterAvailable = Boolean(trip && !preview && editable && trip.timezone === "Europe/Lisbon" &&
-    trip.destinations.length === 1 && ["lisbon", "lisbon, portugal"].includes(trip.destinations[0].toLowerCase()));
+  const starterAvailable = trip && !preview && supportsStarter(trip);
 
   return <>
     <a href="#itinerary" className="skip-link">Skip to itinerary</a>
@@ -371,7 +372,7 @@ export default function Studio() {
       canManage={trip?.role !== "viewer"} isOwner={trip?.role === "owner"} />
     <div className="atlas-body">
     <header className="site-header">
-      <div className="shell topbar">
+      <div className="shell topbar"><span className="studio-masthead"><CalendarDays size={17} /> Itinerary studio</span>
         <a className="brand" href="/" aria-label="TripWeave home"><span><Route size={21} /></span>TripWeave</a>
         <div className="top-actions">
           <details className="trip-picker" ref={picker}>
@@ -399,7 +400,7 @@ export default function Studio() {
     </header>
 
     <main className="shell workspace" id="itinerary" aria-busy={loading}>
-      {loading && <p className="message" role="status">Loading your planning studio…</p>}
+      {loading && <AtlasLoading>Loading your planning studio…</AtlasLoading>}
       {!loading && unavailable && <section className="route-state" aria-labelledby="trip-unavailable">
         <h1 id="trip-unavailable">{unavailable === "sign-in" ? "Sign in to open this trip" : "This trip is unavailable"}</h1>
         <p>{unavailable === "sign-in" ? "Use the account with access to this itinerary." : "The link may be out of date, or your account may no longer have access."}</p>
@@ -412,14 +413,13 @@ export default function Studio() {
       {!loading && !trip && !unavailable && <><p role="alert" className="message error">{error}</p><button className="button secondary" onClick={() => void boot()}>Retry</button></>}
       {trip && <>
         <div className="workbench-line">
-          <span><Compass size={16} /> Planning studio</span>
+          <span><Compass size={16} /> {trip.destinations.join(" · ")}</span>
           <span role="status">{notice ? <><Check size={15} /> {notice}</> :
             preview ? "Sample itinerary" : trip.archived ? "Archived trip" : <><span className="status-dot" /> {trip.role === "viewer" ? "Viewer access" : trip.role === "editor" ? "Editor access" : "Saved"}</>}</span>
         </div>
         <section className={`trip-banner ${photoCity ? "photo-banner" : ""}`} aria-labelledby="trip-title">
           {photoCity && <Image src={photoCity === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg"} alt="" fill preload sizes="(max-width: 740px) 100vw, 1140px" className="destination-photo" />}
           <div className="banner-content">
-            <span className="destination"><MapPin size={16} /> {trip.destinations.join(" · ")}</span>
             <h1 id="trip-title">{trip.name}</h1>
             <div className="trip-meta">
               <span><CalendarDays size={16} /> {dateRange(trip)}</span>
@@ -473,6 +473,7 @@ export default function Studio() {
             {activities.length ? <ol className="timeline">
               {activities.map(activity => {
                 const Icon = icons[activity.place.category];
+                const photo = activity.place.source === "sample" && placePhoto(activity.place.name);
                 const active = selected === activity.id;
                 return <li key={activity.id} data-active={active}
                   onDragOver={event => { if (canEdit && dragId.current) event.preventDefault(); }}
@@ -482,7 +483,7 @@ export default function Studio() {
                     <span className="activity-number">{activity.position + 1}</span>
                     <button type="button" className="activity-select" aria-expanded={active}
                       onClick={() => selectStop(active ? null : activity.id)}>
-                      <span className="category-icon" data-category={activity.place.category}><Icon size={18} /></span>
+                      {photo ? <Image className="stop-thumb" src={photo.src} alt="" width={52} height={52} /> : <span className="category-icon" data-category={activity.place.category}><Icon size={18} /></span>}
                       <span className="activity-label"><strong>{activity.place.name}</strong>
                         <small>{activity.place.category} <span>·</span> {activity.duration_minutes} min {activity.locked && <LockKeyhole size={12} aria-label="Locked start" />}</small>
                       </span>
@@ -499,6 +500,8 @@ export default function Studio() {
                   </div>
                   {active && <div className="activity-detail">
                     {activity.notes && <p>{activity.notes}</p>}
+                    {!preview && !timelinePreview && activity.start_time && !trip.activity_starts[activity.id] &&
+                      <p>Check local start time before traveling.</p>}
                     <small>{activity.place.source === "sample" ? "Sample place" : "Manual entry"}{activity.place.hours_status === "estimated" ? " · Estimated hours" :
                       activity.place.hours_status === "stale" ? " · Hours estimate is stale" : " · Opening hours unknown"}</small>
                     {timelineEditable && <div className="activity-actions">
@@ -527,11 +530,13 @@ export default function Studio() {
           <aside className="stop-inspector atlas-panel" aria-label="Activity details">
             <h2>Activity details</h2>
             {focused ? <>
+              {focused.place.source === "sample" && placePhoto(focused.place.name) && <Image className="inspector-photo" src={placePhoto(focused.place.name)!.src} alt="" width={320} height={150} />}
               <strong>{focused.place.name}</strong>
               <dl><div><dt>Start</dt><dd>{focused.start_time?.slice(0, 5) ?? "Any time"}</dd></div>
                 <div><dt>Duration</dt><dd>{focused.duration_minutes} min</dd></div>
                 <div><dt>Hours</dt><dd>{focused.place.hours_status === "estimated" ? "Estimated" :
                   focused.place.hours_status === "stale" ? "Stale estimate" : "Unknown"}</dd></div></dl>
+              {timelineEditable && <button type="button" className="button secondary" disabled={busy} onClick={() => open("activity", focused)}><Pencil size={14} /> Edit stop</button>}
               {focused.locked && <p><LockKeyhole size={14} /> Locked start</p>}
             </> : <p>Select a stop on the timeline or map.</p>}
             {!preview && <Link className="button secondary" href={"/trips/" + trip.id + "/planning"}><Compass size={15} /> Ask the planner</Link>}
@@ -598,14 +603,14 @@ export default function Studio() {
             </div>
           </div>}
           {showEvidence && <PlanningEvidenceEditor key={trip.id + day}
-            url={"/trips/" + trip.id + "/evidence/" + day} day={day} activities={activities}
+            url={"/trips/" + trip.id + "/evidence/" + day} day={day} timezone={timezoneForDay(trip, day)} activities={activities}
             revision={trip.revision} editable={editable} busy={busy} onChange={(path, method, values) => void run(async () => {
               sync(await request<Trip>("/trips/" + trip.id + "/evidence/" + day + path, method, { ...values, revision: trip.revision }));
               setNotice(method === "PUT" ? "Estimate saved" : "Estimate removed");
             }, true, setPlanningError)} />}
         </section>}
         <footer className="studio-footer">
-          <span><Clock3 size={14} /> Times shown in {trip.timezone}</span>
+          <span><Clock3 size={14} /> Times shown in {timezoneForDay(trip, day)}</span>
           {photoCity && <small><PhotoCredit city={photoCity} /></small>}
         </footer>
       </>}

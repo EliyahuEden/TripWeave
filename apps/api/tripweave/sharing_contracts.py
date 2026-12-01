@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 from .schemas import Category, Payload, Revision
 
@@ -80,6 +80,7 @@ class PublicStop(BaseModel):
     category: Category
     duration_minutes: int
     start_time: time | None
+    unresolved_start: bool = False
 
 
 class PublicItinerary(SharedView):
@@ -89,3 +90,4 @@ class PublicItinerary(SharedView):
     end_date: date
     timezone: str
     activities: list[PublicStop]
+    day_timezones: dict[date, str] = Field(default_factory=dict)

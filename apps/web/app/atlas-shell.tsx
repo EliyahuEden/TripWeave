@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BookOpen, CalendarDays, ChevronRight, CircleAlert, Clock3, Compass, History, LayoutGrid, Luggage, Mountain, Plus, Route, Settings, Sparkles, Ticket, Users, Wallet } from "lucide-react";
+import { BookOpen, CalendarDays, ChevronRight, CircleAlert, Clock3, Compass, GitCompareArrows, History, LayoutGrid, Luggage, Mountain, Plus, Route, Settings, Sparkles, Ticket, Users, Wallet } from "lucide-react";
 import type { ReactNode } from "react";
 
 const primary = [
@@ -13,6 +13,7 @@ const tripLinks = [
   { label: "Route & stages", path: "stages", icon: Route },
   { label: "Itinerary studio", path: "studio", icon: CalendarDays },
   { label: "AI planning", path: "planning", icon: Sparkles },
+  { label: "Trip alternatives", path: "alternatives", icon: GitCompareArrows },
   { label: "Schedule check", path: "conflicts", icon: CircleAlert },
   { label: "Commitments", path: "commitments", icon: Ticket },
   { label: "People & sharing", path: "sharing", icon: Users },
@@ -37,6 +38,7 @@ export function AtlasRail({ active, tripId, canManage = true, isOwner = true }: 
           aria-current={active === path ? "page" : undefined}><Icon size={16} aria-hidden="true" />{label}</Link>)}
     </nav>}
     <div className="atlas-utility">
+      <Link className="credit-link" href="/photography">Photography</Link>
       <Link href="/settings" aria-current={active === "settings" ? "page" : undefined}><Settings size={17} aria-hidden="true" />Settings</Link>
     </div>
   </aside>;
@@ -45,7 +47,7 @@ export function AtlasRail({ active, tripId, canManage = true, isOwner = true }: 
 export function AtlasPage({ active, tripId, canManage, isOwner, children }: {
   active?: string; tripId?: string; canManage?: boolean; isOwner?: boolean; children: ReactNode;
 }) {
-  return <div className="atlas-frame">
+  return <div className="atlas-frame" data-view={active}>
     <a className="skip-link" href="#atlas-content">Skip to main content</a>
     <AtlasRail active={active} tripId={tripId} canManage={canManage} isOwner={isOwner} />
     <main className="atlas-body atlas-page" id="atlas-content">{children}</main>

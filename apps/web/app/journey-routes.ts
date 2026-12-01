@@ -1,6 +1,6 @@
 export type SampleCity = "lisbon" | "chengdu";
 
-export const tripViews = ["overview", "stages", "planning", "conflicts", "commitments", "sharing", "history", "budget"] as const;
+export const tripViews = ["overview", "stages", "alternatives", "planning", "conflicts", "commitments", "sharing", "history", "budget"] as const;
 export type TripViewName = typeof tripViews[number];
 
 const tripIdPattern = /^[a-z0-9-]{1,80}$/;

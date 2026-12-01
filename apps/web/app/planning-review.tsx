@@ -10,6 +10,7 @@ const descriptions: Record<string, string> = {
   start_unknown: "Set a start time to check the schedule.", local_time_ambiguous_or_missing: "Choose a time outside the clock change.",
   activity_past_day_end: "The activity ends after midnight.", opening_hours_unverified: "Opening hours are unverified.",
   outside_opening_hours: "The activity falls outside opening hours.", overlap: "Activities overlap.",
+  cross_day_order: "The prior itinerary day finishes after this stop starts.",
   timeline_out_of_order: "The itinerary order conflicts with the start times.",
   travel_time_unverified: "Travel time between these stops is unverified.",
   insufficient_travel_time: "There is too little time to travel between these stops.",
@@ -29,10 +30,10 @@ export function ScheduleResult({ result, activities }: { result: Feasibility; ac
   return <>
     <strong data-status={result.status}>{result.status === "infeasible" ? "Schedule conflicts" :
       result.status === "feasible" ? "Schedule feasible" : "Partially verified"}</strong>
-    <ul>{[...result.diagnostics].sort((a, b) => Number(b.severity === "conflict") - Number(a.severity === "conflict")).map((item, index) => {
+    <ul className="diagnostic-list">{[...result.diagnostics].sort((a, b) => Number(b.severity === "conflict") - Number(a.severity === "conflict")).map((item, index) => {
       const labels = item.activity_ids.map(id => names.get(id)).filter(Boolean);
-      return <li key={index}>{labels.length ? `${labels.join(" → ")} · ` : item.day ? `${dateLabel(item.day, dayLong)} · ` : ""}
-        {descriptions[item.code] || item.code}</li>;
+      return <li key={index} data-severity={item.severity}><small>{item.severity === "conflict" ? "Conflict" : item.severity === "preference" ? "Preference" : "Uncertain"}</small><span>{labels.length ? `${labels.join(" → ")} · ` : item.day ? `${dateLabel(item.day, dayLong)} · ` : ""}
+        {descriptions[item.code] || item.code}</span></li>;
     })}</ul>
   </>;
 }

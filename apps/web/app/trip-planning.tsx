@@ -1,11 +1,13 @@
 "use client";
 
 import { CalendarDays, ListChecks, X } from "lucide-react";
+import Link from "next/link";
+import { studioHref } from "./journey-routes";
 import { useRef, useState } from "react";
 import { CoordinateMap } from "./coordinate-map";
-import { ScheduleProposalDetails, ScheduleResult } from "./planning-review";
+import { dayLong, ScheduleProposalDetails, ScheduleResult } from "./planning-review";
 import { PlanningWorkspace } from "./planning-workspace";
-import { dateLabel, request, tripDays, type Feasibility, type ScheduleProposal, type Trip } from "./types";
+import { dateLabel, request, timezoneForDay, tripDays, type Feasibility, type ScheduleProposal, type Trip } from "./types";
 
 export function TripPlanning({ trip, onTrip, view }: {
   trip: Trip; onTrip: (value: Trip) => void; view: "planning" | "conflicts";
@@ -86,6 +88,7 @@ export function TripPlanning({ trip, onTrip, view }: {
           </option>)}
         </select>
       </label>
+      <small>Activity times use {timezoneForDay(trip, day)}.</small>
       {view === "conflicts" && <div className="journey-actions">
         <button className="button primary" disabled={busy} onClick={() => void run(async () => {
           setProposal(undefined);
@@ -100,6 +103,12 @@ export function TripPlanning({ trip, onTrip, view }: {
     {status && <p className="message" role="status">{status}</p>}
     {view === "planning" ? <PlanningWorkspace trip={trip} day={day} editable={canEdit} busy={busy}
       onPreview={openPreview} onApply={(review, action, saved, failure) => void apply(review, action, saved, failure)} /> :
+      <div className="conflict-layout"><section className="atlas-panel conflict-day"><h2>{dateLabel(day, dayLong)}</h2>
+        <ol aria-label="Saved activities on selected day">{trip.activities.filter(item => item.day === day).map(item => {
+          const conflict = result?.diagnostics.some(d => d.severity === "conflict" && d.activity_ids.includes(item.id));
+          return <li key={item.id} data-conflict={Boolean(conflict)} data-selected={pin === item.id}><Link href={studioHref(trip.id, day, item.id)}>
+            <time>{item.start_time?.slice(0, 5) ?? "Any time"}</time><span><strong>{item.place.name}</strong><small>{item.duration_minutes} min{item.locked ? " · Locked" : ""}{conflict ? " · Conflict" : ""}</small></span></Link></li>;
+        })}</ol>{!scheduled.length && <p>No saved activities on this day.</p>}</section>
       <section className="atlas-panel dedicated-check" aria-labelledby="dedicated-check-title">
         <h2 id="dedicated-check-title">Schedule conflicts and evidence</h2>
         {result ? <div className="check-result"><ScheduleResult result={result} activities={trip.activities} /></div> :
@@ -115,7 +124,10 @@ export function TripPlanning({ trip, onTrip, view }: {
             </button>
           </div>}
         </div>}
-      </section>}
+      </section>
+      {!preview && scheduled.some(item => item.place.latitude !== null) && <div className="conflict-map"><CoordinateMap key={day} activities={scheduled} selected={pin} onSelect={setPin} />
+        {pin && <Link className="button secondary" href={studioHref(trip.id, day, pin)}>Open selected stop in studio</Link>}</div>}
+      </div>}
     {preview && <section className="atlas-panel dedicated-check" id="dedicated-preview" tabIndex={-1} aria-labelledby="dedicated-preview-title">
       <div className="atlas-panel-heading">
         <h2 id="dedicated-preview-title">Proposed day preview</h2>

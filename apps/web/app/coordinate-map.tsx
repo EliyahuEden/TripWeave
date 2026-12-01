@@ -9,6 +9,8 @@ type Props = { activities: Activity[]; selected: string | null; onSelect: (id: s
 
 export function CoordinateMap({ activities, selected, onSelect }: Props) {
   const heading = useId();
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const selectedPin = useRef<HTMLButtonElement>(null);
   const [basemap, setBasemap] = useState<Basemap>();
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -41,6 +43,25 @@ export function CoordinateMap({ activities, selected, onSelect }: Props) {
     return () => { live = false; };
   }, [inBelem]);
 
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const pin = selectedPin.current;
+    if (!canvas || !pin) return;
+    // Keep a newly selected stop visible after the map has been panned or opened on mobile.
+    function reveal() {
+      if (!canvas || !pin || !canvas.clientWidth || !canvas.clientHeight) return;
+      const { clientWidth: width, clientHeight: height } = canvas;
+      const x = pin.offsetLeft;
+      const y = pin.offsetTop;
+      if (x < 20 || x > width - 56 || y < 20 || y > height - 35) {
+        setPan(previous => ({ x: previous.x + width / 2 - x, y: previous.y + height / 2 - y }));
+      }
+    }
+    const observer = new ResizeObserver(reveal);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [selected]);
+
   function startDrag(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || (event.target as HTMLElement).closest("button") || !points.length) return;
     drag.current = { x: event.clientX, y: event.clientY, offsetX: pan.x, offsetY: pan.y };
@@ -58,7 +79,7 @@ export function CoordinateMap({ activities, selected, onSelect }: Props) {
       <div><h2 id={heading}>Places map</h2><p>{points.length} mapped · {activities.length - points.length} without coordinates</p></div>
       <Navigation size={19} aria-hidden="true" />
     </div>
-    <div className="map-canvas" onPointerDown={startDrag} onPointerMove={moveDrag}
+    <div className="map-canvas" ref={canvasRef} onPointerDown={startDrag} onPointerMove={moveDrag}
       onLostPointerCapture={() => { drag.current = null; }}>
       <div className="map-grid" style={{ backgroundPosition: `${pan.x}px ${pan.y}px`, backgroundSize: `${28 * zoom}px ${28 * zoom}px` }} />
       {map && <BelemBasemap data={map} xMid={xMid} yMid={yMid} xScale={xScale} yScale={yScale}
@@ -70,7 +91,7 @@ export function CoordinateMap({ activities, selected, onSelect }: Props) {
         <button type="button" aria-label="Fit places" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}><Crosshair size={15} /></button>
       </div>
       {points.length === 0 && <div className="map-empty"><MapPin size={22} /><span>Add a place with coordinates to see it here.</span></div>}
-      {points.map(point => <button key={point.id} type="button" className="map-pin" aria-label={`Show ${point.place.name} on itinerary`}
+      {points.map(point => <button key={point.id} type="button" className="map-pin" ref={selected === point.id ? selectedPin : null} aria-label={`Show ${point.place.name} on itinerary, stop ${point.position + 1}`}
         aria-pressed={selected === point.id} onClick={() => onSelect(point.id)}
         style={{ left: `calc(${50 + (point.x - xMid) / xScale * 56 * zoom}% + ${pan.x}px)`,
           top: `calc(${46 - (point.y - yMid) / yScale * 49 * zoom}% + ${pan.y}px)` }}>
