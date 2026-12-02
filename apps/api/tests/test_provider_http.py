@@ -44,3 +44,27 @@ def test_http_error_only_exposes_safe_diagnostics(monkeypatch, reason, expected)
     assert caught.value.reason == expected
     assert not str(caught.value)
     assert not caught.value.__cause__
+
+
+def test_walking_route_requires_complete_nearby_geometry(monkeypatch):
+    from tripweave import walking_routes
+    from tripweave.provider_http import ProviderUnavailable
+
+    payload = {"code": "Ok", "waypoints": [{"distance": 1}, {"distance": 3}], "routes": [{
+        "geometry": {"type": "LineString", "coordinates": [[26.088, 44.437], [26.0972, 44.4413]]},
+        "duration": 610, "distance": 970,
+    }]}
+    requests = []
+
+    def respond(request, timeout):
+        requests.append((request.full_url, timeout))
+        return payload
+
+    monkeypatch.setattr(walking_routes, "read_json", respond)
+    stops = [(26.088, 44.437), (26.0972, 44.4413)]
+    saved = walking_routes.preview(stops)
+    assert saved.distance_meters == 970 and saved.duration_seconds == 610
+    assert saved.coordinates == stops and "/routed-foot/" in requests[0][0]
+    payload["waypoints"][1]["distance"] = 900
+    with pytest.raises(ProviderUnavailable):
+        walking_routes.preview(stops)

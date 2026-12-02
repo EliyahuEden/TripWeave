@@ -2,7 +2,7 @@
 
 import {
   ArrowDown, ArrowUp, CalendarDays, Check, ChevronDown, CircleHelp, Clock3, Compass, Globe2, GripVertical,
-  Leaf, ListChecks, LockKeyhole, MapPin, Pencil, Plus, Route, Shapes, TentTree, Trash2, UserRound, Users, Utensils,
+  Leaf, ListChecks, LockKeyhole, MapPin, Pencil, Plane, Plus, Route, Shapes, ShoppingBag, TentTree, TrainFront, Trash2, UserRound, Users, Utensils,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -14,26 +14,38 @@ import { PhotoCredit } from "./public-shell";
 import { sampleHref, studioHref, studioTarget, tripReturn } from "./journey-routes";
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { ActivityForm, Dialog, TripForm, type NewActivity } from "./forms";
-import { CoordinateMap } from "./coordinate-map";
+import { DraftPlanner } from "./draft-planner";
+import { StudioLayout, type StudioView } from "./studio-layout";
+import { StudioMap, type DayTravelLeg } from "./studio-map";
+import { StudioDiscovery } from "./studio-discovery";
+import { PlaceFinder, type MapSuggestion } from "./place-finder";
 import { CollaborationPanel } from "./collaboration";
 import { TripMode } from "./trip-mode";
 import { PlanningEvidenceEditor } from "./planning-evidence";
 import { dayLong, ScheduleProposalDetails, ScheduleResult } from "./planning-review";
 import { JourneyDetails } from "./journey-details";
 import { ItineraryImport } from "./itinerary-import";
+import { ItineraryVersions } from "./itinerary-versions";
 import { supportsStarter } from "./trip-alternatives";
 import { StarterWorkspace } from "./starter-workspace";
 import { PlanningWorkspace } from "./planning-workspace";
 import { ApiError, dateLabel, dateRange, request, timezoneForDay, tripDays, type Activity, type ActivityDetails,
-  type Feasibility, type Identity, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
+  type Commitment, type Feasibility, type Identity, type JourneyDraft, type PlanningEvidence, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
-type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "trip-mode" | null;
-const icons = { Sightseeing: Compass, Food: Utensils, Nature: Leaf, Culture: Shapes, Stay: TentTree, Other: MapPin };
+type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "trip-mode" | "history" | null;
+const icons = { Sightseeing: Compass, Food: Utensils, Nature: Leaf, Culture: Shapes, Stay: TentTree, Other: MapPin,
+  Shopping: ShoppingBag, Airport: Plane, "Train station": TrainFront };
 export default function Studio() {
   const router = useRouter();
-  const [mobileView, setMobileView] = useState<"list" | "map">("list");
+  const [studioView, setStudioView] = useState<StudioView>("all");
+  const [showOverview, setShowOverview] = useState(false);
+  const [savedCatalog, setSavedCatalog] = useState<string[]>([]);
+  const [suggestion, setSuggestion] = useState<MapSuggestion>();
+  const [dayEvidence, setDayEvidence] = useState<{ key: string; values: PlanningEvidence }>();
+  const [fixedItems, setFixedItems] = useState<{ key: string; items: Commitment[] }>();
   const [unavailable, setUnavailable] = useState<"sign-in" | "access" | null>(null);
   const [trip, setTrip] = useState<Trip | null>(null);
+  const [journeyDraft, setJourneyDraft] = useState<JourneyDraft | null>(null);
   const [trips, setTrips] = useState<TripSummary[]>([]);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [catalog, setCatalog] = useState<SamplePlace[]>([]);
@@ -55,12 +67,40 @@ export default function Studio() {
   const [dropDate, setDropDate] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [history, setHistory] = useState<{ revision: number; past: number[]; future: number[] }>();
   const [feasibility, setFeasibility] = useState<Feasibility | null>(null);
   const [proposal, setProposal] = useState<ScheduleProposal | null>(null);
   const [timelinePreview, setTimelinePreview] = useState<ScheduleProposal | null>(null);
   const [showEvidence, setShowEvidence] = useState(false);
   const [planningError, setPlanningError] = useState("");
   const picker = useRef<HTMLDetailsElement>(null);
+  const tripKey = trip && !trip.id.startsWith("sample") ? trip.id + "/" + trip.revision : "";
+  const evidenceKey = tripKey && day ? tripKey + "/" + day : "";
+
+  useEffect(() => {
+    if (!identity) return;
+    let live = true;
+    request<string[]>("/catalog/saved").then(values => { if (live) setSavedCatalog(values); }, () => {});
+    return () => { live = false; };
+  }, [identity]);
+
+  useEffect(() => {
+    if (!tripKey || !trip) return;
+    let live = true;
+    request<{ items: Commitment[] }>("/trips/" + trip.id + "/commitments").then(value => {
+      if (live) setFixedItems({ key: tripKey, items: value.items });
+    }, () => {});
+    return () => { live = false; };
+  }, [tripKey, trip?.id]); // Refresh only when the trip or its saved revision changes.
+
+  useEffect(() => {
+    if (!evidenceKey || !trip) return;
+    let live = true;
+    request<PlanningEvidence>("/trips/" + trip.id + "/evidence/" + day).then(values => {
+      if (live) setDayEvidence({ key: evidenceKey, values });
+    }, () => {});
+    return () => { live = false; };
+  }, [evidenceKey, trip?.id, day]);
 
   const choose = useCallback((value: Trip, url?: URL, keepAddress = false) => {
     const preferredDay = url?.searchParams.get("day");
@@ -68,8 +108,13 @@ export default function Studio() {
     const day = preferredDay && tripDays(value).includes(preferredDay) ? preferredDay : value.start_date;
     const stop = value.activities.find(row => row.day === day && row.id === preferredStop)?.id ?? null;
     setTrip(value);
+    setHistory(undefined);
+    setJourneyDraft(null);
     setDay(day);
     setSelected(stop);
+    setSuggestion(undefined);
+    setShowOverview(false);
+    setStudioView(["#planning-assistant", "#draft-days"].includes(window.location.hash) && window.matchMedia("(max-width: 1179px)").matches ? "assistant" : "all");
     setUnavailable(null);
     setShowEvidence(false);
     setPlanningError("");
@@ -77,7 +122,7 @@ export default function Studio() {
     setProposal(null);
     setTimelinePreview(null);
     if (!keepAddress) {
-      const anchor = url?.hash === "#planning-assistant" || url?.hash === "#schedule-check-title" ? url.hash : "";
+      const anchor = url?.hash && ["#planning-assistant", "#schedule-check-title", "#draft-days"].includes(url.hash) ? url.hash : "";
       window.history.replaceState(null, "", studioHref(value.id, preferredDay ? day : undefined, stop) + anchor);
     }
   }, []);
@@ -112,6 +157,7 @@ export default function Studio() {
         }
         try {
           const value = await request<Trip>("/trips/" + target);
+          setBriefStart(address.hash === "#draft-days");
           choose(value, address);
           const place = address.searchParams.get("place");
           if (place && !value.archived && value.role !== "viewer" && examples.some(entry => entry.id === place)) {
@@ -119,6 +165,11 @@ export default function Studio() {
             setModal("activity");
           }
         } catch (cause) {
+          if (cause instanceof ApiError && cause.status === 409) {
+            setJourneyDraft(await request<JourneyDraft>("/trips/" + target + "/draft"));
+            setTrip(null);
+            return;
+          }
           if (!(cause instanceof ApiError) || ![401, 403, 404].includes(cause.status)) throw cause;
           setTrip(null);
           setUnavailable(cause.status === 401 ? "sign-in" : "access");
@@ -156,7 +207,7 @@ export default function Studio() {
   useEffect(() => {
     if (loading || !trip) return;
     const anchor = window.location.hash.slice(1);
-    if (anchor === "schedule-check-title" || anchor === "planning-assistant") {
+    if (["schedule-check-title", "planning-assistant", "draft-days"].includes(anchor)) {
       window.requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView());
     }
   }, [loading, trip?.id]);
@@ -306,12 +357,14 @@ export default function Studio() {
   }
 
   function selectStop(id: string | null, date = day) {
+    setSuggestion(undefined);
     setDay(date);
     setSelected(id);
     if (trip) window.history.replaceState(null, "", studioHref(trip.id, date, id));
   }
 
   function selectDay(date: string) {
+    setShowOverview(false);
     selectStop(null, date);
   }
 
@@ -320,9 +373,23 @@ export default function Studio() {
     void run(async () => {
       const value = await request<Trip>("/trips/" + trip.id + "/activities" + suffix, method, { ...data, revision: trip.revision });
       sync(value);
+      setHistory(previous => ({ revision: value.revision, past: [...(previous?.revision === trip.revision ? previous.past.slice(-19) : []), trip.revision], future: [] }));
       setModal(null);
       setNotice(message);
       after?.(value);
+    }, true);
+  }
+
+  function restoreEdit(direction: "past" | "future") {
+    if (!trip || history?.revision !== trip.revision) return;
+    const revision = history[direction].at(-1);
+    if (!revision) return;
+    void run(async () => {
+      const saved = await request<Trip>(`/trips/${trip.id}/versions/${revision}/restore`, "POST", { revision: trip.revision });
+      sync(saved);
+      const opposite = direction === "past" ? "future" : "past";
+      setHistory({ ...history, revision: saved.revision, [direction]: history[direction].slice(0, -1), [opposite]: [...history[opposite], trip.revision] });
+      setNotice(direction === "past" ? "Edit undone" : "Edit restored");
     }, true);
   }
 
@@ -344,16 +411,19 @@ export default function Studio() {
 
   const dates = trip ? tripDays(trip) : [];
   const changes = new Map(timelinePreview?.changes.map(change => [change.activity_id, change]));
-  const activities = (trip?.activities.filter(activity => activity.day === day) ?? []).map(activity => {
+  const activities = (trip?.activities ?? []).map(activity => {
     const change = changes.get(activity.id);
-    return change ? { ...activity, start_time: change.start_time, position: change.position } : activity;
-  }).sort((a, b) => a.position - b.position);
+    return change ? { ...activity, day: change.day ?? activity.day, start_time: change.start_time, position: change.position } : activity;
+  }).filter(activity => activity.day === day).sort((a, b) => a.position - b.position);
 
   function previewOnTrip(value: ScheduleProposal) {
     setTimelinePreview(value);
     const first = trip?.activities.find(activity => activity.id === value.changes[0]?.activity_id);
-    if (first) setDay(first.day);
+    const movedDay = value.changes.find(change => change.day)?.day;
+    if (movedDay || first) setDay(movedDay ?? first!.day);
     setSelected(null);
+    setShowOverview(false);
+    setStudioView("all");
     window.requestAnimationFrame(() => document.getElementById("trip-preview")?.focus());
   }
   const stage = trip?.stages.find(item => day >= item.start_date && day <= item.end_date);
@@ -361,15 +431,51 @@ export default function Studio() {
   const editable = Boolean(trip && trip.role !== "viewer" && !trip.archived);
   const preview = trip?.id === "sample" || trip?.id === "sample-lisbon";
   const photoCity = trip ? atlasCity(trip.destinations) : null;
+  const catalogCity = stage ? atlasCity([stage.destination]) : photoCity;
+  const cityCatalog = catalogCity ? catalog.filter(place => place.id.startsWith("lisbon-") === (catalogCity === "lisbon")) : [];
+  const facts = !timelinePreview && dayEvidence?.key === evidenceKey ? dayEvidence.values : undefined;
+  const legs: DayTravelLeg[] = activities.slice(1).map((to, index) => {
+    const from = activities[index];
+    return { from, to, estimate: facts?.transit.find(item => item.from_id === from.id && item.to_id === to.id) };
+  });
+  const commitments = fixedItems?.key === tripKey ? fixedItems.items.filter(item => item.active_days.includes(day)) : [];
+  const mapSelected = suggestion ? "preview-" + suggestion.id : focused?.id ?? null;
   const timelineEditable = editable && !timelinePreview;
   const canEdit = timelineEditable && !busy;
   const starterAvailable = trip && !preview && supportsStarter(trip);
+
+  function addSuggestion(place: MapSuggestion) {
+    if (place.article_id) {
+      updateActivity("POST", "", { day, duration_minutes: place.duration_minutes, start_time: null, locked: false,
+        notes: `Location reference: https://en.wikipedia.org/?curid=${place.article_id}`,
+        place: { name: place.name, category: place.category, latitude: place.latitude, longitude: place.longitude } }, "Place added", saved => {
+        const added = saved.activities.filter(activity => activity.day === day).at(-1);
+        if (added) selectStop(added.id);
+      });
+      return;
+    }
+    open("activity");
+    setPresetPlace(place.id);
+  }
+
+  function showSuggestion(place: MapSuggestion, target = day) {
+    const visit = trip?.activities.find(item => item.day === target && item.place.name === place.name && item.place.source === (place.source ?? "sample"));
+    selectStop(visit?.id ?? null, target);
+    if (!visit) setSuggestion(place);
+    setShowOverview(false);
+    if (studioView !== "all" || window.matchMedia("(max-width: 720px)").matches) setStudioView("map");
+  }
+
+  if (journeyDraft) return <DraftPlanner key={journeyDraft.id} initial={journeyDraft} onConfirmed={() => {
+    setJourneyDraft(null);
+    void boot();
+  }} />;
 
   return <>
     <a href="#itinerary" className="skip-link">Skip to itinerary</a>
     <div className="atlas-frame studio-frame">
     <AtlasRail active="studio" tripId={preview ? undefined : trip?.id}
-      canManage={trip?.role !== "viewer"} isOwner={trip?.role === "owner"} />
+      canManage={trip?.role !== "viewer"} />
     <div className="atlas-body">
     <header className="site-header">
       <div className="shell topbar"><span className="studio-masthead"><CalendarDays size={17} /> Itinerary studio</span>
@@ -432,6 +538,7 @@ export default function Studio() {
             {preview && <button className="button banner-button" onClick={copySample} disabled={busy}><Plus size={16} /> Copy sample trip</button>}
             {editable && <button className="button banner-button" disabled={busy} onClick={() => open("import")}>Import visits</button>}
             {editable && <button className="button banner-button" onClick={() => open("trip")} disabled={busy}><Pencil size={15} /> Trip details</button>}
+            {editable && <button className="button banner-button" onClick={() => open("history")} disabled={busy}>History</button>}
             {editable && trip.role === "owner" && <button className="button banner-button" onClick={() => open("access")} disabled={busy}>
               <Users size={16} /> People &amp; sharing
             </button>}
@@ -448,14 +555,48 @@ export default function Studio() {
           <div><strong>Viewing proposed schedule</strong><p>The saved itinerary is unchanged.</p></div>
           <button className="button secondary" type="button" onClick={() => setTimelinePreview(null)}>Return to saved itinerary</button>
         </div>}
-        <div className="studio-view-switch" role="group" aria-label="Studio view">
-          <button type="button" aria-pressed={mobileView === "list"} onClick={() => setMobileView("list")}>List</button>
-          <button type="button" aria-pressed={mobileView === "map"} onClick={() => setMobileView("map")}>Map</button>
+        <StudioLayout key={trip.id} view={studioView} onView={setStudioView} assistant={!preview && <>
+          <PlanningWorkspace
+          trip={trip} day={day} editable={editable} busy={busy} onPreview={previewOnTrip}
+          onInspect={id => {
+            const row = trip.activities.find(item => item.id === id);
+            if (row) { setShowOverview(false); selectStop(id, row.day); setStudioView("all"); }
+          }}
+          onApply={(review, action, onSaved, onError) => void run(async () => {
+            const saved = await request<Trip>("/trips/" + trip.id + "/schedule-proposals/" + review.id + "/" + action, "POST", {
+              revision: action === "undo" ? trip.revision : review.revision,
+            });
+            sync(saved);
+            setNotice(action === "undo" ? "Proposal undone" : "Proposal applied");
+            onSaved(saved.revision);
+          }, true, onError)} />
+          <StudioDiscovery catalog={cityCatalog} activity={focused} saved={savedCatalog} editable={canEdit}
+            onMap={showSuggestion} onAdd={addSuggestion} onSave={async place => {
+              const exists = savedCatalog.includes(place.id);
+              await request("/catalog/saved/" + place.id, exists ? "DELETE" : "PUT");
+              setSavedCatalog(current => exists ? current.filter(id => id !== place.id) : [...current, place.id]);
+            }} />
+          <PlaceFinder key={stage?.destination ?? trip.destinations[0]} city={stage?.destination ?? trip.destinations[0]}
+            onMap={showSuggestion} onAdd={canEdit && stage?.kind !== "travel" && stage?.kind !== "rest" ? addSuggestion : undefined}
+            onSave={!trip.archived ? async place => {
+              await request(`/trips/${trip.id}/suggestions`, "POST", {
+                place: { name: place.name, category: place.category, latitude: place.latitude, longitude: place.longitude },
+                duration_minutes: place.duration_minutes, note: `Location reference: https://en.wikipedia.org/?curid=${place.article_id}`,
+              });
+            } : undefined} />
+          {starterAvailable && <details className="studio-drafts" id="draft-days" open={briefStart || undefined}>
+            <summary>Draft trip days</summary>
+            <StarterWorkspace trip={trip} catalog={catalog} onTrip={sync} onRevision={revision => sync({ ...trip, revision })}
+              busy={busy} onVisit={(place, date) => { if (window.matchMedia("(min-width: 1180px)").matches) showSuggestion(place, date); }} />
+          </details>}
+        </>} itinerary={<>
+        <div className="signature-itinerary-tools">
+          <button className="button quiet" type="button" aria-pressed={showOverview} onClick={() => setShowOverview(value => !value)}>Overview</button>
+          <span>{dates.length} {dates.length === 1 ? "day" : "days"}</span>
         </div>
-        <div className="studio-columns" data-mobile-view={mobileView}>
         <nav className="days" aria-label="Trip days">
           {dates.map((date, index) => <button key={date} type="button" className={date === dropDate ? "drop-target" : ""}
-            aria-pressed={day === date} onClick={() => selectDay(date)}
+            aria-pressed={!showOverview && day === date} onClick={() => selectDay(date)}
             onDragOver={event => { if (canEdit && dragId.current) { event.preventDefault(); setDropDate(date); } }}
             onDragLeave={() => setDropDate("")}
             onDrop={event => {
@@ -465,19 +606,43 @@ export default function Studio() {
             <span>Day {index + 1}</span><small>{dateLabel(date, { weekday: "short", month: "short", day: "numeric" })}</small>
           </button>)}
         </nav>
-          <section className="timeline-panel" aria-labelledby="day-title">
+          {showOverview ? <section className="timeline-panel signature-overview" aria-label="Itinerary overview">
+            <ol>{dates.map((date, index) => {
+              const names = trip.activities.filter(item => item.day === date).map(item => item.place.name);
+              const stage = trip.stages.find(item => date >= item.start_date && date <= item.end_date);
+              return <li key={date}><button type="button" onClick={() => selectDay(date)}>
+                <strong>Day {index + 1} · {dateLabel(date, { month: "short", day: "numeric" })}</strong>
+                {stage && <small>{stage.destination}{stage.kind !== "stay" && " · " + stage.kind}</small>}
+                <span>{names.join(" · ") || "No activities planned"}</span>
+              </button></li>;
+            })}</ol>
+          </section> : <section className="timeline-panel" aria-labelledby="day-title">
             <div className="panel-heading">
               <div><h2 id="day-title">{day && dateLabel(day, dayLong)}</h2><p>{activities.length} {activities.length === 1 ? "activity" : "activities"}{stage && " / " + stage.destination}{stage?.kind === "travel" ? " / Travel day" : stage?.kind === "rest" ? " / Rest day" : ""}</p></div>
               {timelineEditable && <button className="button secondary" onClick={() => open("activity")} disabled={busy}><Plus size={16} /> Add activity</button>}
             </div>
+            {timelineEditable && history?.revision === trip.revision && <div className="signature-itinerary-tools">
+              <button type="button" className="button quiet" disabled={busy || !history.past.length} onClick={() => restoreEdit("past")}>Undo edit</button>
+              <button type="button" className="button quiet" disabled={busy || !history.future.length} onClick={() => restoreEdit("future")}>Redo edit</button>
+            </div>}
+            {!!commitments.length && <section className="studio-fixed-items" aria-label="Fixed commitments for this day">
+              {commitments.map(item => <div key={item.id}><LockKeyhole size={14} aria-hidden="true" />
+                <span><strong>{item.title}</strong><small>{item.trip_day === day ?
+                  item.start.time.slice(0, 5) + " · " + item.start.timezone : "Continues today"} · {item.category ?? item.kind}</small></span></div>)}
+            </section>}
             {activities.length ? <ol className="timeline">
-              {activities.map(activity => {
+              {activities.map((activity, index) => {
                 const Icon = icons[activity.place.category];
                 const photo = activity.place.source === "sample" && placePhoto(activity.place.name);
                 const active = selected === activity.id;
+                const transit = legs[index - 1]?.estimate;
+                const hours = facts?.hours.find(item => item.activity_id === activity.id);
                 return <li key={activity.id} data-active={active}
                   onDragOver={event => { if (canEdit && dragId.current) event.preventDefault(); }}
                   onDrop={event => { if (canEdit) drop(event, day, activity.position); }}>
+                  {transit && <div className="studio-transit"><Route size={13} aria-hidden="true" />
+                    <span>{transit.minutes} min · {transit.status === "stale" ? "Stale estimate" : "Estimated from previous stop"}<small>{transit.source}</small></span>
+                  </div>}
                   <div className="activity-row">
                     <div className="activity-time">{activity.start_time?.slice(0, 5) || "Any time"}</div>
                     <span className="activity-number">{activity.position + 1}</span>
@@ -504,6 +669,8 @@ export default function Studio() {
                       <p>Check local start time before traveling.</p>}
                     <small>{activity.place.source === "sample" ? "Sample place" : "Manual entry"}{activity.place.hours_status === "estimated" ? " · Estimated hours" :
                       activity.place.hours_status === "stale" ? " · Hours estimate is stale" : " · Opening hours unknown"}</small>
+                    {hours?.status === "estimated" && <small>{hours.opens_at === null ? "Estimated closed" :
+                      `Estimated opening ${hours.opens_at.slice(0, 5)}–${hours.closes_at?.slice(0, 5)}`} · {hours.source}</small>}
                     {timelineEditable && <div className="activity-actions">
                       <button type="button" className="button quiet" onClick={() => open("activity", activity)} disabled={busy}><Pencil size={14} /> Edit</button>
                       <button type="button" className="icon-button" aria-label="Move activity up" disabled={busy || activity.position === 0}
@@ -523,38 +690,23 @@ export default function Studio() {
               })}
             </ol> : <div className="empty-day"><CalendarDays size={24} /><strong>No activities planned</strong><span>{editable ? "Add a place to get this day started." : "This day is open."}</span></div>}
             <div className="timeline-note"><CircleHelp size={16} /><span>{preview ? "Opening hours and travel times are unknown." : "Review hours and travel estimates in Schedule check."}{trip.sample && " Sample times are illustrative."}</span></div>
-          </section>
+          </section>}
+        </>} map={<StudioMap key={trip.id} activities={showOverview && !timelinePreview ? trip.activities : activities}
+          day={day} dates={dates} overview={showOverview} allowRouting={!preview} selected={mapSelected}
+          suggestion={suggestion} saved={savedCatalog} catalog={cityCatalog} commitments={commitments} legs={legs} onDay={date => {
+            if (date) selectDay(date);
+            else { selectStop(null); setShowOverview(true); }
+          }}
+          onSelect={id => {
+            const candidate = suggestion && id === "preview-" + suggestion.id ? suggestion :
+              id?.startsWith("preview-") ? cityCatalog.find(place => "preview-" + place.id === id) : undefined;
+            if (candidate) showSuggestion(candidate);
+            else if (id) {
+              setShowOverview(false);
+              selectStop(id, trip.activities.find(item => item.id === id)?.day ?? day);
+            } else selectStop(null);
+          }} onAdd={canEdit ? addSuggestion : undefined} />} />
 
-          <CoordinateMap key={trip.id + day} activities={activities} selected={focused?.id ?? null}
-            onSelect={id => selectStop(id)} />
-          <aside className="stop-inspector atlas-panel" aria-label="Activity details">
-            <h2>Activity details</h2>
-            {focused ? <>
-              {focused.place.source === "sample" && placePhoto(focused.place.name) && <Image className="inspector-photo" src={placePhoto(focused.place.name)!.src} alt="" width={320} height={150} />}
-              <strong>{focused.place.name}</strong>
-              <dl><div><dt>Start</dt><dd>{focused.start_time?.slice(0, 5) ?? "Any time"}</dd></div>
-                <div><dt>Duration</dt><dd>{focused.duration_minutes} min</dd></div>
-                <div><dt>Hours</dt><dd>{focused.place.hours_status === "estimated" ? "Estimated" :
-                  focused.place.hours_status === "stale" ? "Stale estimate" : "Unknown"}</dd></div></dl>
-              {timelineEditable && <button type="button" className="button secondary" disabled={busy} onClick={() => open("activity", focused)}><Pencil size={14} /> Edit stop</button>}
-              {focused.locked && <p><LockKeyhole size={14} /> Locked start</p>}
-            </> : <p>Select a stop on the timeline or map.</p>}
-            {!preview && <Link className="button secondary" href={"/trips/" + trip.id + "/planning"}><Compass size={15} /> Ask the planner</Link>}
-          </aside>
-        </div>
-
-        {starterAvailable && trip && <StarterWorkspace key={"starter-" + trip.id} trip={trip} catalog={catalog}
-          onTrip={sync} onRevision={revision => sync({ ...trip, revision })} busy={busy} />}
-
-        {!preview && <PlanningWorkspace key={trip.id} trip={trip} day={day} editable={editable} busy={busy} onPreview={previewOnTrip}
-          onApply={(review, action, onSaved, onError) => void run(async () => {
-            const saved = await request<Trip>("/trips/" + trip.id + "/schedule-proposals/" + review.id + "/" + action, "POST", {
-              revision: action === "undo" ? trip.revision : review.revision,
-            });
-            sync(saved);
-            setNotice(action === "undo" ? "Proposal undone" : "Proposal applied");
-            onSaved(saved.revision);
-          }, true, onError)} />}
         {!preview && <section className="schedule-check" aria-labelledby="schedule-check-title">
           <div className="panel-heading">
             <div><h2 id="schedule-check-title">Schedule check</h2><p>Check timing conflicts across all days.</p></div>
@@ -621,7 +773,7 @@ export default function Studio() {
     {modal && <Dialog key={modal} title={
       modal === "journey" ? "Journey details" : modal === "import" ? "Import an itinerary" : modal === "create" ? "Create a trip" : modal === "trip" ? "Trip details" :
       modal === "activity" ? editing ? "Edit activity" : "Add an activity" : modal === "limits" ? "Daily planning limits" :
-      modal === "access" ? "People & sharing" : modal === "trip-mode" ? "Trip mode" : modal === "sign-up" ? "Create an account" : "Sign in"
+      modal === "access" ? "People & sharing" : modal === "history" ? "Itinerary history" : modal === "trip-mode" ? "Trip mode" : modal === "sign-up" ? "Create an account" : "Sign in"
     } onClose={() => {
       setModal(null);
       setError("");
@@ -649,6 +801,7 @@ export default function Studio() {
       {modal === "import" && trip && <ItineraryImport trip={trip} onTrip={sync} onBusy={setBusy} />}
       {modal === "trip-mode" && trip && <TripMode trip={trip} selectedDay={day} />}
       {modal === "access" && trip && <CollaborationPanel trip={trip} busy={busy} onBusy={setBusy} refreshTrip={sync} />}
+      {modal === "history" && trip && <ItineraryVersions trip={trip} onTrip={sync} />}
       {modal === "limits" && trip && <form onSubmit={event => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
@@ -667,7 +820,11 @@ export default function Studio() {
         <button className="button primary form-submit" disabled={busy}>Save daily limits</button>
       </form>}
       {modal === "activity" && <ActivityForm activity={editing} catalog={catalog} presetPlace={presetPlace} busy={busy}
-        onAdd={(value: NewActivity) => updateActivity("POST", "", { ...value, day }, "Activity added")}
+        onAdd={(value: NewActivity) => updateActivity("POST", "", { ...value, day }, "Activity added", saved => {
+          if (!presetPlace) return;
+          const added = saved.activities.filter(item => item.day === day).at(-1);
+          if (added) selectStop(added.id);
+        })}
         onEdit={(value: ActivityDetails) => updateActivity("PUT", "/" + editing?.id, value, "Activity saved")} />}
       {verificationPending && <p role="status">Check your email to verify your account and set your password.</p>}
       {!verificationPending && (modal === "sign-in" || modal === "sign-up") && <form onSubmit={submitAuth}>

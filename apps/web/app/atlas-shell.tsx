@@ -1,10 +1,10 @@
 import Link from "next/link";
-import { BookOpen, CalendarDays, ChevronRight, CircleAlert, Clock3, Compass, GitCompareArrows, History, LayoutGrid, Luggage, Mountain, Plus, Route, Settings, Sparkles, Ticket, Users, Wallet } from "lucide-react";
+import { BookOpen, CalendarDays, ChevronRight, CircleAlert, Clock3, Compass, Ellipsis, GitCompareArrows, History, LayoutGrid, Luggage, Mountain, Plus, Route, Settings, Sparkles, Ticket, Users, Wallet } from "lucide-react";
 import type { ReactNode } from "react";
 
 const primary = [
   { label: "My trips", href: "/trips", key: "trips", icon: Luggage },
-  { label: "Create trip", href: "/plan", key: "plan", icon: Plus },
+  { label: "Plan a trip", href: "/plan", key: "plan", icon: Plus },
   { label: "Explore", href: "/explore", key: "explore", icon: Compass },
 ];
 
@@ -21,9 +21,10 @@ const tripLinks = [
   { label: "Budget", path: "budget", icon: Wallet },
   { label: "Trip mode", path: "today", icon: Clock3 },
 ];
+const mainTripViews = ["studio", "overview", "today"];
 
-export function AtlasRail({ active, tripId, canManage = true, isOwner = true }: {
-  active?: string; tripId?: string; canManage?: boolean; isOwner?: boolean;
+export function AtlasRail({ active, tripId, canManage = true }: {
+  active?: string; tripId?: string; canManage?: boolean;
 }) {
   const base = tripId ? "/trips/" + encodeURIComponent(tripId) + "/" : "";
   return <aside className="atlas-rail">
@@ -32,11 +33,18 @@ export function AtlasRail({ active, tripId, canManage = true, isOwner = true }: 
       {primary.map(({ label, href, key, icon: Icon }) => <Link key={key} href={href}
         aria-current={active === key ? "page" : undefined}><Icon size={17} aria-hidden="true" />{label}</Link>)}
     </nav>
-    {tripId && <nav className="atlas-trip-links" aria-label="Trip workspace">
-      {tripLinks.filter(({ path }) => (isOwner || path !== "sharing") && (canManage || !["history", "budget"].includes(path)))
+    {tripId && <><nav className="atlas-trip-links" aria-label="Trip workspace">
+      {mainTripViews.map(path => {
+        const item = tripLinks.find(link => link.path === path)!;
+        return <Link key={path} href={base + path} aria-current={active === path ? "page" : undefined}>
+          <item.icon size={16} aria-hidden="true" />{path === "studio" ? "Planner" : path === "overview" ? "Overview" : item.label}</Link>;
+      })}
+    </nav><details className="atlas-trip-tools" open={Boolean(active && tripLinks.some(({path}) => active === path && !mainTripViews.includes(path))) || undefined}>
+      <summary><Ellipsis size={16} aria-hidden="true" /> Trip tools</summary>
+      <nav aria-label="Trip tools">{tripLinks.filter(({ path }) => !mainTripViews.includes(path) && (canManage || !["history", "budget"].includes(path)))
         .map(({ label, path, icon: Icon }) => <Link key={path} href={base + path}
-          aria-current={active === path ? "page" : undefined}><Icon size={16} aria-hidden="true" />{label}</Link>)}
-    </nav>}
+          aria-current={active === path ? "page" : undefined}><Icon size={16} aria-hidden="true" />{label}</Link>)}</nav>
+    </details></>}
     <div className="atlas-utility">
       <Link className="credit-link" href="/photography">Photography</Link>
       <Link href="/settings" aria-current={active === "settings" ? "page" : undefined}><Settings size={17} aria-hidden="true" />Settings</Link>
@@ -44,12 +52,12 @@ export function AtlasRail({ active, tripId, canManage = true, isOwner = true }: 
   </aside>;
 }
 
-export function AtlasPage({ active, tripId, canManage, isOwner, children }: {
-  active?: string; tripId?: string; canManage?: boolean; isOwner?: boolean; children: ReactNode;
+export function AtlasPage({ active, tripId, canManage, children }: {
+  active?: string; tripId?: string; canManage?: boolean; children: ReactNode;
 }) {
   return <div className="atlas-frame" data-view={active}>
     <a className="skip-link" href="#atlas-content">Skip to main content</a>
-    <AtlasRail active={active} tripId={tripId} canManage={canManage} isOwner={isOwner} />
+    <AtlasRail active={active} tripId={tripId} canManage={canManage} />
     <main className="atlas-body atlas-page" id="atlas-content">{children}</main>
   </div>;
 }

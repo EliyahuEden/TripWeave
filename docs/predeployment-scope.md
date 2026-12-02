@@ -1,0 +1,16 @@
+# TripWeave pre-deployment acceptance
+
+This checklist follows the original PRD and the subsequent Travel Design Studio and Modern Travel Atlas briefs. The repository's [screen guide](../DESIGN.md#screen-guide) maps the 18 references to working routes. Separate evaluation and release records describe evidence from local tests, the initial Lisbon provider pilot, and hosted checks.
+
+| Product area | Working locally | Work remaining before declaring the requested scope complete |
+| --- | --- | --- |
+| Accounts and privacy | Email accounts, verification and recovery flows, protected sessions, settings, and a private archive for profile, owned trips, and the account's planning requests | Google sign-in and live email delivery verification. Account deletion needs clear handling for owned and shared trips. Language and notification preferences need working product behavior. |
+| Trip setup and import | Blank trips, samples, shared numbered drafts, confirmed calendar dates, saved preferences, prompt-based city sequences, city and country lookup, per-city stay and travel days, and previewed CSV/TSV imports | Broader free-form parsing and coverage for very small places. PDF, image, document, and booking email imports with review before adding commitments. |
+| Studio and map | Resizable assistant, editor and map, contextual reference discovery, timeline undo and redo, synchronized selection, bundled maps and optional live street tiles and walking previews | Sustained hosted routing, driving and public transit geometry, and routing evidence connected to the feasibility engine. |
+| AI planning and alternatives | Typed interpretation, provisional day plans from Wikipedia or selected places, city-scoped drafts, durable cross-day proposals for named visits, validation, review and approval, follow-ups, and saved-stop comparisons | Broader interpretation and replanning, live venue and hotel coverage, wider AI evaluation, and verified weather or availability-triggered suggestions. |
+| Travel management | Cross-zone transfers, expense tracking, next-stop view, and offline HTML export | In-app offline caching and refresh, where supported by the eventual map and data licenses. |
+| Collaboration | Viewer/editor invitations for undated drafts and dated trips, permissions preserved at date confirmation, read-only public snapshots, revision guards, and a private group shortlist with votes and decisions | Discussion threads and live traveler presence. Shortlist updates currently use polling. |
+| Preference reuse | Opt-in reuse of saved pace when starting a new planning brief | Broader preference reuse as general trip creation gains evidence-backed drafting. |
+| Quality and operations | Automated planning evaluation, privacy-safe traces, aggregate metrics, schema readiness, Docker, and CI | Internal quality dashboard and benchmark history, remaining Firefox accessibility verification, and equivalent smoke checks on a hosted staging environment. |
+
+Purchases, booking modifications, autonomous trip monitoring, and native apps remain outside the requested web release per the PRD. Public deployment and wider paid provider activation require the owner's authorization. See the [managed release checklist](release.md) and [initial live provider results](lisbon-pilot.md).

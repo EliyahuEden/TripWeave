@@ -2,6 +2,63 @@ import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import type { Trip } from "../app/types";
 
+test("resizes and focuses workspace panels, filters pins, and adds a mapped suggestion", async ({ page }) => {
+  expect((await page.request.post("/api/v1/auth/guest")).status()).toBe(201);
+  const response = await page.request.post("/api/v1/trips/sample");
+  expect(response.ok()).toBeTruthy();
+  const trip = await response.json() as Trip;
+  await page.goto("/trips/" + trip.id + "/studio");
+  await expect(page.locator(".signature-toolbar")).toBeVisible();
+  const panel = page.getByRole("region", { name: "Interactive map" });
+  const mode = page.getByRole("group", { name: "Studio view" });
+  const split = page.getByRole("separator", { name: "Resize Assistant panel" });
+  if (await mode.isVisible()) await mode.getByRole("button", { name: "Map", exact: true }).click();
+  else {
+    await expect(split).toHaveAttribute("aria-valuenow", "26");
+    await split.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(split).toHaveAttribute("aria-valuenow", "28");
+    const bounds = (await split.boundingBox())!;
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + 51, bounds.y + bounds.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(async () => Number(await split.getAttribute("aria-valuenow"))).toBeGreaterThan(28);
+    await page.getByRole("button", { name: "Map focus" }).click();
+    await expect(page.getByRole("region", { name: "Itinerary editor" })).toBeHidden();
+  }
+  await panel.getByRole("button", { name: "Food", exact: true }).click();
+  await expect(panel.getByText("No food on this day.")).toBeVisible();
+  await expect(panel.getByRole("button", { name: /Show Chengdu Panda Base/ })).toHaveCount(0);
+  await panel.getByRole("button", { name: "Attractions", exact: true }).click();
+  await expect(panel.getByRole("link", { name: /OpenStreetMap contributors/ })).toBeVisible();
+  await panel.getByRole("button", { name: /Show Chengdu Panda Base/ }).click();
+  await expect(panel.getByRole("button", { name: /Show Chengdu Panda Base/ })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Full-screen map", exact: true }).click();
+  const fullscreen = page.getByRole("dialog", { name: "Full-screen itinerary map" });
+  await expect(fullscreen).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(fullscreen).toHaveCount(0);
+  if (await mode.isVisible()) await mode.getByRole("button", { name: "AI", exact: true }).click();
+  else await page.getByRole("button", { name: "Workspace", exact: true }).click();
+  const assistant = page.getByRole("complementary", { name: "AI travel assistant" });
+  await assistant.getByText("Explore places", { exact: true }).click();
+  const cards = assistant.locator(".studio-discovery");
+  await cards.getByRole("button", { name: "Food", exact: true }).click();
+  await expect(cards.getByText("Jinli Ancient Street", { exact: true })).toBeVisible();
+  await cards.getByRole("button", { name: "Save Jinli Ancient Street for later" }).click();
+  await expect(cards.getByRole("button", { name: /^Saved: Jinli Ancient Street/ })).toBeVisible();
+  await cards.getByRole("button", { name: "Map Jinli Ancient Street" }).click();
+  await expect(panel.getByRole("button", { name: "Preview Jinli Ancient Street suggestion" })).toBeVisible();
+  await panel.getByRole("button", { name: "Add Jinli Ancient Street to day" }).click();
+  const form = page.getByRole("dialog", { name: "Add an activity" });
+  await expect(form.getByLabel("Place source")).toHaveValue("jinli");
+  await form.getByRole("button", { name: "Add activity" }).click();
+  await expect(form).toBeHidden();
+  const updated = await (await page.request.get("/api/v1/trips/" + trip.id)).json() as Trip;
+  expect(updated.activities.some(item => item.day === trip.start_date && item.place.name === "Jinli Ancient Street")).toBeTruthy();
+});
+
 test("creates a trip, adds an activity, syncs the map, moves and persists it", async ({ page }) => {
   await page.goto("/samples/chengdu");
   await expect(page.getByRole("heading", { name: "Four days in Chengdu" })).toBeVisible();
@@ -58,7 +115,7 @@ test("copies the sample and preserves the locked show", async ({ page }, testInf
   await page.getByRole("navigation", { name: "Trip days" }).getByRole("button", { name: /Day 2/ }).click();
   await page.getByRole("button", { name: /Sichuan Opera Culture/ }).click();
   await expect(page.getByLabel("Move activity to another day")).toBeDisabled();
-  if (testInfo.project.name === "desktop") {
+  if (!testInfo.project.use.isMobile) {
     const source = page.locator(".timeline li").filter({ hasText: "People’s Park" }).locator(".drag-handle");
     const dest = page.getByRole("navigation", { name: "Trip days" }).getByRole("button", { name: /Day 3/ });
     await source.dragTo(dest);
@@ -176,9 +233,9 @@ test("runs the local planner, shows its trace, and requires approval", async ({ 
   await assistant.getByText("Tool trace", { exact: true }).click();
   await expect(assistant.getByText(/Look up public starter places · Unavailable/)).toBeVisible();
   await expect(assistant.getByText(/Repair and validate schedule · Proposal ready/)).toBeVisible();
-  const comparison = assistant.getByRole("row", { name: /Late tea/ });
-  await expect(comparison.getByRole("cell").nth(0)).toContainText("19:00");
-  await expect(comparison.getByRole("cell").nth(1)).toContainText("21:00");
+  const comparison = assistant.getByRole("list", { name: "Proposed itinerary changes" }).getByRole("listitem").filter({ hasText: "Late tea" });
+  await expect(comparison.getByText("Saved schedule", { exact: true }).locator("..")).toContainText("19:00");
+  await expect(comparison.getByText("Proposed schedule", { exact: true }).locator("..")).toContainText("21:00");
   await expect(tea.getByText("19:00")).toBeVisible();
 
   await assistant.getByRole("button", { name: "Approve and apply" }).click();

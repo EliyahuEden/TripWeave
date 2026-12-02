@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/newsreader";
+import "maplibre-gl/dist/maplibre-gl.css";
 import "./studio.css";
 import "./journey.css";
 import "./atlas.css";
 import "./atlas-edition.css";
+import "./signature-studio.css";
 
 export const metadata: Metadata = {
   title: "TripWeave | Trip planning studio",

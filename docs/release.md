@@ -21,6 +21,16 @@ Evaluate Google Places and Routes for Lisbon walking itineraries. Google documen
 - Paid calls require approved worker-side reservation ceilings. See the [provider budget settings](local-planning-release.md#gate-for-the-first-live-pilot).
 - Scrape bearer-protected `/metrics` on the private API using `TRIPWEAVE_METRICS_TOKEN` and monitor the public readiness path. Configure alert ownership, thresholds and provider spend caps. Test backup restoration into a separate database before inviting pilot travelers.
 
+### Readiness and planner monitoring
+
+`/healthz` on the API reports process liveness. `/readyz` requires the database migration heads packaged with the API and a successful trip table query. Schema-changing releases and rollbacks need a coordinated database and application rollout. An API image from before or after the database revision reports 503 until they match.
+
+- `tripweave_planning_queued` counts all waiting requests, including those older than 24 hours.
+- `tripweave_planning_oldest_queued_seconds` measures how long the oldest request has waited. A persistent increase points to backlog or a stalled worker.
+- `tripweave_planning_expired_leases` counts jobs whose worker claims have expired. A sustained count warrants checking the worker and database. A transient count can occur during lease recovery.
+
+These gauges expose aggregate queue state. Use the hosting platform’s process monitor to detect worker failure with an empty queue.
+
 ## Release gates
 
 Promote the release after the workspace and billing owner approve the Render resources, the HTTPS domain and SMTP sender are configured, and the licensed Lisbon provider has passed a small venue and walking-route evaluation. Rehearse signup, invitation and recovery from an external network. Verify crash recovery, permissions, backup restore, and approved model behavior before collecting pilot feedback.

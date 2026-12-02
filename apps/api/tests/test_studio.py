@@ -45,11 +45,251 @@ def create(client):
     return response.json()
 
 
+def test_shared_draft_confirms_once_and_preserves_access_and_stop_order(studio):
+    app, _ = studio
+    with TestClient(app) as owner, TestClient(app) as editor, TestClient(app) as viewer, TestClient(app) as outsider:
+        assert owner.post("/api/v1/auth/guest").status_code == 201
+        assert outsider.post("/api/v1/auth/guest").status_code == 201
+        for client, email in ((editor, "draft-editor@example.com"), (viewer, "draft-viewer@example.com")):
+            assert client.post("/api/v1/auth/signup", json={"email": email, "password": "local-test-pass"}).status_code == 201
+        body = {"name": "Bucharest in December", "request_key": str(uuid4()), "travel_month": "12",
+                "destinations": [{"name": "Bucharest", "timezone": "Europe/Bucharest", "days": 6}]}
+        created = owner.post("/api/v1/journey-drafts", json=body)
+        assert created.status_code == 201, created.text
+        draft = created.json()
+        root = f"/api/v1/trips/{draft['id']}"
+        assert owner.post("/api/v1/journey-drafts", json=body).json()["id"] == draft["id"]
+        assert owner.get(root).status_code == 409
+        assert outsider.get(root + "/draft").status_code == 404
+        assert owner.get("/api/v1/trips").json() == []
+        assert owner.get("/api/v1/journey-drafts").json() == [draft]
+
+        def invite(role):
+            response = owner.post(root + "/invitations", json={"role": role})
+            assert response.status_code == 201, response.text
+            return response.json()["token"]
+
+        pending = invite("editor")
+        for client, role in ((editor, "editor"), (viewer, "viewer")):
+            assert client.post("/api/v1/invitations/redeem", json={"token": invite(role)}).status_code == 200
+            assert client.get(root + "/draft").json()["role"] == role
+        request = {"revision": draft["revision"], "start_date": "2027-12-06"}
+        preview = owner.post(root + "/draft/preview", json=request)
+        assert preview.status_code == 200 and preview.json()["end_date"] == "2027-12-11"
+        assert viewer.post(root + "/draft/confirm", json=request).status_code == 403
+        stops = [{"name": name, "day": 1, "duration_minutes": 60} for name in ("Therme Spa", "Old Town")]
+        stops.extend({"name": name, "category": category, "day": 5, "duration_minutes": 60} for name, category in (
+            ("History Museum", "Culture"), ("Old Town Restaurant", "Food"), ("Local Market", "Shopping"),
+        ))
+        saved = editor.put(root + "/draft", json={"name": draft["name"], "revision": draft["revision"],
+                                          "destinations": draft["destinations"], "stops": stops})
+        assert saved.status_code == 200, saved.text
+        assert owner.post(root + "/draft/confirm", json=request).status_code == 409
+        confirmed_input = request | {"revision": saved.json()["revision"]}
+        assert editor.post(root + "/draft/preview", json=confirmed_input).status_code == 200
+        result = editor.post(root + "/draft/confirm", json=confirmed_input)
+        assert result.status_code == 200, result.text
+        trip = result.json()
+        assert trip["id"] == draft["id"] and trip["role"] == "editor"
+        assert [row["place"]["name"] for row in trip["activities"] if row["day"] == "2027-12-06"] == ["Therme Spa", "Old Town"]
+        assert editor.post(root + "/draft/confirm", json=confirmed_input).json() == trip
+        assert viewer.get(root).json()["role"] == "viewer"
+        assert owner.get("/api/v1/journey-drafts").json() == []
+        outsider.post("/api/v1/auth/signup", json={"email": "draft-late@example.com", "password": "local-test-pass"})
+        assert outsider.post("/api/v1/invitations/redeem", json={"token": pending}).status_code == 200
+
+        move = editor.post(root + "/planning-runs", json={"revision": trip["revision"],
+                          "prompt": "Move our spa visit to Thursday morning and make Friday more focused on shopping and restaurants"})
+        assert move.status_code == 202, move.text
+        assert run_once(make_engine(_))
+        ready = editor.get(root + "/planning-runs/" + move.json()["id"]).json()
+        assert ready["state"] == "review", ready
+        proposal = ready["output"]["proposal"]
+        assert next(row for row in proposal["changes"] if row.get("day"))["day"] == "2027-12-09"
+        assert editor.get(root).json()["activities"][0]["day"] == "2027-12-06"
+        endpoint = root + "/schedule-proposals/" + proposal["id"]
+        applied = editor.post(endpoint + "/apply", json={"revision": trip["revision"]})
+        assert applied.status_code == 200, applied.text
+        spa = next(row for row in applied.json()["activities"] if row["place"]["name"] == "Therme Spa")
+        assert (spa["day"], spa["start_time"]) == ("2027-12-09", "09:00:00")
+        assert [row["place"]["name"] for row in applied.json()["activities"] if row["day"] == "2027-12-10"] == [
+            "Old Town Restaurant", "Local Market", "History Museum",
+        ]
+        undone = editor.post(endpoint + "/undo", json={"revision": applied.json()["revision"]})
+        assert undone.status_code == 200, undone.text
+        assert undone.json()["activities"][0]["day"] == "2027-12-06"
+
+
+def test_readiness_rejects_missing_and_older_schema(tmp_path, monkeypatch):
+    url = f"sqlite:///{(tmp_path / 'readiness.sqlite3').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    with TestClient(create_app(url, embedded_planner=False)) as client:
+        assert client.get("/healthz").status_code == 200
+        assert client.get("/readyz").status_code == 503
+        command.upgrade(config, "0019")
+        assert client.get("/readyz").status_code == 503
+        command.upgrade(config, "head")
+        assert client.get("/readyz").status_code == 200
+
+
+def test_undated_migration_keeps_dated_trip_references(tmp_path, monkeypatch):
+    url = f"sqlite:///{(tmp_path / 'saved-trips.sqlite3').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    command.upgrade(config, "0022")
+    with make_engine(url).begin() as connection:
+        connection.exec_driver_sql("INSERT INTO users (id) VALUES ('owner')")
+        connection.exec_driver_sql("INSERT INTO trips (id,name,start_date,end_date,timezone,revision,sample,archived) VALUES "
+                                   "('trip','Existing trip','2027-05-01','2027-05-02','Europe/Paris',1,0,0)")
+        connection.exec_driver_sql("INSERT INTO trip_members (trip_id,user_id,role) VALUES ('trip','owner','owner')")
+        connection.exec_driver_sql("INSERT INTO trip_days (trip_id,date) VALUES ('trip','2027-05-01')")
+    command.upgrade(config, "head")
+    command.downgrade(config, "0022")
+    command.upgrade(config, "head")
+    with make_engine(url).connect() as connection:
+        assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
+        assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+        assert connection.exec_driver_sql("SELECT name FROM trips").scalar_one() == "Existing trip"
+        assert connection.exec_driver_sql("SELECT user_id FROM trip_members").scalar_one() == "owner"
+        assert connection.exec_driver_sql("SELECT date FROM trip_days").scalar_one() == "2027-05-01"
+
+
+def test_group_shortlist_keeps_voting_private_and_approval_atomic(studio):
+    app, _ = studio
+    with TestClient(app) as owner, TestClient(app) as viewer, TestClient(app) as outsider:
+        assert owner.post("/api/v1/auth/guest").status_code == 201
+        assert outsider.post("/api/v1/auth/guest").status_code == 201
+        trip = create(owner)
+        trip_root = f"/api/v1/trips/{trip['id']}"
+        root = trip_root + "/suggestions"
+        invite = owner.post(trip_root + "/invitations", json={"role": "viewer"}).json()
+        assert viewer.post("/api/v1/auth/signup", json={
+            "email": "shortlist@example.com", "password": "local-test-pass",
+        }).status_code == 201
+        assert viewer.post("/api/v1/invitations/redeem", json={"token": invite["token"]}).status_code == 200
+        suggestion = {"place": {"name": "Tea garden"}, "duration_minutes": 60, "note": "Quiet courtyard"}
+        assert outsider.get(root).status_code == 404
+        assert outsider.post(root, json=suggestion).status_code == 404
+        created = viewer.post(root, json=suggestion)
+        assert created.status_code == 201, created.text
+        item, = created.json()["suggestions"]
+        assert item["suggested_by_you"] and not created.json()["can_decide"]
+        assert viewer.post(root, json=suggestion).status_code == 409
+        endpoint = root + "/" + item["id"]
+        for option in ("prefer", "prefer", "skip", None, "prefer"):
+            assert viewer.put(endpoint + "/vote", json={"vote": option}).status_code == 200
+        public_vote, = owner.get(root).json()["suggestions"]
+        assert (public_vote["prefer_count"], public_vote["skip_count"], public_vote["own_vote"]) == (1, 0, None)
+        assert "shortlist@example.com" not in str(public_vote)
+        approval = {"revision": trip["revision"], "day": trip["start_date"]}
+        assert viewer.post(endpoint + "/add", json=approval).status_code == 403
+        assert not owner.get(trip_root).json()["activities"]
+        assert owner.post(endpoint + "/add", json=approval | {"day": "2026-01-01"}).status_code == 422
+        assert owner.post(endpoint + "/add", json=approval | {"revision": 2}).status_code == 409
+        approved = owner.post(endpoint + "/add", json=approval)
+        assert approved.status_code == 200, approved.text
+        added, = owner.get(trip_root).json()["activities"]
+        assert added["place"]["name"] == "Tea garden" and added["place"]["source"] == "manual"
+        assert added["start_time"] is None and not added["locked"] and added["notes"] == ""
+        revision = approved.json()["revision"]
+        assert owner.post(endpoint + "/add", json=approval | {"revision": revision}).status_code == 409
+        assert viewer.put(endpoint + "/vote", json={"vote": "skip"}).status_code == 409
+        published = owner.post(trip_root + "/share", json={"revision": revision}).json()
+        snapshot = outsider.post("/api/v1/shared-itinerary", json={"token": published["token"]}).json()
+        assert "Quiet courtyard" not in str(snapshot) and "suggestions" not in snapshot
+        member = next(row for row in owner.get(trip_root + "/collaboration").json()["members"] if row["role"] == "viewer")
+        assert owner.request("DELETE", trip_root + "/members/" + member["id"],
+                             json={"revision": revision}).status_code == 200
+        assert viewer.get(root).status_code == 404
+        assert owner.get(root).json()["suggestions"][0]["prefer_count"] == 0
+
+
+def test_account_archive_exports_owned_trip_and_only_own_planning_runs(studio):
+    app, _ = studio
+    archive_path = "/api/v1/account/export"
+    with TestClient(app) as owner, TestClient(app) as editor:
+        assert owner.get(archive_path).status_code == 401
+        assert owner.post("/api/v1/auth/guest").status_code == 201
+        trip = create(owner)
+        trip = add(owner, trip, notes="Private owned-trip note").json()
+        root = f"/api/v1/trips/{trip['id']}"
+        invite = owner.post(root + "/invitations", json={"role": "editor"}).json()
+        assert editor.post("/api/v1/auth/signup", json={
+            "email": "backup@example.com", "password": "local-test-pass",
+        }).status_code == 201
+        assert editor.post("/api/v1/invitations/redeem", json={"token": invite["token"]}).status_code == 200
+        owner_run = owner.post(root + "/planning-runs", json={
+            "prompt": "Check owner schedule", "revision": trip["revision"],
+        })
+        assert owner_run.status_code == 202
+        assert owner.post(root + "/planning-runs/" + owner_run.json()["id"] + "/cancel").status_code == 200
+        editor_run = editor.post(root + "/planning-runs", json={
+            "prompt": "Private editor request", "revision": trip["revision"],
+        })
+        assert editor_run.status_code == 202
+        response = owner.get(archive_path)
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "no-store"
+        assert "Private editor request" not in response.text and invite["token"] not in response.text
+        archive = response.json()
+        assert archive["owned_trips"][0]["itinerary"]["activities"][0]["notes"] == "Private owned-trip note"
+        assert [item["run"]["id"] for item in archive["planning_runs"]] == [owner_run.json()["id"]]
+        shared = editor.get(archive_path).json()
+        assert shared["email"] == "backup@example.com" and shared["owned_trips"] == []
+        assert shared["shared_trips"][0]["id"] == trip["id"] and "activities" not in shared["shared_trips"][0]
+        assert [item["run"]["id"] for item in shared["planning_runs"]] == [editor_run.json()["id"]]
+
+
 def add(client, trip, *, sample=True, **override):
     payload = dict(DETAILS, day=trip["start_date"], revision=trip["revision"], **(
         {"sample_id": "wenshu"} if sample else {"place": {"name": "Tea stop", "category": "Food"}}
     ))
     return client.post(f"/api/v1/trips/{trip['id']}/activities", json=payload | override)
+
+
+def test_saved_day_comparison_uses_one_snapshot_and_requires_current_approval(studio):
+    app, _ = studio
+    with TestClient(app) as client, TestClient(app) as outsider:
+        client.post("/api/v1/auth/guest")
+        outsider.post("/api/v1/auth/guest")
+        trip = create(client)
+        trip = add(client, trip, start_time="09:00", locked=True, duration_minutes=30).json()
+        trip = add(client, trip, sample=False, start_time=None, duration_minutes=30).json()
+        fixed, flexible = [row["id"] for row in trip["activities"]]
+        path = "/api/v1/trips/" + trip["id"]
+        day = trip["start_date"]
+        payload = {"day": day, "revision": trip["revision"]}
+        assert outsider.post(path + "/schedule-options", json=payload).status_code == 404
+        assert client.post(path + "/schedule-options", json=payload | {"day": "2029-12-31"}).status_code == 422
+        blocked, = client.post(path + "/schedule-options", json=payload).json()
+        assert blocked["paces"] == ["standard", "relaxed"]
+        assert blocked["proposal"]["id"] is None
+        assert blocked["proposal"]["unscheduled_ids"] == [flexible]
+        trip = client.put(f"{path}/evidence/{day}/transit/{fixed}/{flexible}", json={
+            "minutes": 10, "source": "Fixture estimate", "revision": trip["revision"],
+        }).json()
+        assert client.post(path + "/schedule-options", json=payload).status_code == 409
+        payload["revision"] = trip["revision"]
+        standard, relaxed = client.post(path + "/schedule-options", json=payload).json()
+        for option, pace, start in [(standard, "standard", "09:40:00"), (relaxed, "relaxed", "09:55:00")]:
+            assert option["paces"] == [pace]
+            change, = option["proposal"]["changes"]
+            assert change["activity_id"] == flexible and change["start_time"] == start
+            assert option["proposal"]["result"]["status"] == "partially_verified"
+        assert client.get(path).json() == trip
+        revision = {"revision": trip["revision"]}
+        action = path + "/schedule-proposals/"
+        undo_target = path + "/schedule-options/applied"
+        assert client.get(undo_target).json() is None
+        saved = client.post(action + relaxed["proposal"]["id"] + "/apply", json=revision).json()
+        assert client.get(undo_target).json() == {"id": relaxed["proposal"]["id"], "revision": saved["revision"]}
+        assert outsider.get(undo_target).status_code == 404
+        assert [a["start_time"] for a in saved["activities"]] == ["09:00:00", "09:55:00"]
+        assert client.post(action + standard["proposal"]["id"] + "/apply", json=revision).status_code == 409
+        undone = client.post(action + relaxed["proposal"]["id"] + "/undo", json={"revision": saved["revision"]}).json()
+        assert undone["activities"] == trip["activities"]
+        assert client.get(undo_target).json() is None
 
 
 def test_trip_round_trip_order_dates_and_archive(studio):
@@ -613,7 +853,7 @@ def test_verified_account_recovery_rotates_password_and_sessions(studio):
 
 
 def test_operations_metrics_require_bearer_and_expose_aggregates(studio, monkeypatch):
-    app, _ = studio
+    app, url = studio
     monkeypatch.setenv("TRIPWEAVE_METRICS_TOKEN", "test-metrics-only")
     with TestClient(app) as client:
         assert client.get("/metrics").status_code == 404
@@ -621,6 +861,34 @@ def test_operations_metrics_require_bearer_and_expose_aggregates(studio, monkeyp
         assert response.status_code == 200, response.text
         assert 'tripweave_model_tokens_24h{direction="input"} 0' in response.text
         assert "tripweave_proposals_applied_24h 0" in response.text
+        assert "tripweave_planning_queued 0" in response.text
+        assert "tripweave_planning_oldest_queued_seconds 0" in response.text
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        runs = []
+        for _ in range(3):
+            trip = create(client)
+            created = client.post(f"/api/v1/trips/{trip['id']}/planning-runs", json={
+                "prompt": "Private trip request", "revision": trip["revision"],
+            })
+            assert created.status_code == 202
+            runs.append(created.json()["id"])
+        engine = make_engine(url)
+        with Session(engine) as db:
+            moment = now()
+            db.get(PlanningRun, runs[0]).created_at = moment - timedelta(hours=25)
+            for run_id, offset in zip(runs[1:], (-10, 60)):
+                run = db.get(PlanningRun, run_id)
+                run.state = "running"
+                run.lease_until = moment + timedelta(seconds=offset)
+            db.commit()
+        engine.dispose()
+        metrics = client.get("/metrics", headers={"Authorization": "Bearer test-metrics-only"}).text
+        assert "tripweave_planning_queued 1\n" in metrics
+        assert "tripweave_planning_expired_leases 1\n" in metrics
+        lines = dict(line.split(" ", 1) for line in metrics.splitlines() if not line.startswith("#"))
+        assert int(lines["tripweave_planning_oldest_queued_seconds"]) >= 25 * 60 * 60
+        assert "Private trip request" not in metrics
+        assert all(run_id not in metrics for run_id in runs)
 
 
 def test_planning_request_key_replays_without_quota_or_duplicate_run(studio):
@@ -944,6 +1212,138 @@ def test_lisbon_brief_worker_variants_approval_and_undo(studio):
         assert undone.json()["activities"] == trip["activities"]
 
 
+def test_confirmed_prompt_queues_chengdu_drafts_and_waits_for_approval(studio):
+    app, url = studio
+    with TestClient(app) as client:
+        interpret = "/api/v1/trip-briefs/interpret"
+        prompt = "A relaxed 4-day trip in Chengdu starting May 12, 2027 for 2 travelers. Chengdu Panda Base and food."
+        parsed = client.post(interpret, json={"prompt": prompt}).json()
+        assert parsed["destination"] == "chengdu" and parsed["pace"] == "relaxed"
+        assert (parsed["start_date"], parsed["end_date"], parsed["travelers"]) == ("2027-05-12", "2027-05-15", 2)
+        assert parsed["must_visit"] == ["pandas"] and "Food" in parsed["interests"]
+        unknown = client.post(interpret, json={"prompt": "Somewhere in Japan next spring. A relaxed or active trip."}).json()
+        assert unknown["destination"] is unknown["start_date"] is unknown["pace"] is None
+        assert len(unknown["questions"]) == 3
+        conflicting = client.post(interpret, json={"prompt": "4 days in Lisbon from 2027-05-10 to 2027-05-11"}).json()
+        assert conflicting["start_date"] == "2027-05-10" and conflicting["end_date"] is None
+        range_result = client.post(interpret, json={"prompt": "Chengdu from May 10–12, 2027 for two people."}).json()
+        assert (range_result["start_date"], range_result["end_date"], range_result["travelers"]) == ("2027-05-10", "2027-05-12", 2)
+        route = "/api/v1/trips/from-brief"
+        data = {"name": "Chengdu trip", "request_key": str(uuid4()),
+                "brief": {key: parsed[key] for key in ("pace", "travelers", "interests", "must_visit", "protect_arrival")},
+                **{key: parsed[key] for key in ("destination", "start_date", "end_date")}}
+        assert client.post(route, json=data).status_code == 401
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        assert client.post(route, json=data | {"brief": {"must_visit": ["lisbon-tower"]}}).status_code == 422
+        response = client.post(route, json=data)
+        assert response.status_code == 202, response.text
+        trip = response.json()
+        assert trip["timezone"] == "Asia/Shanghai" and not trip["activities"]
+        assert client.post(route, json=data).json()["id"] == trip["id"]
+        assert len(client.get("/api/v1/trips").json()) == 1
+        root = "/api/v1/trips/" + trip["id"]
+        assert run_once(make_engine(url))
+        run, = client.get(root + "/starter-runs").json()
+        assert run["state"] == "review", run
+        drafts = run["output"]["variants"]
+        assert len(drafts) > 1
+        for draft in drafts:
+            assert any(visit["catalog_id"] == "pandas" for visit in draft["visits"])
+            assert all(not visit["catalog_id"].startswith("lisbon-") for visit in draft["visits"])
+            assert draft["result"]["status"] == "partially_verified"
+        assert not client.get(root).json()["activities"]
+        approved = client.post(root + "/schedule-proposals/" + drafts[0]["id"] + "/apply",
+                               json={"revision": trip["revision"]})
+        assert approved.status_code == 200, approved.text
+        assert all(item["start_time"] is None and item["place"]["source"] == "sample" for item in approved.json()["activities"])
+
+
+def test_single_draft_visit_approval_respects_day_limits_and_is_undoable(studio):
+    app, url = studio
+    with TestClient(app) as client, TestClient(app) as outsider:
+        client.post("/api/v1/auth/guest")
+        outsider.post("/api/v1/auth/guest")
+        data = {"name": "Trip with a flexible month", "destination": "lisbon", "start_date": "2027-05-01", "end_date": "2027-05-04",
+                "brief": {"protect_arrival": True, "must_visit": ["lisbon-tower"]},
+                "preferences": {"origin": "Porto", "companions": "Friends", "flexible_month": "2027-05",
+                                "budget": "EUR 400", "rhythm": "Later starts"}, "request_key": str(uuid4())}
+        created = client.post("/api/v1/trips/from-brief", json=data)
+        assert created.status_code == 202, created.text
+        trip = created.json()
+        path = "/api/v1/trips/" + trip["id"]
+        assert trip["preferences"]["origin"] == "Porto" and trip["preferences"]["flexible_month"] == "2027-05"
+        assert trip["preferences"]["pace"] == "balanced"
+        assert run_once(make_engine(url))
+        run, = client.get(path + "/starter-runs").json()
+        draft = run["output"]["variants"][0]
+        approval = {"revision": trip["revision"], "day": "2027-05-03", "catalog_id": "lisbon-tower"}
+        action = path + "/schedule-proposals/" + draft["id"] + "/visit"
+        assert outsider.post(action, json=approval).status_code == 404
+        assert client.post(action, json=approval | {"catalog_id": "pandas"}).status_code == 422
+        assert client.post(action, json=approval | {"day": "2027-05-01"}).status_code == 422
+        assert not client.get(path).json()["activities"]
+        response = client.post(action, json=approval)
+        assert response.status_code == 200, response.text
+        applied = response.json()
+        activity, = applied["trip"]["activities"]
+        assert activity["day"] == "2027-05-03" and activity["start_time"] is None
+        assert activity["place"]["name"] == "Belém Tower"
+        assert client.post(action, json=approval).status_code == 409
+        older_client_update = {key: trip[key] for key in ("name", "destinations", "start_date", "end_date", "timezone")}
+        undone = client.post(path + "/schedule-proposals/" + applied["proposal_id"] + "/undo",
+                             json={"revision": applied["trip"]["revision"]}).json()
+        assert not undone["activities"]
+        edited = client.put(path, json=older_client_update | {"revision": undone["revision"]}).json()
+        assert edited["preferences"] == trip["preferences"]
+
+
+def test_prompt_model_requires_consent_and_preserves_local_facts(studio, monkeypatch):
+    from tripweave import model_intent, operations, planner_worker
+
+    _, url = studio
+    monkeypatch.setenv("TRIPWEAVE_PROMPT_MODEL", "1")
+    monkeypatch.setenv("TRIPWEAVE_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("TRIPWEAVE_OPENAI_MODEL", "fixture-model")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    monkeypatch.setenv("TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS", "20")
+    monkeypatch.setenv("TRIPWEAVE_MODEL_CALL_MAX_MICROS", "10")
+    monkeypatch.setenv("TRIPWEAVE_RATE_LIMITS", "1")
+    signal = object()
+    monkeypatch.setattr(planner_worker, "connect_signal", lambda: signal)
+    rate_calls = []
+    monkeypatch.setattr(operations, "rate_limit", lambda redis, action, email=None: rate_calls.append((redis, action, email)))
+    model_calls = []
+
+    def fixture_response(endpoint, body, headers, timeout):
+        model_calls.append(body)
+        return {"status": "completed", "usage": {"input_tokens": 35, "output_tokens": 10},
+                "output": [{"type": "function_call", "name": "read_trip_preferences",
+                            "arguments": '{"pace":"active","travelers":2}' if len(model_calls) == 1
+                            else '{"pace":"relaxed","travelers":0}'}]}
+
+    monkeypatch.setattr(model_intent, "post_json", fixture_response)
+    app = create_app(url, embedded_planner=False)
+    prompt = "A relaxed trip for my partner and me. Three days in Lisboa starting June 1, 2027."
+    with TestClient(app) as client:
+        route = "/api/v1/trip-briefs/model-interpret"
+        assert client.post(route, json={"prompt": prompt, "consent": True}).status_code == 401
+        assert client.post("/api/v1/auth/signup", json={"email": "brief@example.com", "password": "local-test-pass"}).status_code == 201
+        assert client.get("/api/v1/trip-briefs/capabilities").json() == {"model_assistance": True}
+        assert client.post(route, json={"prompt": prompt, "consent": False}).status_code == 422
+        assert not model_calls
+        assisted = client.post(route, json={"prompt": prompt, "consent": True}).json()
+        assert assisted["interpretation"] == "model" and assisted["travelers"] == 2
+        assert assisted["pace"] == "relaxed" and assisted["destination"] == "lisbon"
+        assert assisted["end_date"] == "2027-06-03"
+        assert model_calls[0]["store"] is False and model_calls[0]["tool_choice"]["name"] == "read_trip_preferences"
+        assert model_calls[0]["input"] == '{"request": "' + prompt + '"}'
+        for _ in range(2):
+            fallback = client.post(route, json={"prompt": prompt, "consent": True}).json()
+            assert fallback["interpretation"] == "local_fallback" and fallback["travelers"] is None
+        assert len(model_calls) == 2
+        assert rate_calls.count((signal, "brief", "brief@example.com")) == 3
+
+
 def test_starter_requires_supported_brief_and_reports_unplaced_must_visit(studio):
     from uuid import uuid4
 
@@ -970,6 +1370,150 @@ def test_starter_requires_supported_brief_and_reports_unplaced_must_visit(studio
         assert result["state"] == "needs_input"
         assert "did not fit" in result["output"]["message"]
         assert not result["output"]["variants"]
+
+
+def test_multi_city_brief_keeps_drafts_in_city_stay_windows(studio):
+    from uuid import uuid4
+
+    app, url = studio
+    with TestClient(app) as client:
+        parsed = client.post("/api/v1/trip-briefs/interpret", json={
+            "prompt": "Plan 6 days in Paris, France then Kyoto from 2027-05-10 to 2027-05-15 with gardens.",
+        }).json()
+        assert [city["name"] for city in parsed["destinations"]] == ["Paris, France", "Kyoto"]
+        assert parsed["destinations"][0]["timezone"] == "Europe/Paris"
+        lengths = client.post("/api/v1/trip-briefs/interpret", json={
+            "prompt": "Visit Paris for two days then Kyoto (four days) starting May 10, 2027.",
+        }).json()
+        assert [(city["name"], city["days"]) for city in lengths["destinations"]] == [("Paris", 2), ("Kyoto", 4)]
+        assert lengths["end_date"] == "2027-05-15"
+        starts_first = client.post("/api/v1/trip-briefs/interpret", json={
+            "prompt": "Stay in Reykjavík starting May 10, 2027 for four days.",
+        }).json()
+        assert starts_first["end_date"] == "2027-05-13"
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        data = {
+            "name": "Paris and Kyoto",
+            "request_key": str(uuid4()),
+            "start_date": parsed["start_date"], "end_date": parsed["end_date"],
+            "destinations": [
+                {"name": "Paris, France", "days": 3, "timezone": "Europe/Paris"},
+                {"name": "Kyoto", "days": 3, "timezone": "Asia/Tokyo", "arrival_day": True},
+            ],
+            "brief": {"places": [
+                {"destination": "Paris, France", "name": "Louvre", "duration_minutes": 90, "category": "Culture"},
+                {"destination": "Kyoto", "name": "Kyoto Imperial Palace", "duration_minutes": 60,
+                 "latitude": 35.0254, "longitude": 135.7621, "article_id": 111},
+            ]},
+        }
+        route = "/api/v1/trips/from-brief"
+        invalid = client.post(route, json=data | {"destinations": data["destinations"][:1]})
+        assert invalid.status_code == 422
+        wrong_city = {"places": [data["brief"]["places"][0] | {"destination": "Osaka"}]}
+        assert client.post(route, json=data | {"brief": wrong_city}).status_code == 422
+        assert client.get("/api/v1/trips").json() == []
+        saved = client.post(route, json=data)
+        assert saved.status_code == 202, saved.text
+        trip = saved.json()
+        assert [(row["destination"], row["kind"], row["start_date"], row["timezone"]) for row in trip["stages"]] == [
+            ("Paris, France", "stay", "2027-05-10", "Europe/Paris"),
+            ("Kyoto", "travel", "2027-05-13", "Asia/Tokyo"),
+            ("Kyoto", "stay", "2027-05-14", "Asia/Tokyo"),
+        ]
+        assert client.post(route, json=data).json()["id"] == trip["id"]
+        assert run_once(make_engine(url))
+        root = "/api/v1/trips/" + trip["id"]
+        run, = client.get(root + "/starter-runs").json()
+        assert run["state"] == "review", run
+        proposal = run["output"]["variants"][0]
+        assert {(visit["name"], visit["destination"], visit["day"]) for visit in proposal["visits"]} == {
+            ("Louvre", "Paris, France", "2027-05-10"), ("Kyoto Imperial Palace", "Kyoto", "2027-05-14"),
+        }
+        assert client.get(root).json()["activities"] == []
+        review = root + "/schedule-proposals/" + proposal["id"]
+        kyoto = next(item for item in proposal["visits"] if item["destination"] == "Kyoto")
+        for day in ("2027-05-12", "2027-05-13"):
+            assert client.post(review + "/visit", json={
+                "revision": trip["revision"], "catalog_id": kyoto["catalog_id"], "day": day,
+            }).status_code == 422
+        applied = client.post(review + "/apply", json={"revision": trip["revision"]})
+        assert applied.status_code == 200, applied.text
+        rows = applied.json()["activities"]
+        assert [row["start_time"] for row in rows] == [None, None]
+        palace = next(item for item in rows if item["day"] == "2027-05-14")
+        assert palace["notes"] == "Location reference: https://en.wikipedia.org/?curid=111"
+        assert palace["place"]["hours_status"] == "unknown"
+        assert client.post(review + "/undo", json={"revision": applied.json()["revision"]}).json()["activities"] == []
+        blank = client.post(route, json={
+            "name": "Small town visit", "request_key": str(uuid4()), "start_date": "2027-06-01", "end_date": "2027-06-02",
+            "destinations": [{"name": "Castro Laboreiro", "days": 2, "timezone": "Europe/Lisbon"}], "brief": {},
+        })
+        assert blank.status_code == 202 and blank.json()["activities"] == []
+        assert client.get(f"/api/v1/trips/{blank.json()['id']}/starter-runs").json() == []
+
+
+def test_city_lookup_handles_accents_and_ambiguous_destinations(studio):
+    from tripweave import city_index
+
+    app, _ = studio
+    with TestClient(app) as client:
+        route = "/api/v1/destinations/search"
+        options = client.get(route, params={"q": "Reykjavik"}).json()
+        assert options[0]["name"] == "Reykjavík" and options[0]["timezone"] == "Atlantic/Reykjavik"
+        assert len(client.get(route, params={"q": "Springfield"}).json()) > 1
+        assert city_index.suggest_timezone("Springfield") == (True, None)
+        options = client.get(route, params={"q": "Paris, France"}).json()
+        assert options[0]["country_code"] == "FR" and options[0]["timezone"] == "Europe/Paris"
+        options = client.get(route, params={"q": "Romano Banco, Lombardy, Italy"}).json()
+        assert [(city["id"], city["timezone"]) for city in options] == [("8948705", "Europe/Rome")]
+        assert client.get(route, params={"q": "Romano Banco, Lombardy, France"}).json() == []
+        assert city_index.suggest_timezone("Romano Banco, Lombardy, Italy") == (True, "Europe/Rome")
+
+
+def test_place_reference_is_opt_in_bounded_and_disambiguates(studio, monkeypatch):
+    from tripweave import operations, place_reference
+    from tripweave.provider_http import ProviderUnavailable
+
+    app, _ = studio
+    limits, requests = [], []
+    monkeypatch.setattr(operations, "rate_limit", lambda _redis, op, actor=None, *, required=False: limits.append((op, required)))
+
+    def query(params):
+        requests.append(params)
+        if params.get("titles") == "Springfield":
+            return {"pages": [{"ns": 0, "title": "Springfield", "pageprops": {"disambiguation": ""}}]}
+        if params.get("titles") == "Unavailable":
+            raise ProviderUnavailable()
+        if params.get("generator") == "search":
+            return {"pages": [
+                {"title": "A city district", "pageid": 12345, "coordinates": [{"globe": "earth", "lat": 48.85, "lon": 2.35}]},
+                {"title": "Botanical Garden", "pageid": 12346, "coordinates": [{"globe": "earth", "lat": 48.85, "lon": 2.35}]},
+                {"title": "Faraway Garden", "pageid": 12347, "coordinates": [{"globe": "earth", "lat": 49.85, "lon": 2.35}]},
+            ]}
+        raise AssertionError(params)
+
+    monkeypatch.setattr(place_reference, "query", query)
+    place_reference.nearby.cache_clear()
+    try:
+        with TestClient(app) as client:
+            route = "/api/v1/trip-briefs/place-references"
+            assert client.post(route, json={"article": "Springfield"}).status_code == 401
+            assert not requests
+            assert client.post("/api/v1/auth/guest").status_code == 201
+            assert client.post(route, json={"article": "Springfield"}).json()["places"] == []
+            assert len(requests) == 1
+            city = client.get("/api/v1/destinations/search", params={"q": "Paris, France"}).json()[0]
+            result = client.post(route, json={"city_id": city["id"], "keywords": "museum"}).json()
+            assert result["anchor_url"] == f"https://www.geonames.org/{city['id']}/"
+            assert result["places"][0]["article_id"] == 12345
+            assert requests[-1]["gsrsearch"].startswith('"museum" nearcoord:10km,')
+            visits = client.post(route, json={"city_id": city["id"], "keywords": "garden", "match_titles": True}).json()
+            assert [place["article_id"] for place in visits["places"]] == [12346]
+            assert requests[-1]["gsrsearch"].startswith('intitle:"garden" nearcoord:10km,')
+            assert client.post(route, json={"article": "Unavailable"}).status_code == 503
+            assert limits.count(("place_reference", True)) == 4
+    finally:
+        place_reference.nearby.cache_clear()
 
 
 def test_saved_catalog_is_private_and_idempotent(studio):
@@ -1140,6 +1684,8 @@ def test_private_budget_and_settings_round_trip(studio):
         assert visitor.get("/api/v1/settings").status_code == 401
         assert owner.post("/api/v1/auth/guest").status_code == 201
         preferences = dict(display_name="Alex", bio="Walkable cities", pace="relaxed", currency="GBP", timezone="Europe/Lisbon")
+        assert owner.put("/api/v1/settings", json=preferences).json() == preferences | {"reuse_pace": False}
+        preferences["reuse_pace"] = True
         assert owner.put("/api/v1/settings", json=preferences).json() == preferences
         assert owner.get("/api/v1/settings").json() == preferences
         assert owner.put("/api/v1/settings", json=preferences | {"timezone": "No/Such"}).status_code == 422
@@ -1248,6 +1794,11 @@ def test_destination_stages_reserve_travel_days_and_validate_ranges(studio):
         assert client.put(root + "/stages", json=payload).status_code == 409
         assert client.put(root, json=TRIP | {"destinations": ["Chengdu"], "revision": staged["revision"]}).status_code == 409
         added = add(client, staged, start_time=None).json()
+        option, = client.post(root + "/schedule-options", json={
+            "day": travel["start_date"], "revision": added["revision"],
+        }).json()
+        assert option["proposal"]["unavailable"] == "protected_day"
+        assert option["proposal"]["id"] is None
         run = client.post(root + "/planning-runs", json={
             "prompt": "Schedule the unscheduled activities.", "revision": added["revision"],
         })

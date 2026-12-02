@@ -39,6 +39,10 @@ class NoRedirects(HTTPRedirectHandler):
 def post_json(url: str, body: dict, headers: dict[str, str], timeout: float):
     request = Request(url, data=json.dumps(body).encode(),
                       headers={"Content-Type": "application/json", **headers})
+    return read_json(request, timeout)
+
+
+def read_json(request: Request, timeout: float):
     deadline = monotonic() + timeout
     try:
         with build_opener(NoRedirects()).open(request, timeout=timeout) as reply:

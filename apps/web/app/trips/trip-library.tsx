@@ -8,11 +8,12 @@ import { AtlasLoading } from "../atlas-feedback";
 import { atlasCity } from "../atlas-shell";
 import { sampleHref, studioHref } from "../journey-routes";
 import { PhotoCredit } from "../public-shell";
-import { ApiError, dateRange, request, type TripSummary } from "../types";
+import { ApiError, dateRange, request, type JourneyDraft, type TripSummary } from "../types";
 
 export function TripLibrary() {
   const [state, setState] = useState<"loading" | "ready" | "sign-in" | "error">("loading");
   const [trips, setTrips] = useState<TripSummary[]>([]);
+  const [drafts, setDrafts] = useState<JourneyDraft[]>([]);
   const [attempt, setAttempt] = useState(0);
   const [filter, setFilter] = useState("all");
   const [layout, setLayout] = useState<"grid" | "list">("grid");
@@ -23,6 +24,7 @@ export function TripLibrary() {
       if (active) {
         setTrips(rows);
         setState("ready");
+        request<JourneyDraft[]>("/journey-drafts").then(value => { if (active) setDrafts(value); }, () => {});
       }
     }, cause => {
       if (active) setState(cause instanceof ApiError && cause.status === 401 ? "sign-in" : "error");
@@ -33,7 +35,7 @@ export function TripLibrary() {
   if (state === "loading") return <AtlasLoading>Loading your trips…</AtlasLoading>;
   if (state === "error") return <div className="library-state"><p role="alert">We couldn’t load your trips. Try again.</p>
     <button className="button secondary" onClick={() => { setState("loading"); setAttempt(value => value + 1); }}>Retry</button></div>;
-  if (state === "sign-in" || !trips.length) return <div className="library-state">
+  if (state === "sign-in" || (!trips.length && !drafts.length)) return <div className="library-state">
     <p>{state === "sign-in" ? "Sign in to open your saved itineraries, or start planning a new trip." : "Your saved trips will appear here. Choose your dates and destinations to get started."}</p>
     <div className="journey-actions">
       <Link className="button primary" href={state === "sign-in" ? "/studio?auth=sign-in&next=%2Ftrips" : "/plan"}>
@@ -43,14 +45,15 @@ export function TripLibrary() {
     </div>
   </div>;
 
-  const filtered = trips.filter(trip => filter === "all" || trip.archived === (filter === "archived"));
+  const filtered = filter === "drafts" ? [] : trips.filter(trip => filter === "all" || trip.archived === (filter === "archived"));
+  const visibleDrafts = filter === "all" || filter === "drafts" ? drafts : [];
   if (sort === "date") filtered.sort((a, b) => a.start_date.localeCompare(b.start_date));
   if (sort === "name") filtered.sort((a, b) => a.name.localeCompare(b.name));
 
   return <>
     <div className="library-controls">
       <div className="library-filters" role="group" aria-label="Trip status">
-        {[["all", "All trips"], ["active", "Active"], ["archived", "Archived"]].map(([value, label]) =>
+        {[["all", "All trips"], ["active", "Active"], ["archived", "Archived"], ...(drafts.length ? [["drafts", "Drafts"]] : [])].map(([value, label]) =>
           <button type="button" className="button secondary" key={value} aria-pressed={filter === value}
             onClick={() => setFilter(value)}>{label}</button>)}
       </div>
@@ -63,8 +66,16 @@ export function TripLibrary() {
         </div>
       </div>
     </div>
-    {filtered.length === 0 && <p role="status">No trips match this filter.</p>}
-    <ul className="library-list" data-layout={layout}>{filtered.map(trip => {
+    {!filtered.length && !visibleDrafts.length && <p role="status">No trips match this filter.</p>}
+    <ul className="library-list" data-layout={layout}>{visibleDrafts.map(draft => <li key={draft.id}>
+      <Link className="library-trip" href={studioHref(draft.id)}>
+        <div className="library-art"><MapPin size={40} strokeWidth={1.2} aria-hidden="true" /></div>
+        <div className="library-trip-content"><span className="library-role">Draft</span><h2>{draft.name}</h2>
+          <p>{draft.destinations.map(city => city.name).join(" · ")}</p>
+          <div><span><CalendarDays size={15} aria-hidden="true" /> {draft.destinations.reduce((total, city) => total + city.days, 0)} days · Dates open</span><ArrowUpRight size={20} aria-hidden="true" /></div>
+        </div>
+      </Link>
+    </li>)}{filtered.map(trip => {
       const city = atlasCity(trip.destinations);
       const photo = city === "lisbon" ? "/lisbon.webp" : city === "chengdu" ? "/chengdu.jpg" : null;
       return <li key={trip.id}>

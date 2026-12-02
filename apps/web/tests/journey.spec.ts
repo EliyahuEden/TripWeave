@@ -17,7 +17,7 @@ test("explores the real Lisbon preview and opens the sample from the homepage", 
 test("creates a trip from the landing and returns to it from My trips", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Plan your journey", exact: true }).click();
-  await page.getByRole("link", { name: "Create a trip", exact: true }).click();
+  await page.getByRole("link", { name: "Create it myself", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create a trip" });
   await expect(dialog.getByLabel("Trip name")).toBeFocused();
   const trip = "A weekend in Lisbon";
@@ -100,8 +100,7 @@ test("keeps the creation form when a deployment requires sign-in before saving",
 
 
 test("generates Lisbon drafts, previews sample places, and applies only after approval", async ({ page }) => {
-  await page.goto("/plan");
-  await page.getByRole("link", { name: "Start a planning brief" }).click();
+  await page.goto("/studio?start=brief");
   const form = page.getByRole("dialog", { name: "Create a trip" });
   await expect(form.getByLabel("Destinations")).toHaveValue("Lisbon");
   await form.getByLabel("Start date").fill("2027-05-10");
@@ -124,6 +123,99 @@ test("generates Lisbon drafts, previews sample places, and applies only after ap
   await expect(page.getByText("No activities planned")).toBeVisible();
 });
 
+
+test("creates a trip from a prompt and reviews its map before approval", async ({ page }) => {
+  await page.goto("/plan");
+  await page.getByRole("link", { name: "Plan with AI" }).click();
+  await page.getByRole("button", { name: "Try Chengdu" }).click();
+  await page.getByRole("button", { name: "Review trip brief" }).click();
+  await expect(page.getByRole("heading", { name: "Confirm your trip brief" })).toBeFocused();
+  await expect(page.getByLabel("Destination 1", { exact: true })).toHaveValue("Chengdu");
+  await expect(page.getByLabel("End date")).toHaveValue("2027-05-15");
+  await expect(page.getByLabel("Chengdu Panda Base")).toBeChecked();
+  await page.getByLabel("Leave arrival day open").check();
+  await page.getByRole("button", { name: "Generate drafts", exact: true }).click();
+  await expect(page).toHaveURL(/\/trips\/[^/]+\/studio#draft-days$/);
+  const draft = page.getByRole("region", { name: "Draft your Chengdu days" });
+  const approve = draft.getByRole("button", { name: "Approve and add visits" });
+  await expect(approve).toBeVisible();
+  const root = new URL(page.url()).pathname.replace(/\/studio$/, "");
+  expect((await (await page.request.get("/api/v1" + root)).json()).activities).toEqual([]);
+  await draft.getByRole("button", { name: /^Chengdu Panda Base/ }).click();
+  await expect(draft.getByRole("button", { name: /Show Chengdu Panda Base/ })).toHaveAttribute("aria-pressed", "true");
+  await approve.click();
+  await expect(draft.getByText("This draft was added to your itinerary.")).toBeVisible();
+  const trip = await (await page.request.get("/api/v1" + root)).json();
+  expect(trip.activities.length).toBeGreaterThan(0);
+  expect(trip.activities.every((item: { day: string; start_time: string | null }) => item.day > "2027-05-12" && item.start_time === null)).toBeTruthy();
+});
+
+test("confirms flexible planning dates and approves one suggested visit", async ({ page }) => {
+  await page.goto("/plan/prompt");
+  await page.getByRole("button", { name: "Try Lisbon" }).click();
+  await page.getByRole("button", { name: "Review trip brief" }).click();
+  await page.getByRole("button", { name: "Flexible month" }).click();
+  await page.getByLabel("Travel month").fill("2027-06");
+  await page.getByLabel("Trip duration (days)").fill("4");
+  await page.getByRole("button", { name: "Fill planning dates" }).click();
+  await expect(page.getByLabel("Start date")).toHaveValue("2027-06-01");
+  await expect(page.getByLabel("End date")).toHaveValue("2027-06-04");
+  await page.getByText("Travel preferences", { exact: true }).click();
+  await page.getByLabel("Starting location").fill("Porto");
+  await page.getByLabel(/Daily rhythm/).selectOption("Later starts");
+  await page.getByRole("button", { name: "Generate drafts", exact: true }).click();
+  await page.waitForURL(/studio#draft-days$/);
+  await page.getByRole("button", { name: "Add one visit: Belém Tower" }).click();
+  const review = page.getByRole("dialog", { name: "Add Belém Tower" });
+  await review.getByLabel(/Visit day/).selectOption("2027-06-03");
+  await review.getByRole("button", { name: "Approve one visit" }).click();
+  await expect(page.getByText(/One visit added/)).toBeVisible();
+  const root = new URL(page.url()).pathname.replace(/\/studio$/, "");
+  const saved = await (await page.request.get("/api/v1" + root)).json();
+  expect(saved.preferences).toMatchObject({ origin: "Porto", rhythm: "Later starts", flexible_month: "2027-06" });
+  expect(saved.activities).toHaveLength(1);
+  expect(saved.activities[0]).toMatchObject({ day: "2027-06-03", start_time: null, place: { name: "Belém Tower" } });
+  await page.getByRole("button", { name: "Undo visit addition" }).click();
+  await expect(page.getByText("Visit removed.", { exact: true })).toBeVisible();
+  expect((await (await page.request.get("/api/v1" + root)).json()).activities).toEqual([]);
+});
+
+test("plans a trip across two cities outside the sample catalogs", async ({ page }) => {
+  await page.goto("/plan/prompt");
+  await page.getByLabel("Your trip idea").fill("Plan six days in Paris then Kyoto from 2027-05-10 to 2027-05-15. I like gardens.");
+  await page.getByRole("button", { name: "Review trip brief" }).click();
+  await expect(page.getByLabel("Destination 1", { exact: true })).toHaveValue("Paris");
+  await expect(page.getByLabel("Destination 2", { exact: true })).toHaveValue("Kyoto");
+  await page.getByRole("button", { name: "Find matching cities" }).first().click();
+  await page.getByRole("button", { name: /Paris, .*France.*Europe\/Paris/ }).click();
+  await page.getByLabel("Time zone for destination 2").fill("Asia/Tokyo");
+  await page.getByLabel("First day is a travel day").last().check();
+  await page.getByLabel("Name of place to try").fill("Luxembourg Gardens");
+  await page.getByRole("button", { name: "Add place to brief", exact: true }).click();
+  await page.getByLabel("Place destination").selectOption("Kyoto");
+  await page.getByText("Search Wikipedia for nearby places", { exact: true }).click();
+  await page.route("**/api/v1/trip-briefs/place-references", route => route.fulfill({ json: {
+    anchor: "Kyoto", anchor_url: "https://en.wikipedia.org/wiki/Kyoto",
+    places: [{ name: "Kyoto Botanical Gardens", category: "Other", latitude: 35.049, longitude: 135.764, article_id: 957595 }],
+  } }));
+  await page.getByRole("button", { name: "Search for places" }).click();
+  await page.getByRole("button", { name: "Add Kyoto Botanical Gardens to brief" }).click();
+  await page.getByRole("button", { name: "Generate drafts", exact: true }).click();
+  await page.waitForURL(/studio#draft-days$/);
+  await expect(page.getByRole("heading", { name: /May 14.*Kyoto/ })).toBeVisible();
+  const root = new URL(page.url()).pathname.replace(/\/studio$/, "");
+  const before = await (await page.request.get("/api/v1" + root)).json();
+  expect(before.activities).toHaveLength(0);
+  await page.getByRole("button", { name: "Add one visit: Kyoto Botanical Gardens" }).click();
+  const review = page.getByRole("dialog", { name: "Add Kyoto Botanical Gardens" });
+  await expect(review.getByLabel("Visit day").locator("option")).toHaveCount(2);
+  await expect(review.getByLabel("Visit day")).toHaveValue("2027-05-14");
+  await review.getByRole("button", { name: "Approve one visit" }).click();
+  await expect(page.getByText(/One visit added/)).toBeVisible();
+  const after = await (await page.request.get("/api/v1" + root)).json();
+  expect(after.activities).toHaveLength(1);
+  expect(after.activities[0]).toMatchObject({ day: "2027-05-14", place: { name: "Kyoto Botanical Gardens", hours_status: "unknown" } });
+});
 
 test("checks evidence only after consent and labels unavailable sources", async ({ page }) => {
   await page.goto("/samples/lisbon");

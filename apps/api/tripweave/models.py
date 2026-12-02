@@ -58,11 +58,12 @@ class LoginSession(Base):
 
 class Trip(Base):
     __tablename__ = "trips"
-    __table_args__ = (CheckConstraint("end_date >= start_date"),)
+    __table_args__ = (CheckConstraint("end_date >= start_date"),
+                      CheckConstraint("(start_date IS NULL) = (end_date IS NULL)", name="ck_trip_date_pair"))
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(120))
-    start_date: Mapped[calendar_date]
-    end_date: Mapped[calendar_date]
+    start_date: Mapped[calendar_date | None]
+    end_date: Mapped[calendar_date | None]
     timezone: Mapped[str] = mapped_column(String(80))
     revision: Mapped[int] = mapped_column(default=1)
     sample: Mapped[bool] = mapped_column(default=False)
@@ -70,7 +71,9 @@ class Trip(Base):
     daily_limit_minutes: Mapped[int | None]
     preferred_daily_minutes: Mapped[int | None]
     starter_brief: Mapped[dict | None] = mapped_column(JSON)
+    preferences: Mapped[dict | None] = mapped_column(JSON)
     stages: Mapped[list[dict] | None] = mapped_column(JSON)
+    draft: Mapped[dict | None] = mapped_column(JSON)
     intercity_estimates: Mapped[list[dict] | None] = mapped_column(JSON)
     budget: Mapped[dict | None] = mapped_column(JSON)
     budget_revision: Mapped[int] = mapped_column(default=0, server_default="0")
@@ -100,6 +103,33 @@ class TripMember(Base):
     trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
     role: Mapped[str] = mapped_column(String(10))
+
+
+class TripSuggestion(Base):
+    __tablename__ = "trip_suggestions"
+    __table_args__ = (CheckConstraint("state in ('pending', 'added', 'dismissed')"),)
+    trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    author_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    place: Mapped[dict] = mapped_column(JSON)
+    duration_minutes: Mapped[int]
+    note: Mapped[str] = mapped_column(String(400))
+    state: Mapped[str] = mapped_column(String(9), default="pending")
+    created_at: Mapped[datetime]
+
+
+class SuggestionVote(Base):
+    __tablename__ = "suggestion_votes"
+    __table_args__ = (
+        ForeignKeyConstraint(["trip_id", "suggestion_id"], ["trip_suggestions.trip_id", "trip_suggestions.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["trip_id", "user_id"], ["trip_members.trip_id", "trip_members.user_id"], ondelete="CASCADE"),
+        CheckConstraint("vote in ('prefer', 'skip')"),
+        Index("ix_suggestion_votes_member", "trip_id", "user_id"),
+    )
+    trip_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    suggestion_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    vote: Mapped[str] = mapped_column(String(6))
 
 
 class TripInvitation(Base):

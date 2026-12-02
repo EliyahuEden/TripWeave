@@ -61,23 +61,18 @@ class OpenAIProvider:
         self._key = key
         self.effort = effort
 
-    def interpret(self, prompt: str, days: tuple[date, ...], context_day: date | None,
-                  timeout: float) -> tuple[Interpretation, ModelUsage | None]:
-        context_index = days.index(context_day) + 1 if context_day in days else None
-        try:
-            response = post_json(
-                "https://api.openai.com/v1/responses",
-                {"model": self.model, "store": False, "max_output_tokens": 256, "instructions": INSTRUCTIONS,
-                 "input": json.dumps({"request": prompt, "days": len(days), "selected_day": context_index}),
-                 "tools": [{"type": "function", "name": COMMAND, "strict": True, "parameters": SCHEMA}],
-                 "tool_choice": {"type": "function", "name": COMMAND}, "parallel_tool_calls": False,
-                 **({"reasoning": {"effort": self.effort}} if self.effort else {})},
-                {"Authorization": f"Bearer {self._key}"}, timeout,
-            )
-        except ProviderUnavailable:
-            return Interpretation(None, "External language interpretation is temporarily unavailable. " + HELP), None
-
-        usage = None
+    def call_tool(self, name: str, schema: dict, instructions: str, context: dict,
+                  timeout: float) -> tuple[dict | None, ModelUsage | None]:
+        response = post_json(
+            "https://api.openai.com/v1/responses",
+            {"model": self.model, "store": False, "max_output_tokens": 256, "instructions": instructions,
+             "input": json.dumps(context),
+             "tools": [{"type": "function", "name": name, "strict": True, "parameters": schema}],
+             "tool_choice": {"type": "function", "name": name}, "parallel_tool_calls": False,
+             **({"reasoning": {"effort": self.effort}} if self.effort else {})},
+            {"Authorization": f"Bearer {self._key}"}, timeout,
+        )
+        usage: ModelUsage | None = None
         try:
             raw = response.get("usage") or {}
             if type(raw.get("input_tokens")) is int and type(raw.get("output_tokens")) is int:
@@ -85,12 +80,27 @@ class OpenAIProvider:
                 usage = ModelUsage(model=self.model, input_tokens=input_tokens, output_tokens=output_tokens,
                                    estimated_usd=_estimate_cost(input_tokens, output_tokens))
             if response.get("status") != "completed":
-                return Interpretation(None, HELP), usage
+                return None, usage
             calls = [item for item in response.get("output", []) if item.get("type") == "function_call"]
-            if len(calls) != 1 or calls[0].get("name") != COMMAND:
-                return Interpretation(None, HELP), usage
+            if len(calls) != 1 or calls[0].get("name") != name:
+                return None, usage
             decision = json.loads(calls[0]["arguments"])
-            if not isinstance(decision, dict) or set(decision) != {"action", "day", "pace"}:
+            if not isinstance(decision, dict) or set(decision) != set(schema["required"]):
+                return None, usage
+            return decision, usage
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None, usage
+
+    def interpret(self, prompt: str, days: tuple[date, ...], context_day: date | None,
+                  timeout: float) -> tuple[Interpretation, ModelUsage | None]:
+        context_index = days.index(context_day) + 1 if context_day in days else None
+        try:
+            decision, usage = self.call_tool(COMMAND, SCHEMA, INSTRUCTIONS,
+                                            {"request": prompt, "days": len(days), "selected_day": context_index}, timeout)
+        except ProviderUnavailable:
+            return Interpretation(None, "External language interpretation is temporarily unavailable. " + HELP), None
+        try:
+            if decision is None:
                 return Interpretation(None, HELP), usage
             day = decision.pop("day")
             action = decision["action"]
@@ -109,7 +119,7 @@ class OpenAIProvider:
             return Interpretation(None, HELP), usage
 
 
-def configured() -> LanguageProvider | None:
+def configured() -> OpenAIProvider | None:
     model = os.getenv("TRIPWEAVE_OPENAI_MODEL")
     key = os.getenv("OPENAI_API_KEY")
     if os.getenv("TRIPWEAVE_LLM_PROVIDER") == "openai" and model and key:

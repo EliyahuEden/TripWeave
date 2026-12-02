@@ -11,6 +11,7 @@ type Props = {
   editable: boolean;
   busy: boolean;
   onPreview: (proposal: ScheduleProposal) => void;
+  onInspect?: (activityId: string) => void;
   onApply: (proposal: ScheduleProposal, action: "apply" | "undo", onSaved: (revision: number) => void, onError: (message: string) => void) => void;
 };
 
@@ -22,7 +23,7 @@ const toolNames = {
   load_run_context: "Load the selected run’s planning intent",
   interpret_request: "Interpret request", load_trip_evidence: "Load trip and available evidence",
   check_schedule: "Check schedule", repair_schedule: "Repair and validate schedule", compare_route: "Compare and validate route",
-  build_schedule: "Place unscheduled visits and validate", research_validation: "Check draft against external estimates",
+  build_schedule: "Place unscheduled visits and validate", move_visit: "Check the proposed visit move", research_validation: "Check draft against external estimates",
   model_dispatch: "Interpret with language provider", lookup_places: "Look up public starter places",
   routing_evidence: "Retrieve walking estimates", opening_evidence: "Check date-specific hours", stage_proposal: "Stage for your approval",
 };
@@ -34,7 +35,7 @@ function active(run: PlanningRun) {
   return run.state === "queued" || run.state === "running";
 }
 
-export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onApply }: Props) {
+export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onApply, onInspect }: Props) {
   const path = "/trips/" + trip.id + "/planning-runs";
   const [runs, setRuns] = useState<PlanningRun[] | null>(null);
   const [selectedId, setSelectedId] = useState("");
@@ -139,7 +140,8 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
   const proposal = output?.proposal;
   const stale = Boolean(selected && !selected.applied_revision && selected.revision !== trip.revision);
 
-  return <section className="planning-workspace" id="planning-assistant" aria-labelledby="planner-title">
+  return <section className="planning-workspace" id="planning-assistant" aria-labelledby="planner-title"
+    data-has-run={Boolean(selected) || undefined}>
     <div className="panel-heading">
       <div><h2 id="planner-title">Planning assistant</h2>
         <p>Schedule visits, fix overlaps, or compare a route using the trip’s evidence.</p></div>
@@ -226,7 +228,7 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
             })}</ul> : <p>No scheduled-day places to check.</p>}
             {output.evidence_review.truncated && <p>Showing the first 80 evidence entries.</p>}
           </section>}
-          {proposal && <ScheduleProposalDetails proposal={proposal} activities={trip.activities} />}
+          {proposal && <ScheduleProposalDetails proposal={proposal} activities={trip.activities} onInspect={onInspect} />}
           {proposal?.id && stale && <p className="message">The itinerary changed. Run the planner again for a current preview.</p>}
           {proposal?.id && !selected.applied_revision && !stale &&
             <button type="button" className="button secondary" disabled={busy || pending}

@@ -14,15 +14,16 @@ export default function PlanPage() {
     <div className="start-options atlas-start-options">
       <section>
         <div className="start-art"><Image src="/places/lisbon-tower.webp" alt="" fill sizes="(max-width: 700px) 100vw, 290px" /></div>
-        <h2><Sparkles size={21} aria-hidden="true" /> Plan with a brief</h2>
-        <p>Set your pace and must-visits, then compare drafts from the Lisbon sample catalog.</p>
-        <Link className="button primary" href="/studio?start=brief">Start a planning brief <ArrowUpRight size={16} aria-hidden="true" /></Link>
+        <h2><Sparkles size={21} aria-hidden="true" /> Plan from a prompt</h2>
+        <p>Describe a trip to one city or several, confirm the route, and compare drafts.</p>
+        <Link className="button primary" href="/plan/prompt">Plan with AI <ArrowUpRight size={16} aria-hidden="true" /></Link>
       </section>
       <section>
         <div className="start-art"><Image src="/chengdu.jpg" alt="" fill sizes="(max-width: 700px) 100vw, 290px" /></div>
         <h2><CalendarRange size={21} aria-hidden="true" /> Start with destinations</h2>
         <p>Choose your dates and destinations. Add places and arrange them in the studio.</p>
-        <Link className="button secondary" href="/studio?start=manual">Create a trip <ArrowUpRight size={16} aria-hidden="true" /></Link>
+        <Link className="button secondary" href="/studio?start=manual">Create it myself <ArrowUpRight size={16} aria-hidden="true" /></Link>
+        <Link className="button quiet" href="/plan/prompt?start=undated">Start without dates</Link>
       </section>
       <section>
         <div className="start-art start-art-icon" aria-hidden="true"><div className="import-paper"><Upload size={24} /><i /><i /><i /></div></div>

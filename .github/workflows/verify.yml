@@ -2,6 +2,12 @@ name: Verify
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      cross_browser:
+        description: Include Firefox and WebKit in browser verification
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -43,10 +49,15 @@ jobs:
         run: ../../.venv/bin/python -m pytest -q
       - name: Web build and browser tests
         working-directory: apps/web
+        env:
+          TRIPWEAVE_CROSS_BROWSER: ${{ inputs.cross_browser && '1' || '0' }}
         run: |
           npm ci
           npm run build
-          npx playwright install chromium --with-deps
+          npm run typecheck
+          engines=(chromium)
+          if [[ "$TRIPWEAVE_CROSS_BROWSER" == "1" ]]; then engines+=(firefox webkit); fi
+          npx --no-install playwright install --with-deps "${engines[@]}"
           npm run test:e2e
       - name: Validate compose
         run: docker compose config --quiet

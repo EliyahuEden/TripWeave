@@ -11,11 +11,12 @@ from . import trips
 from .account_links import fingerprint
 from .models import AuditEvent, PlanningRun, ProviderDailyBudget, TripInvitation
 
-LIMITS = {"signup": (40, 3600), "login": (100, 60), "mail": (40, 600), "complete": (60, 60), "guest": (150, 600)}
+LIMITS = {"signup": (40, 3600), "login": (100, 60), "mail": (40, 600), "complete": (60, 60), "guest": (150, 600),
+          "brief": (60, 60), "place_reference": (30, 60), "walking_route": (1, 1)}
 
 
-def rate_limit(redis: Redis | None, operation: str, email: str | None = None):
-    if os.getenv("TRIPWEAVE_RATE_LIMITS") != "1":
+def rate_limit(redis: Redis | None, operation: str, email: str | None = None, *, required: bool = False):
+    if not required and os.getenv("TRIPWEAVE_RATE_LIMITS") != "1":
         return
     if redis is None:
         raise HTTPException(503, "Account service is temporarily unavailable.")
@@ -23,6 +24,12 @@ def rate_limit(redis: Redis | None, operation: str, email: str | None = None):
     keys = [(f"tripweave:auth:v1:{operation}", maximum, seconds)]
     if email is not None and operation in {"login", "mail"}:
         keys.append((f"tripweave:auth:v1:{operation}:{fingerprint(email.casefold())}", 8, 600))
+    if email is not None and operation == "brief":
+        keys.append((f"tripweave:auth:v1:brief:{fingerprint(email.casefold())}", 3, 60))
+    if email is not None and operation == "place_reference":
+        keys.append((f"tripweave:auth:v1:place-reference:{fingerprint(email)}", 6, 60))
+    if email is not None and operation == "walking_route":
+        keys.append((f"tripweave:routing:v1:{fingerprint(email)}", 8, 60))
     try:
         with redis.pipeline() as pipeline:
             for key, _, interval in keys:
@@ -38,10 +45,23 @@ def rate_limit(redis: Redis | None, operation: str, email: str | None = None):
 
 
 def metrics(db: Session) -> str:
-    start = trips.now() - timedelta(days=1)
+    now = trips.now()
+    start = now - timedelta(days=1)
     reserved = db.scalar(select(ProviderDailyBudget.reserved_micros)
-                         .where(ProviderDailyBudget.date == trips.now().date())) or 0
+                         .where(ProviderDailyBudget.date == now.date())) or 0
+    queued, oldest_queued = db.execute(select(func.count(), func.min(PlanningRun.created_at))
+                                      .where(PlanningRun.state == "queued")).one()
+    queue_age = max(0, int((now - oldest_queued).total_seconds())) if oldest_queued is not None else 0
+    expired = db.scalar(select(func.count()).select_from(PlanningRun).where(
+        PlanningRun.state == "running", PlanningRun.lease_until <= now,
+    ))
     lines = [
+        "# TYPE tripweave_planning_queued gauge",
+        f"tripweave_planning_queued {queued}",
+        "# TYPE tripweave_planning_oldest_queued_seconds gauge",
+        f"tripweave_planning_oldest_queued_seconds {queue_age}",
+        "# TYPE tripweave_planning_expired_leases gauge",
+        f"tripweave_planning_expired_leases {expired}",
         "# TYPE tripweave_provider_reserved_usd_micros gauge",
         f"tripweave_provider_reserved_usd_micros {reserved}",
         "# TYPE tripweave_planning_runs_24h gauge",

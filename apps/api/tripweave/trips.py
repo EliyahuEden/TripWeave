@@ -15,7 +15,7 @@ def now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
-def trip_access(db: Session, trip_id: str, user_id: str, *, write: bool = False):
+def trip_access(db: Session, trip_id: str, user_id: str, *, write: bool = False, allow_draft: bool = False):
     row = db.execute(
         select(Trip, TripMember.role).join(TripMember, TripMember.trip_id == Trip.id)
         .where(Trip.id == trip_id, TripMember.user_id == user_id)
@@ -25,6 +25,8 @@ def trip_access(db: Session, trip_id: str, user_id: str, *, write: bool = False)
     trip, role = row
     if write and role == "viewer":
         raise HTTPException(403, "Editor access is required.")
+    if trip.start_date is None and not allow_draft:
+        raise HTTPException(409, "Choose travel dates before opening the calendar itinerary.")
     return trip, role
 
 
@@ -82,7 +84,7 @@ def detail(db: Session, trip: Trip, role: str) -> TripView:
             local_zone = ZoneInfo(zones.get(activity.day, trip.timezone))
             if (instant := unique_instant(activity.day, activity.start_time, local_zone)) is not None:
                 starts[activity.id] = instant
-    return TripView(**summary(db, trip, role).model_dump(), activities=activities, travel_time_status=status,
+    return TripView(**summary(db, trip, role).model_dump(), activities=activities, travel_time_status=status, preferences=trip.preferences,
                     stages=trip.stages or [], activity_starts=starts)
 
 
@@ -148,8 +150,8 @@ def record(db: Session, trip: Trip, user_id: str, action: str):
     db.add(AuditEvent(trip_id=trip.id, revision=trip.revision, actor_id=user_id, action=action, recorded_at=now()))
 
 
-def create_trip(db: Session, user_id: str, data: TripInput, *, sample: bool = False):
-    trip = Trip(**data.model_dump(exclude={"destinations"}), sample=sample)
+def create_trip(db: Session, user_id: str, data: TripInput, *, sample: bool = False, trip_id: str | None = None):
+    trip = Trip(id=trip_id, **data.model_dump(exclude={"destinations"}), sample=sample)
     db.add(trip)
     db.flush()
     db.add(TripMember(trip_id=trip.id, user_id=user_id, role="owner"))

@@ -19,6 +19,7 @@ const descriptions: Record<string, string> = {
 };
 
 const unavailable = {
+  protected_day: "This day is reserved for travel or rest. Choose a stay day to schedule these visits.",
   missing_travel: "Add a current travel estimate for each leg of the existing route to compare it.",
   missing_starts: "Set distinct start times and order the day by start time before comparing routes.",
   route_too_large: "Route comparisons support up to 10 activities per day.",
@@ -38,9 +39,12 @@ export function ScheduleResult({ result, activities }: { result: Feasibility; ac
   </>;
 }
 
-export function ScheduleProposalDetails({ proposal, activities }: { proposal: ScheduleProposal; activities: Activity[] }) {
+export function ScheduleProposalDetails({ proposal, activities, onInspect }: {
+  proposal: ScheduleProposal; activities: Activity[]; onInspect?: (activityId: string) => void;
+}) {
   const pending = (proposal.unscheduled_ids ?? []).map(id => activities.find(activity => activity.id === id)?.place.name).filter(Boolean);
-  const pendingText = pending.length ? <p>Still unscheduled · {pending.join(", ")}. Review the available hours, travel times, and daily limits.</p> : null;
+  const pendingText = pending.length ? <p>Still unscheduled · {pending.join(", ")}.
+    {proposal.unavailable !== "protected_day" && " Review the available hours, travel times, and daily limits."}</p> : null;
   if (!proposal.id) {
     return <>
       <p>{proposal.unavailable ? unavailable[proposal.unavailable] : proposal.result.status === "infeasible" ?
@@ -56,16 +60,26 @@ export function ScheduleProposalDetails({ proposal, activities }: { proposal: Sc
     {pendingText}
     {proposal.route && <p className="route-comparison"><strong>{proposal.route.estimated ? "Estimated transit" : "Transit"}{" "}
       {proposal.route.before_minutes} min → {proposal.route.after_minutes} min</strong> · {dateLabel(proposal.route.day, dayLong)} · Uses the existing start times</p>}
-    <div className="proposal-comparison">
+    {onInspect ? <ul className="studio-proposal-list" aria-label="Proposed itinerary changes">
+      {proposal.changes.map(change => <li key={change.activity_id}>
+        <strong>{names.get(change.activity_id) ?? "Activity from an earlier revision"}</strong>
+        <dl>
+          <div><dt>Saved schedule</dt><dd>{change.old_day && `${dateLabel(change.old_day, dayLong)} · `}{change.old_start_time?.slice(0, 5) ?? "Any time"} · Stop {change.old_position + 1}</dd></div>
+          <div><dt>Proposed schedule</dt><dd>{change.day && `${dateLabel(change.day, dayLong)} · `}{change.start_time?.slice(0, 5) ?? "Any time"} · Stop {change.position + 1}</dd></div>
+        </dl>
+        {names.has(change.activity_id) && <button className="button quiet" type="button" onClick={() => onInspect(change.activity_id)}
+          aria-label={`Inspect stop: ${names.get(change.activity_id)}`}>Inspect stop</button>}
+      </li>)}
+    </ul> : <div className="proposal-comparison">
       <table>
         <caption className="visually-hidden">Proposed itinerary changes</caption>
         <thead><tr><th scope="col">Activity</th><th scope="col">Saved schedule</th><th scope="col">Proposed schedule</th></tr></thead>
         <tbody>{proposal.changes.map(change => <tr key={change.activity_id}>
           <th scope="row">{names.get(change.activity_id) ?? "Activity from an earlier revision"}</th>
-          <td>{change.old_start_time?.slice(0, 5) ?? "Any time"}<small>Stop {change.old_position + 1}</small></td>
-          <td>{change.start_time?.slice(0, 5) ?? "Any time"}<small>Stop {change.position + 1}</small></td>
+          <td>{change.old_day && `${dateLabel(change.old_day, dayLong)} · `}{change.old_start_time?.slice(0, 5) ?? "Any time"}<small>Stop {change.old_position + 1}</small></td>
+          <td>{change.day && `${dateLabel(change.day, dayLong)} · `}{change.start_time?.slice(0, 5) ?? "Any time"}<small>Stop {change.position + 1}</small></td>
         </tr>)}</tbody>
       </table>
-    </div>
+    </div>}
   </>;
 }

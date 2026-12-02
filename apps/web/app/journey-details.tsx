@@ -23,6 +23,7 @@ const actions: Record<string, string> = {
   "commitment.created": "Added a fixed commitment", "commitment.deleted": "Removed a fixed commitment",
   "proposal.applied": "Approved a proposal", "proposal.undone": "Undid a proposal",
   "member.role_changed": "Changed a member’s role", "member.removed": "Removed a member",
+  "suggestion.dismissed": "Dismissed a place suggestion",
   "planning.limits_updated": "Updated planning limits", "planning.hours_saved": "Saved an opening-hours estimate",
   "planning.transit_saved": "Saved a travel estimate", "planning.estimate_removed": "Removed an estimate",
 };

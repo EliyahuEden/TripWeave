@@ -1,6 +1,6 @@
 import logging
 from dataclasses import replace
-from datetime import UTC, timedelta
+from datetime import UTC, time, timedelta
 from time import perf_counter
 from uuid import uuid4
 
@@ -110,8 +110,11 @@ def create(db: Session, trip: Trip, actor_id: str, data: PlanningRequest, *, kin
     db.refresh(trip)
     if trip.archived or trip.revision != data.revision:
         raise HTTPException(409, "Trip changed or is archived. Reload before starting a run.")
-    if kind == "starter" and (not trip.starter_brief or not starter.eligible(db, trip)):
-        raise HTTPException(422, "Save a Lisbon planning brief before generating drafts.")
+    if kind == "starter":
+        if not trip.starter_brief:
+            raise HTTPException(422, "Save a planning brief before generating drafts.")
+        brief = StarterBrief.model_validate(trip.starter_brief)
+        starter.validate_brief(starter.trip_catalog(db, trip, brief), trip.start_date, trip.end_date, brief)
     if data.day is not None:
         trips.require_day(db, trip.id, data.day)
     continuation = None
@@ -336,6 +339,32 @@ def execute(engine: Engine, run_id: str, token: str):
             started = perf_counter()
             plan = evidence.snapshot(db, trip)
             mark("load_trip_evidence", started)
+            if intent.action == "move" and intent.move and intent.day:
+                started = perf_counter()
+                visit = proposals.named_visit(db, plan, trip.id, intent.move.name)
+                candidate = None
+                if visit:
+                    starts = (time(9), time(9, 30), time(10), time(10, 30), time(11), time(11, 30)) if intent.move.morning else (
+                        intent.move.start if intent.move.start is not None else visit.start,
+                    )
+                    for start in starts:
+                        budget()
+                        candidate = proposals.move_visit(db, trip, run.actor_id, plan, visit, intent.day, start, intent.move.focus)
+                        if candidate:
+                            break
+                mark("move_visit", started, "proposal_ready" if candidate else "needs_input")
+                message = None if candidate else ("Use the exact name of one saved visit." if visit is None else
+                                                   "That visit cannot move to the selected slot. Check locked stops or choose another day or time.")
+                if candidate and intent.move.focus:
+                    rows_by_id = {stop.id: stop for stop in plan.stops}
+                    changed_focus = any(rows_by_id[change.activity_id].day == intent.move.focus.day and change.activity_id != visit.id
+                                        for change in candidate.view.changes)
+                    if not changed_focus:
+                        message = "The visit move is ready. The other day’s saved order stays the same. Use Find nearby places to add more options."
+                _finish(db, run, token, "review" if candidate else "needs_input", PlanningOutput(
+                    intent=intent, proposal=candidate.view if candidate else None, message=message,
+                    trace=trace, model_usage=model_usage), candidate.proposal if candidate else None)
+                return
             scoped = tuple(stop for stop in plan.stops if intent.day is None or stop.day == intent.day)
             researched = None
             if run.research:
@@ -420,10 +449,14 @@ def _run_starter(db: Session, trip: Trip, run: PlanningRun, token: str, budget):
     publish("read_brief")
     brief = StarterBrief.model_validate(trip.starter_brief)
     publish("find_sample_places")
+    places = starter.trip_catalog(db, trip, brief)
+    if not places or set(brief.must_visit) - places.keys():
+        _finish(db, run, token, "needs_input", PlanningOutput(message="Confirm the destination and must-visit places again."))
+        return
     plan = evidence.snapshot(db, trip)
-    present = starter.saved_names(db, trip.id)
+    present = starter.saved_names(db, trip, places)
     publish("build_drafts")
-    candidates = [(pace, starter.draft(plan, trip, brief, pace, present))
+    candidates = [(pace, starter.draft(plan, trip, brief, pace, present, places))
                   for pace in dict.fromkeys((brief.pace, "balanced", "relaxed", "active"))]
     publish("validate_drafts")
     variants = []
@@ -439,7 +472,7 @@ def _run_starter(db: Session, trip: Trip, run: PlanningRun, token: str, budget):
             reasons.append("Resolve hard conflicts in the saved itinerary before adding visits.")
             continue
         if not visits:
-            reasons.append("There are no new sample visits that fit these dates and daily limits.")
+            reasons.append("There are no new visits that fit their destination dates and daily limits.")
             continue
         signature = tuple((visit.catalog_id, visit.day) for visit in visits)
         if signature in seen:

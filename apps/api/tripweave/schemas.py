@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, 
 from .feasibility import Result
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-Category = Literal["Sightseeing", "Food", "Nature", "Culture", "Stay", "Other"]
+Category = Literal["Sightseeing", "Food", "Nature", "Culture", "Stay", "Shopping", "Airport", "Train station", "Other"]
 
 
 class Payload(BaseModel):
@@ -19,12 +19,25 @@ class Credentials(Payload):
     password: str = Field(min_length=10, max_length=128)
 
 
+class TripPreferences(Payload):
+    origin: str = Field(default="", max_length=120)
+    companions: Literal["", "Solo", "Couple", "Family", "Friends"] = ""
+    accommodation: Literal["", "Hotel", "Apartment", "Hostel"] = ""
+    rhythm: Literal["", "Early starts", "Later starts", "Flexible"] = ""
+    budget: str = Field(default="", max_length=120)
+    instructions: str = Field(default="", max_length=600)
+    pace: Literal["", "balanced", "relaxed", "active"] = ""
+    interests: list[Category] = Field(default_factory=list, max_length=6)
+    flexible_month: str | None = Field(default=None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+
+
 class TripInput(Payload):
     name: Name
     destinations: list[Name] = Field(min_length=1, max_length=10)
     start_date: date
     end_date: date
     timezone: str = Field(min_length=1, max_length=80)
+    preferences: TripPreferences | None = None
 
     @field_validator("timezone")
     @classmethod
@@ -163,6 +176,7 @@ class TripStagesUpdate(Revision):
 
 
 class TripView(TripSummary):
+    preferences: TripPreferences | None = None
     stages: list[TripStage] = Field(default_factory=list)
     activity_starts: dict[str, datetime] = Field(default_factory=dict)
     activities: list[ActivityView]
@@ -174,12 +188,20 @@ class SamplePlace(PlaceInput):
     duration_minutes: int
 
 
+class DayFocus(Payload):
+    day: date
+    categories: list[Category] = Field(min_length=1, max_length=4)
+
+
 class ScheduleChange(BaseModel):
     activity_id: str
     old_start_time: time | None
     start_time: time | None
     old_position: int
     position: int
+    old_day: date | None = Field(default=None, exclude_if=lambda value: value is None)
+    day: date | None = Field(default=None, exclude_if=lambda value: value is None)
+    focus: DayFocus | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class PlanningLimits(Revision):
@@ -245,6 +267,14 @@ class SchedulePreview(Revision):
     route_day: date | None = None
 
 
+class CompareSavedDay(Revision):
+    day: date
+
+
+class AppliedSchedule(Revision):
+    id: str
+
+
 class RouteComparison(BaseModel):
     day: date
     before_minutes: int
@@ -259,4 +289,9 @@ class ScheduleProposal(BaseModel):
     changes: list[ScheduleChange]
     unscheduled_ids: list[str] = Field(default_factory=list)
     route: RouteComparison | None = None
-    unavailable: Literal["missing_travel", "missing_starts", "route_too_large", "no_improvement"] | None = None
+    unavailable: Literal["missing_travel", "missing_starts", "route_too_large", "no_improvement", "protected_day"] | None = None
+
+
+class SavedDayOption(BaseModel):
+    paces: list[Literal["standard", "relaxed"]]
+    proposal: ScheduleProposal

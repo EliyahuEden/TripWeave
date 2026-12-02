@@ -1,8 +1,9 @@
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, time
 
-from .planning_contracts import PlanningIntent
+from .planning_contracts import MoveVisit, PlanningIntent
+from .schemas import DayFocus
 
 _CHECK = r"(?:check (?:the )?(?:schedule|itinerary|plan)|(?:find|check for) (?:timing )?(?:conflicts|overlaps)|validate (?:the )?(?:schedule|itinerary|plan))"
 _REPAIR = r"(?:(?:fix|repair|resolve) (?:the )?(?:timing|overlaps|schedule|timing conflicts))"
@@ -12,6 +13,11 @@ _SCOPE = r"(?:day [1-9][0-9]?|[0-9]{4}-[0-9]{2}-[0-9]{2}|this day|all days|the w
 _COMMAND = re.compile(fr"(?P<command>{_CHECK}|{_REPAIR}|{_ROUTE}|{_BUILD})(?: (?:on |for |in )?(?P<scope>{_SCOPE}))?")
 _FOLLOWUP_SCOPE = re.compile(fr"(?:same|do the same|try|what about)(?: (?:for|on))? (?P<scope>{_SCOPE})")
 _ROUTE_BY_DAY = re.compile(fr"(?:compare|optimi[sz]e|shorten) (?:the )?(?P<scope>{_SCOPE})(?:'s)? route")
+_WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
+_MOVE = re.compile(r"move (?:our |the )?(?P<name>.{1,120}?) to (?P<day>day [1-9][0-9]?|\d{4}-\d{2}-\d{2}|" + "|".join(_WEEKDAYS)
+                   + r")(?P<when> morning| at \d{1,2}:\d{2})?")
+_FOCUS = re.compile(r"make (?P<day>day [1-9][0-9]?|\d{4}-\d{2}-\d{2}|" + "|".join(_WEEKDAYS)
+                    + r") (?:more )?focused on (?P<topics>.+)")
 HELP = "Try “Check the schedule”, “Fix overlaps”, “Build a relaxed plan”, or “Compare route for day 2”."
 
 
@@ -29,7 +35,7 @@ def normalized_prompt(prompt: str) -> str:
 def interpret_followup(prompt: str, days: tuple[date, ...], context_day: date | None, prior: PlanningIntent) -> Interpretation:
     normalized = normalized_prompt(prompt)
     inherited_day = prior.day or context_day
-    if scope := _FOLLOWUP_SCOPE.fullmatch(normalized):
+    if prior.action != "move" and (scope := _FOLLOWUP_SCOPE.fullmatch(normalized)):
         command = {
             "check": "check the schedule", "repair": "fix overlaps", "route": "compare route",
             "build": "build a relaxed plan" if prior.pace == "relaxed" else "build a plan",
@@ -49,6 +55,28 @@ def interpret_followup(prompt: str, days: tuple[date, ...], context_day: date | 
 
 def interpret(prompt: str, days: tuple[date, ...], context_day: date | None) -> Interpretation:
     normalized = normalized_prompt(prompt)
+    first, _, second = normalized.partition(" and make ")
+    if move := _MOVE.fullmatch(first):
+        day = resolve_day(move["day"], days, context_day)
+        if day is None:
+            return Interpretation(None, "Name the specific trip day or calendar date for this move.")
+        focus = None
+        if second:
+            match_focus = _FOCUS.fullmatch("make " + second)
+            if not match_focus:
+                return Interpretation(None, "Name the second day and what you want it to focus on.")
+            focus_day = resolve_day(match_focus["day"], days, context_day)
+            topics = re.split(r"\s+and\s+|\s*,\s*", match_focus["topics"])
+            mapping = {"shopping": "Shopping", "restaurants": "Food", "food": "Food", "culture": "Culture", "nature": "Nature"}
+            if not focus_day or focus_day == day or any(topic not in mapping for topic in topics):
+                return Interpretation(None, "Choose a different trip day and a focus such as shopping, food, culture or nature.")
+            focus = DayFocus(day=focus_day, categories=list(dict.fromkeys(mapping[topic] for topic in topics)))
+        when = (move["when"] or "").strip()
+        try:
+            start = time(*map(int, when.removeprefix("at ").split(":"))) if when.startswith("at ") else None
+        except ValueError:
+            return Interpretation(None, "Use a valid local time for the visit.")
+        return Interpretation(PlanningIntent(action="move", day=day, move=MoveVisit(name=move["name"], start=start, morning=when == "morning", focus=focus)))
     match = _COMMAND.fullmatch(normalized)
     if match:
         command = match["command"]
@@ -81,3 +109,11 @@ def interpret(prompt: str, days: tuple[date, ...], context_day: date | None) -> 
         return Interpretation(None, "Compare one day at a time. Name a trip day in the request.")
     pace = ("relaxed" if "relaxed" in normalized else "standard") if action == "build" else None
     return Interpretation(PlanningIntent(action=action, day=day, pace=pace))
+
+
+def resolve_day(target: str, days: tuple[date, ...], context_day: date | None) -> date | None:
+    if target in _WEEKDAYS:
+        matches = [day for day in days if day.weekday() == _WEEKDAYS.index(target)]
+        return matches[0] if len(matches) == 1 else None
+    selected = interpret("check schedule for " + target, days, context_day)
+    return selected.intent.day if selected.intent else None

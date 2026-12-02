@@ -8,10 +8,11 @@ from threading import Event, Thread
 from time import perf_counter
 from typing import Annotated
 from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from alembic.migration import MigrationContext
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pwdlib import PasswordHash
@@ -21,12 +22,14 @@ from sqlalchemy.orm import Session
 
 from . import account_links, evidence, operations, planner_worker, planning_runs, proposals, schemas, sharing, sharing_contracts, trips
 from .catalog import CATALOG, sample_trip
-from .database import database_url, make_engine
+from .database import database_url, expected_schema_heads, make_engine
 from .feasibility import Result, unique_instant, validate
 from .models import Activity, AuditEvent, HoursEstimate, LoginSession, Place, SavedCatalogPlace, TransitEstimate, Trip, TripCommitment, TripMember, User
 from .planning_contracts import PlanningRequest, PlanningRunView, StarterRunRequest
-from .starter_contracts import StarterBrief, StarterBriefUpdate, StarterBriefView
-from . import commitments, intercity, itinerary_import, itinerary_versions, starter, travel_management, weather
+from .starter_contracts import ApproveDraftVisit, ApprovedVisit, StarterBrief, StarterBriefUpdate, StarterBriefView
+from . import account_export, commitments, group_planning, intercity, itinerary_import, itinerary_versions
+from . import city_index, journey_drafts, place_reference, prompt_model, starter, travel_management, trip_prompt, walking_routes, weather
+from .provider_http import ProviderUnavailable
 
 log = logging.getLogger("uvicorn.error")
 passwords = PasswordHash.recommended()
@@ -41,6 +44,7 @@ def token_digest(token: str) -> str:
 def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
                require_verified: bool | None = None, send_account_mail=None) -> FastAPI:
     engine = make_engine(url or database_url())
+    schema_heads = expected_schema_heads()
     secure = os.getenv("TRIPWEAVE_SECURE_COOKIE", "0") == "1"
     require_verified = require_verified if require_verified is not None else os.getenv("TRIPWEAVE_REQUIRE_VERIFIED_EMAIL") == "1"
     mail = send_account_mail or account_links.mailer()
@@ -149,9 +153,12 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     @app.get("/readyz")
     def readiness(db: DB):
         try:
+            current = MigrationContext.configure(db.connection()).get_current_heads()
+            if set(current) != schema_heads:
+                raise HTTPException(503, "Database schema is incompatible with this release.")
             db.execute(select(Trip.id).limit(1))
         except SQLAlchemyError as exc:
-            raise HTTPException(503, "Database unavailable or schema missing.") from exc
+            raise HTTPException(503, "Database unavailable.") from exc
         return {"status": "ready"}
 
     @app.get("/metrics", include_in_schema=False)
@@ -170,6 +177,10 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     @app.get("/api/v1/settings")
     def get_settings(user: Actor) -> travel_management.TravelSettings:
         return travel_management.read_settings(user)
+
+    @app.get("/api/v1/account/export")
+    def export_account(user: Actor, db: DB) -> account_export.AccountArchive:
+        return account_export.build_archive(db, user)
 
     @app.put("/api/v1/settings")
     def update_settings(data: travel_management.TravelSettings, user: Actor, db: DB) -> travel_management.TravelSettings:
@@ -320,12 +331,124 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     @app.get("/api/v1/trips")
     def list_trips(user: Actor, db: DB) -> list[schemas.TripSummary]:
         rows = db.execute(select(Trip, TripMember.role).join(TripMember, TripMember.trip_id == Trip.id)
-                          .where(TripMember.user_id == user.id).order_by(Trip.archived, Trip.start_date.desc(), Trip.id))
+                          .where(TripMember.user_id == user.id, Trip.start_date.is_not(None))
+                          .order_by(Trip.archived, Trip.start_date.desc(), Trip.id))
         return [trips.summary(db, trip, role) for trip, role in rows]
+
+    @app.get("/api/v1/journey-drafts")
+    def list_journey_drafts(user: Actor, db: DB) -> list[journey_drafts.DraftView]:
+        return journey_drafts.list_drafts(db, user.id)
+
+    @app.post("/api/v1/journey-drafts", status_code=201)
+    def create_journey_draft(data: journey_drafts.NewDraft, user: Actor, db: DB) -> journey_drafts.DraftView:
+        trip_id = str(uuid5(NAMESPACE_URL, f"tripweave/draft/{user.id}/{data.request_key}"))
+        return journey_drafts.create(db, user.id, data, trip_id)
+
+    @app.get("/api/v1/trips/{trip_id}/draft")
+    def read_journey_draft(trip_id: str, user: Actor, db: DB) -> journey_drafts.DraftView:
+        return journey_drafts.view(*trips.trip_access(db, trip_id, user.id, allow_draft=True))
+
+    @app.put("/api/v1/trips/{trip_id}/draft")
+    def write_journey_draft(trip_id: str, data: journey_drafts.DraftUpdate, user: Actor, db: DB) -> journey_drafts.DraftView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True, allow_draft=True)
+        return journey_drafts.update_draft(db, trip, role, user.id, data)
+
+    @app.post("/api/v1/trips/{trip_id}/draft/preview")
+    def preview_journey_dates(trip_id: str, data: journey_drafts.Dates, user: Actor, db: DB) -> journey_drafts.CalendarPreview:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True, allow_draft=True)
+        return journey_drafts.preview(trip, role, data)
+
+    @app.post("/api/v1/trips/{trip_id}/draft/confirm")
+    def confirm_journey_dates(trip_id: str, data: journey_drafts.Dates, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True, allow_draft=True)
+        return journey_drafts.confirm(db, trip, role, user.id, data)
 
     @app.post("/api/v1/trips", status_code=201)
     def create(data: schemas.TripInput, user: Actor, db: DB) -> schemas.TripView:
         return finish(db, trips.create_trip(db, user.id, data), "owner")
+
+    @app.post("/api/v1/trip-briefs/interpret")
+    def interpret_trip_brief(data: trip_prompt.PromptRequest) -> trip_prompt.PromptBrief:
+        return trip_prompt.interpret(data)
+
+    @app.get("/api/v1/destinations/search")
+    def search_destinations(q: Annotated[str, Query(min_length=2, max_length=120)]) -> list[city_index.City]:
+        return city_index.search(q)
+
+    @app.get("/api/v1/trip-briefs/capabilities")
+    def brief_capabilities(user: Actor) -> dict[str, bool]:
+        return {"model_assistance": bool(user.email and redis is not None and
+                                        os.getenv("TRIPWEAVE_RATE_LIMITS") == "1" and prompt_model.configured())}
+
+    @app.post("/api/v1/trip-briefs/place-references")
+    def research_place_references(data: place_reference.ReferenceSearch, user: Actor, db: DB) -> place_reference.SearchResult:
+        actor_id = user.id
+        db.rollback()
+        operations.rate_limit(redis, "place_reference", actor_id, required=True)
+        try:
+            return place_reference.search(data.article, data.keywords, data.city_id, data.match_titles)
+        except ProviderUnavailable as exc:
+            raise HTTPException(503, "Place references are temporarily unavailable. You can enter a place manually.") from exc
+
+    @app.post("/api/v1/walking-route")
+    def preview_walk(data: walking_routes.WalkRequest, user: Actor, db: DB) -> walking_routes.WalkRoute:
+        actor = user.id
+        db.rollback()
+        operations.rate_limit(redis, "walking_route", actor, required=True)
+        try:
+            return walking_routes.preview(data.stops)
+        except ProviderUnavailable as exc:
+            raise HTTPException(503, "A walking route is unavailable for these stops.") from exc
+
+    @app.post("/api/v1/trip-briefs/model-interpret")
+    def interpret_with_model(data: trip_prompt.AssistedPrompt, user: Actor, db: DB) -> trip_prompt.PromptBrief:
+        if user.email is None:
+            raise HTTPException(403, "Sign in with an email account to use model assistance.")
+        provider = prompt_model.configured()
+        local = trip_prompt.interpret(data)
+        # Release the read transaction before acquiring a budget reservation on another connection.
+        email = user.email
+        db.rollback()
+        if provider is None or redis is None or os.getenv("TRIPWEAVE_RATE_LIMITS") != "1":
+            return local.model_copy(update={"interpretation": "local_fallback"})
+        operations.rate_limit(redis, "brief", email)
+        return prompt_model.enrich(engine, provider, data.prompt, local)
+
+    @app.post("/api/v1/trips/from-brief", status_code=202)
+    def create_trip_from_brief(data: trip_prompt.CreateFromBrief, user: Actor, db: DB) -> schemas.TripView:
+        if data.destination:
+            name, timezone, _ = starter.DRAFT_CATALOGS[data.destination]
+            names = [name]
+        else:
+            names = [city.name for city in data.destinations]
+            timezone = data.destinations[0].timezone
+        if data.brief.protect_arrival and data.start_date == data.end_date:
+            raise HTTPException(422, "Leave at least one day available for visits.")
+        trip_id = str(uuid5(NAMESPACE_URL, f"tripweave/brief/{user.id}/{data.request_key}"))
+        # Serialize retries before attempting to create the trip and enqueue its first planning run.
+        db.execute(update(User).where(User.id == user.id).values(email=User.email))
+        existing = db.get(Trip, trip_id)
+        if existing is not None:
+            trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+            return trips.detail(db, trip, role)
+        preferences = (data.preferences or schemas.TripPreferences()).model_copy(
+            update={"pace": data.brief.pace, "interests": data.brief.interests},
+        )
+        spec = schemas.TripInput(name=data.name, destinations=names, timezone=timezone, preferences=preferences,
+                                 start_date=data.start_date, end_date=data.end_date)
+        trip = trips.create_trip(db, user.id, spec, trip_id=trip_id)
+        trip.stages = [stage.model_dump(mode="json") for stage in data.itinerary_stages()]
+        trip.starter_brief = data.brief.model_dump(mode="json")
+        candidates = starter.trip_catalog(db, trip, data.brief)
+        if candidates or data.brief.must_visit:
+            starter.validate_brief(candidates, data.start_date, data.end_date, data.brief)
+            planning_runs.create(db, trip, user.id, PlanningRequest(prompt="Draft a trip from the confirmed brief",
+                                 revision=trip.revision, request_key=data.request_key), kind="starter")
+            worker_wake.set()
+            planner_worker.notify(redis)
+        else:
+            db.commit()
+        return trips.detail(db, trip, "owner")
 
     @app.get("/api/v1/sample/lisbon")
     def lisbon_preview() -> schemas.TripView:
@@ -407,20 +530,43 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
 
     @app.get("/api/v1/trips/{trip_id}/collaboration")
     def trip_collaboration(trip_id: str, user: Actor, db: DB) -> sharing_contracts.CollaborationView:
-        trip, role = trips.trip_access(db, trip_id, user.id)
+        trip, role = trips.trip_access(db, trip_id, user.id, allow_draft=True)
         sharing.require_owner(role)
         return sharing.collaboration(db, trip)
+
+    @app.get("/api/v1/trips/{trip_id}/suggestions")
+    def trip_suggestions(trip_id: str, user: Actor, db: DB) -> group_planning.GroupPlan:
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        return group_planning.view(db, trip, user.id, role)
+
+    @app.post("/api/v1/trips/{trip_id}/suggestions", status_code=201)
+    def create_suggestion(trip_id: str, data: group_planning.SuggestionInput, user: Actor, db: DB) -> group_planning.GroupPlan:
+        return group_planning.suggest(db, trip_id, user.id, data)
+
+    @app.put("/api/v1/trips/{trip_id}/suggestions/{suggestion_id}/vote")
+    def vote_on_suggestion(trip_id: str, suggestion_id: str, data: group_planning.Ballot,
+                           user: Actor, db: DB) -> group_planning.GroupPlan:
+        return group_planning.cast_ballot(db, trip_id, user.id, suggestion_id, data)
+
+    @app.post("/api/v1/trips/{trip_id}/suggestions/{suggestion_id}/add")
+    def add_suggestion_to_day(trip_id: str, suggestion_id: str, data: group_planning.ScheduleSuggestion,
+                              user: Actor, db: DB) -> group_planning.GroupPlan:
+        return group_planning.decide(db, trip_id, user.id, suggestion_id, data.revision, data.day)
+
+    @app.post("/api/v1/trips/{trip_id}/suggestions/{suggestion_id}/dismiss")
+    def dismiss_suggestion(trip_id: str, suggestion_id: str, data: schemas.Revision, user: Actor, db: DB) -> group_planning.GroupPlan:
+        return group_planning.decide(db, trip_id, user.id, suggestion_id, data.revision)
 
     @app.post("/api/v1/trips/{trip_id}/invitations", status_code=201)
     def create_invitation(trip_id: str, data: sharing_contracts.InviteCreate, user: Actor,
                           db: DB) -> sharing_contracts.CreatedInvitation:
-        trip, role = trips.trip_access(db, trip_id, user.id)
+        trip, role = trips.trip_access(db, trip_id, user.id, allow_draft=True)
         sharing.require_owner(role)
         return sharing.make_invite(db, trip, user.id, data.role)
 
     @app.delete("/api/v1/trips/{trip_id}/invitations/{invite_id}", status_code=204)
     def revoke_invitation(trip_id: str, invite_id: str, user: Actor, db: DB):
-        _, role = trips.trip_access(db, trip_id, user.id)
+        _, role = trips.trip_access(db, trip_id, user.id, allow_draft=True)
         sharing.require_owner(role)
         sharing.revoke_invite(db, trip_id, user.id, invite_id)
 
@@ -435,14 +581,14 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     @app.put("/api/v1/trips/{trip_id}/members/{member_id}")
     def update_member(trip_id: str, member_id: str, data: sharing_contracts.RoleChange, user: Actor,
                       db: DB) -> sharing_contracts.CollaborationView:
-        trip, role = trips.trip_access(db, trip_id, user.id)
+        trip, role = trips.trip_access(db, trip_id, user.id, allow_draft=True)
         sharing.require_owner(role)
         return sharing.change_member(db, trip, user.id, member_id, data.revision, data.role)
 
     @app.delete("/api/v1/trips/{trip_id}/members/{member_id}")
     def remove_member(trip_id: str, member_id: str, data: schemas.Revision, user: Actor,
                       db: DB) -> sharing_contracts.CollaborationView:
-        trip, role = trips.trip_access(db, trip_id, user.id)
+        trip, role = trips.trip_access(db, trip_id, user.id, allow_draft=True)
         sharing.require_owner(role)
         return sharing.change_member(db, trip, user.id, member_id, data.revision, None)
 
@@ -614,7 +760,7 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     @app.post("/api/v1/trips/{trip_id}/starter-runs", status_code=202)
     def start_starter_run(trip_id: str, data: StarterRunRequest, user: Actor, db: DB) -> PlanningRunView:
         trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
-        command = PlanningRequest(revision=data.revision, request_key=data.request_key, prompt="Generate a Lisbon draft")
+        command = PlanningRequest(revision=data.revision, request_key=data.request_key, prompt="Generate a trip draft")
         row = planning_runs.create(db, trip, user.id, command, kind="starter")
         worker_wake.set()
         planner_worker.notify(redis)
@@ -649,6 +795,16 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
         return itinerary_import.preview(db, trip, user.id, data)
 
+    @app.post("/api/v1/trips/{trip_id}/schedule-options")
+    def compare_saved_day(trip_id: str, data: schemas.CompareSavedDay, user: Actor, db: DB) -> list[schemas.SavedDayOption]:
+        trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
+        return proposals.compare_saved_day(db, trip, user.id, data)
+
+    @app.get("/api/v1/trips/{trip_id}/schedule-options/applied")
+    def applied_saved_schedule(trip_id: str, user: Actor, db: DB) -> schemas.AppliedSchedule | None:
+        trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
+        return proposals.latest_applied_schedule(db, trip, user.id)
+
     @app.post("/api/v1/trips/{trip_id}/schedule-proposals")
     def preview_schedule(trip_id: str, data: schemas.SchedulePreview, user: Actor, db: DB) -> schemas.ScheduleProposal:
         trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
@@ -669,6 +825,12 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         trip, role = trips.trip_access(db, trip_id, user.id, write=True)
         proposals.apply(db, trip, user.id, proposal_id, data.revision)
         return finish(db, trip, role)
+
+    @app.post("/api/v1/trips/{trip_id}/schedule-proposals/{proposal_id}/visit")
+    def approve_draft_visit(trip_id: str, proposal_id: str, data: ApproveDraftVisit, user: Actor, db: DB) -> ApprovedVisit:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        applied_id = starter.approve_visit(db, trip, user.id, proposal_id, data)
+        return ApprovedVisit(trip=finish(db, trip, role), proposal_id=applied_id)
 
     @app.post("/api/v1/trips/{trip_id}/schedule-proposals/{proposal_id}/undo")
     def undo_schedule(trip_id: str, proposal_id: str, data: schemas.Revision,
@@ -694,6 +856,8 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
             trip.intercity_estimates = intercity.keep_for_destinations(trip.intercity_estimates, data.destinations)
         for key in ("name", "start_date", "end_date", "timezone"):
             setattr(trip, key, getattr(data, key))
+        if "preferences" in data.model_fields_set:
+            trip.preferences = data.preferences.model_dump() if data.preferences is not None else None
         return finish(db, trip, role)
 
     @app.post("/api/v1/trips/{trip_id}/archive")

@@ -42,7 +42,7 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
 
   const selected = day && tripDays(trip).includes(day) ? day : trip.start_date;
   const city = atlasCity(trip.destinations);
-  return <AtlasPage active="today" tripId={trip.id} canManage={trip.role !== "viewer"} isOwner={trip.role === "owner"}>
+  return <AtlasPage active="today" tripId={trip.id} canManage={trip.role !== "viewer"}>
     <div className="today-view">
     <AtlasBreadcrumb tripName={trip.name}>Trip mode</AtlasBreadcrumb>
     <div className={"atlas-trip-header today-view-header" + (city ? " with-photo" : "")}>

@@ -5,10 +5,12 @@ import Link from "next/link";
 import { ArrowRight, CalendarDays, Compass, MapPin, Ticket } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Alternatives, supportsStarter } from "../../../trip-alternatives";
+import { SavedDayOptions } from "../../../saved-day-options";
 import { placePhoto } from "../../../place-photography";
 import { AtlasLoading } from "../../../atlas-feedback";
 import { AtlasBreadcrumb, AtlasPage, atlasCity } from "../../../atlas-shell";
 import { CollaborationPanel } from "../../../collaboration";
+import { GroupPlanning } from "../../../group-planning";
 import { IntercityRoute } from "../../../intercity-route";
 import { ItineraryVersions } from "../../../itinerary-versions";
 import { JourneyTransfers } from "../../../journey-transfers";
@@ -53,10 +55,14 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
 
   const [title, intro] = sections[view];
   const canManage = Boolean(trip && trip.role !== "viewer");
-  const blocked = view === "sharing" ? trip?.role !== "owner" : (view === "budget" || view === "history") && !canManage;
+  const canCompareStops = trip && canManage && !trip.archived && trip.activities.length > 0;
+  const canCompareCities = trip && trip.destinations.length > 1 &&
+    new Set(trip.destinations.map(city => city.toLowerCase())).size === trip.destinations.length;
+  const hasStarter = trip && supportsStarter(trip);
+  const blocked = (view === "budget" || view === "history") && !canManage;
   const next = "/trips/" + id + "/" + view;
   const city = trip ? atlasCity(trip.destinations) : null;
-  return <AtlasPage active={view} tripId={trip?.id} canManage={canManage} isOwner={trip?.role === "owner"}>
+  return <AtlasPage active={view} tripId={trip?.id} canManage={canManage}>
     <AtlasBreadcrumb tripName={trip?.name}>{title}</AtlasBreadcrumb>
     {!trip ? <div className="atlas-panel">
       {failure ? <><p role="alert">{failure}</p>{signIn && <Link className="button primary"
@@ -72,10 +78,11 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
             <li><MapPin size={16} aria-hidden="true" />{trip.destinations.join(" · ")}</li>
           </ul>
         </div>
-        <Link className="button primary" href={studioHref(id)}>Open studio <ArrowRight size={16} aria-hidden="true" /></Link>
+        <div className="journey-actions"><Link className="button primary" href={studioHref(id)}>Open studio <ArrowRight size={16} aria-hidden="true" /></Link>
+          {view === "overview" && <Link className="button secondary" href={`/trips/${id}/sharing`}>People &amp; sharing</Link>}</div>
       </header>
       {view !== "overview" && <p className="atlas-page-intro">{intro}</p>}
-      {blocked ? <div className="atlas-panel"><p>{view === "sharing" ? "Owner access" : "Editor access"} is required for this page.</p></div> : <>
+      {blocked ? <div className="atlas-panel"><p>Editor access is required for this page.</p></div> : <>
         {view === "overview" && <>
           <dl className="atlas-metrics">
             <div><CalendarDays size={20} /><dt>Trip days</dt><dd>{tripDays(trip).length}</dd></div>
@@ -98,24 +105,32 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
               </Link></li>;
             })}</ul>
           </section>
+          <details className="atlas-panel"><summary>Route &amp; stages</summary><TripStages trip={trip} onTrip={setTrip} />
+            {canCompareCities && <Link href={`/trips/${id}/stages`}>Compare city order and transfers</Link>}</details>
+          {canManage && <details className="atlas-panel"><summary>Budget</summary><TripBudget trip={trip} /></details>}
         </>}
-        {view === "alternatives" && (supportsStarter(trip) ? <Alternatives trip={trip} onTrip={setTrip} /> :
-          trip.destinations.length > 1 && new Set(trip.destinations.map(city => city.toLowerCase())).size === trip.destinations.length ?
-            <IntercityRoute trip={trip} onTrip={setTrip} /> : <section className="atlas-panel atlas-empty">
-              <Compass aria-hidden="true" /><h2>Plan comparisons</h2><p>Starter drafts are available for editable Lisbon trips. Trips with multiple distinct destinations can compare city orders using saved travel estimates.</p>
-              <Link className="button secondary" href={studioHref(id)}>View your itinerary</Link>
-            </section>)}
+        {view === "alternatives" && <>
+          {canCompareStops && <SavedDayOptions key={trip.id} trip={trip} onTrip={setTrip} />}
+          {hasStarter && <Alternatives trip={trip} onTrip={setTrip} />}
+          {!hasStarter && canCompareCities && <IntercityRoute trip={trip} onTrip={setTrip} />}
+          {!canCompareStops && !hasStarter && !canCompareCities && <section className="atlas-panel atlas-empty">
+            <Compass aria-hidden="true" /><h2>Plan comparisons</h2><p>Editors can add flexible visits in the studio and compare schedules here. Multi-city trips can also compare city orders using saved travel estimates.</p>
+            <Link className="button secondary" href={studioHref(id)}>View your itinerary</Link>
+          </section>}
+        </>}
         {view === "history" && <ItineraryVersions trip={trip} onTrip={setTrip} />}
         {(view === "commitments" || view === "history") && <section className="atlas-panel">
           <JourneyDetails trip={trip} editable={canManage && !trip.archived} onTrip={setTrip} onBusy={setBusy} view={view} />
         </section>}
-        {view === "sharing" && <section className="atlas-panel">
-          <CollaborationPanel showCover trip={trip} busy={busy} onBusy={setBusy} refreshTrip={setTrip} />
-        </section>}
+        {view === "sharing" && <>
+          {trip.role === "owner" && <section className="atlas-panel">
+            <CollaborationPanel showCover trip={trip} busy={busy} onBusy={setBusy} refreshTrip={setTrip} />
+          </section>}
+          <GroupPlanning key={trip.id} trip={trip} onTrip={setTrip} />
+        </>}
         {(view === "planning" || view === "conflicts") && <TripPlanning trip={trip} onTrip={setTrip} view={view} />}
         {view === "stages" && <>
-          {trip.destinations.length > 1 && new Set(trip.destinations.map(city => city.toLowerCase())).size === trip.destinations.length &&
-            <IntercityRoute trip={trip} onTrip={setTrip} />}
+          {canCompareCities && <IntercityRoute trip={trip} onTrip={setTrip} />}
           <TripStages trip={trip} onTrip={setTrip} />
           <JourneyTransfers trip={trip} />
         </>}

@@ -1,9 +1,16 @@
 import os
 from pathlib import Path
 
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, event
 
-DEFAULT_DATABASE = Path(__file__).resolve().parents[1] / "tripweave.sqlite3"
+API_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DATABASE = API_ROOT / "tripweave.sqlite3"
+
+
+def expected_schema_heads() -> frozenset[str]:
+    return frozenset(ScriptDirectory.from_config(Config(str(API_ROOT / "alembic.ini"))).get_heads())
 
 
 def database_url() -> str:

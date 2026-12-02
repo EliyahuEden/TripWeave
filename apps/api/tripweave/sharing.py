@@ -102,7 +102,7 @@ def redeem(db: Session, token: str, actor: User) -> str:
     prior = db.scalar(select(TripInvitation).where(TripInvitation.token_hash == digest(token),
                                                  TripInvitation.used_by == actor.id))
     if prior is not None:
-        trips.trip_access(db, prior.trip_id, actor.id)
+        trips.trip_access(db, prior.trip_id, actor.id, allow_draft=True)
         return prior.trip_id
 
     invite, _ = visible_invitation(db, token)
@@ -117,7 +117,7 @@ def redeem(db: Session, token: str, actor: User) -> str:
         repeated = db.scalar(select(TripInvitation).where(TripInvitation.token_hash == digest(token),
                                                          TripInvitation.used_by == actor.id))
         if repeated is not None:
-            trips.trip_access(db, repeated.trip_id, actor.id)
+            trips.trip_access(db, repeated.trip_id, actor.id, allow_draft=True)
             return repeated.trip_id
         raise HTTPException(404, "This invitation is unavailable.")
     db.add(TripMember(trip_id=invite.trip_id, user_id=actor.id, role=invite.role))

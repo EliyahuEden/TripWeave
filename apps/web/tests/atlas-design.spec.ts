@@ -5,7 +5,7 @@ import path from "node:path";
 import type { Trip } from "../app/types";
 
 async function capture(page: Page, width: number, name: string) {
-  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(async () => { await document.fonts.ready; });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), { message: name + " fits the viewport" }).toBeLessThanOrEqual(1);
   const rail = page.locator(".atlas-rail");
   if (await rail.count()) {
@@ -28,8 +28,9 @@ async function capture(page: Page, width: number, name: string) {
   }
 }
 
-test("reviews all atlas screens using a private sample journey", async ({ page }, info) => {
-  test.setTimeout(120_000);
+test("reviews all atlas screens using a private sample journey", async ({ page, browserName }, info) => {
+  // The journey audits eighteen screens. Keep element deadlines short even on slower engines.
+  test.setTimeout(browserName === "chromium" ? 120_000 : 240_000);
   page.setDefaultTimeout(7000);
   const mobile = info.project.name === "mobile";
   const width = Number(process.env.TRIPWEAVE_REVIEW_WIDTH ?? (mobile ? 390 : 1440));
@@ -57,6 +58,11 @@ test("reviews all atlas screens using a private sample journey", async ({ page }
   await page.getByRole("button", { name: "List view" }).click();
   await expect(page.locator(".library-list")).toHaveAttribute("data-layout", "list");
   await visit("/plan", ".atlas-start-options", "04-create");
+  await visit("/plan/prompt", ".prompt-intake textarea", "05-prompt-intake");
+  await page.getByRole("button", { name: "Try Chengdu" }).click();
+  await page.getByRole("button", { name: "Review trip brief" }).click();
+  await expect(page.getByRole("heading", { name: "Confirm your trip brief" })).toBeVisible();
+  await capture(page, width, "05-prompt-confirm");
   await visit(root + "/alternatives", ".pace-picker", "05-brief");
   await page.getByRole("radio", { name: /Relaxed/ }).check();
   await page.getByRole("button", { name: "Save brief and generate drafts" }).click();
@@ -81,8 +87,17 @@ test("reviews all atlas screens using a private sample journey", async ({ page }
   await visit(root + "/overview", ".overview-days a", "06-overview");
   await visit(root + "/studio?day=" + trip.start_date + "&stop=" + latest.activities[0].id, ".activity-detail");
   await capture(page, width, "07-studio");
+  if (width >= 721 && width < 1180) {
+    const itinerary = await page.getByRole("region", { name: "Itinerary editor" }).boundingBox();
+    const map = await page.getByRole("region", { name: "Interactive map" }).boundingBox();
+    expect(itinerary).not.toBeNull();
+    expect(map).not.toBeNull();
+    expect(map!.y).toBe(itinerary!.y);
+    expect(map!.x).toBeGreaterThan(itinerary!.x);
+    await expect(page.getByRole("separator", { name: "Resize Assistant panel" })).toBeHidden();
+  }
   if (width >= 1320) {
-    const map = page.locator(".studio-columns .map-panel");
+    const map = page.locator(".signature-map .map-panel");
     const canvas = map.locator(".map-canvas");
     const bounds = (await canvas.boundingBox())!;
     await page.mouse.move(bounds.x + 40, bounds.y + 60);

@@ -5,6 +5,32 @@
   --atlas-danger: #963f31; --atlas-shadow: 0 5px 18px #31271c0d;
   --atlas-contours: repeating-radial-gradient(ellipse at 112% 141%, transparent 0 15px, #af96722d 16px, transparent 17px 23px);
 }
+.saved-day-options { margin-block: 12px }
+.saved-day-options > p { color: var(--muted); max-width: 72ch; margin-block: 8px }
+.saved-day-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); gap: 12px; margin-block: 12px }
+.saved-day-grid article { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper) }
+.saved-day-grid h3 { margin: 0 0 8px; font: 600 1.5rem/1.1 var(--title) }
+.saved-day-grid details { margin-block: 12px }
+.draft-day-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start }
+.draft-timeline, .starter-map { min-width: 0 }
+.draft-place-button { display: grid; gap: 4px; text-align: start; width: 100%; padding: 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink) }
+.draft-place-button:hover, .draft-place-button[aria-pressed="true"] { border-color: var(--line); background: var(--wash) }
+.starter-checks-detail { margin-block: 14px }
+@media (min-width: 1100px) {
+ .starter-workspace[data-comparing="true"] .draft-day-preview { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr) }
+}
+.group-planning { margin-block: 12px }
+.group-suggest-form { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,165px),1fr)); gap: 10px; align-items: end; margin-block: 16px }
+.group-suggest-form label, .group-plan-day { display: grid; gap: 5px; font-weight: 650 }
+.group-plan-day { width: fit-content }
+.group-suggest-form small, .group-suggestions small { color: var(--muted) }
+.group-suggestions { list-style: none; padding: 0; display: grid; gap: 10px; margin-block: 12px }
+.group-suggestions li { display: grid; gap: 5px; padding: 13px; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; overflow-wrap: anywhere }
+.group-suggestions h3, .group-suggestions p { margin: 0 }
+.group-suggestion-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px }
+.group-suggestion-actions [aria-pressed="true"] { background: var(--ink); color: white }
+.atlas-form .settings-consent { display: flex; align-items: center; min-height: 36px; gap: 8px }
+.atlas-form .settings-consent input { flex: none; inline-size: 16px; block-size: 16px; min-height: 0; padding: 0; margin: 0 }
 :focus-visible { outline: 3px solid #287c80; outline-offset: 2px }
 ::selection { background: #c6e3db }
 .atlas-rail { background: var(--atlas-contours) bottom / 100% 165px no-repeat #103338 }
@@ -136,7 +162,7 @@
 .starter-workspace .planning-entry[hidden] { display: none }
 .variant-photo { width: calc(100% + 20px); max-width: none; height: 91px; object-fit: cover; margin: -10px -10px 2px }
 .draft-cards .button { overflow: hidden }.draft-cards .button:has(.variant-photo) .draft-icon { display: none }
-@media (min-width:721px) { .starter-workspace[data-comparing="true"] .draft-cards { grid-template-columns: repeat(3,minmax(0,1fr)) } }
+@media (min-width:721px) { .starter-workspace[data-comparing="true"] .draft-cards { grid-template-columns: repeat(auto-fit,minmax(200px,1fr)) } }
 /* Private trip management and day-of-travel surfaces. */
 .settings-index { display: flex; flex-wrap: wrap; gap: 5px 18px; padding: 4px 0; border-block: 1px solid var(--line) }
 .settings-index a { display: inline-flex; align-items: center; min-height: 38px; font-size: 14px; font-weight: 650; color: var(--green) }

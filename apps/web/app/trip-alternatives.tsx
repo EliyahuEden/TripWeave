@@ -6,8 +6,7 @@ import { StarterWorkspace } from "./starter-workspace";
 import { request, type SamplePlace, type Trip } from "./types";
 
 export function supportsStarter(trip: Trip) {
-  return !trip.archived && trip.role !== "viewer" && trip.timezone === "Europe/Lisbon" &&
-    trip.destinations.length === 1 && ["lisbon", "lisbon, portugal"].includes(trip.destinations[0].toLowerCase());
+  return !trip.archived && trip.role !== "viewer" && (trip.destinations.length === 1 || trip.stages.some(stage => stage.kind === "stay"));
 }
 
 export function Alternatives({ trip, onTrip }: { trip: Trip; onTrip: (trip: Trip) => void }) {

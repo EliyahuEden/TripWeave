@@ -1,5 +1,22 @@
-export const categories = ["Sightseeing", "Food", "Nature", "Culture", "Stay", "Other"] as const;
+export const categories = ["Sightseeing", "Food", "Nature", "Culture", "Stay", "Shopping", "Airport", "Train station", "Other"] as const;
 export type Category = typeof categories[number];
+
+export type TripPreferences = {
+  origin: string;
+  companions: "" | "Solo" | "Couple" | "Family" | "Friends";
+  accommodation: "" | "Hotel" | "Apartment" | "Hostel";
+  rhythm: "" | "Early starts" | "Later starts" | "Flexible";
+  budget: string;
+  instructions: string;
+  pace: "" | StarterPace;
+  interests: Category[];
+  flexible_month: string | null;
+};
+
+export type DraftCity = { name: string; timezone: string; days: number; arrival_day: boolean };
+export type DraftStop = PlaceInput & { id: string; day: number; duration_minutes: number; notes: string };
+export type JourneyDraft = { id: string; name: string; revision: number; role: "owner" | "editor" | "viewer";
+  destinations: DraftCity[]; stops: DraftStop[]; preferences: TripPreferences | null; travel_month: string | null; travelers: number };
 
 export type TripInput = {
   name: string;
@@ -7,6 +24,7 @@ export type TripInput = {
   start_date: string;
   end_date: string;
   timezone: string;
+  preferences?: TripPreferences | null;
 };
 
 export type TripSummary = TripInput & {
@@ -79,9 +97,9 @@ export type ScheduleProposal = {
   result: Feasibility;
   route: { day: string; before_minutes: number; after_minutes: number; estimated: boolean } | null;
   unscheduled_ids?: string[];
-  unavailable: "missing_travel" | "missing_starts" | "route_too_large" | "no_improvement" | null;
+  unavailable: "missing_travel" | "missing_starts" | "route_too_large" | "no_improvement" | "protected_day" | null;
   changes: { activity_id: string; old_start_time: string | null; start_time: string | null;
-    old_position: number; position: number }[];
+    old_position: number; position: number; old_day?: string; day?: string }[];
 };
 
 export type EvidenceReview = {
@@ -111,7 +129,7 @@ export type PlanningRun = {
   applied_revision: number | null;
   reverted_revision: number | null;
   output: {
-    intent: { version: 1; action: "check" | "repair" | "route" | "build"; day: string | null; pace: "standard" | "relaxed" | null } | null;
+    intent: { version: 1; action: "check" | "repair" | "route" | "build" | "move"; day: string | null; pace: "standard" | "relaxed" | null } | null;
     model_usage?: { model: string; input_tokens: number; output_tokens: number; estimated_usd?: string | null } | null;
     check: Feasibility | null;
     proposal: ScheduleProposal | null;
@@ -136,9 +154,10 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, method = "GET", payload?: object): Promise<T> {
+export async function request<T>(path: string, method = "GET", payload?: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch("/api/v1" + path, {
     method,
+    signal,
     ...(payload ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}),
   });
   if (response.status === 204) return undefined as T;
@@ -186,6 +205,7 @@ export type Commitment = {
 };
 
 export type StarterPace = "balanced" | "relaxed" | "active";
+export type DraftPlace = Omit<SamplePlace, "id"> & { destination: string; article_id?: number | null };
 export type StarterBrief = {
   pace: StarterPace;
   travelers: number;
@@ -193,6 +213,7 @@ export type StarterBrief = {
   interests: Category[];
   must_visit: string[];
   notes: string;
+  places?: DraftPlace[];
 };
 
 export type StarterVariant = {
@@ -204,5 +225,7 @@ export type StarterVariant = {
   visits: {
     catalog_id: string; name: string; day: string; duration_minutes: number;
     reason: "must_visit" | "interest" | "catalog";
+    destination?: string | null;
+    place?: DraftPlace | null;
   }[];
 };

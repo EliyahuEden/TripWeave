@@ -33,8 +33,9 @@ function LinkField({ label, url }: { label: string; url: string }) {
   </div>;
 }
 
-export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover = false }: {
-  trip: Trip; showCover?: boolean; busy: boolean; onBusy: (value: boolean) => void; refreshTrip: (value: Trip) => void;
+export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover = false, draft = false, refreshDraft }: {
+  trip: Pick<Trip, "id" | "name" | "destinations" | "revision">; showCover?: boolean; busy: boolean;
+  onBusy: (value: boolean) => void; refreshTrip?: (value: Trip) => void; draft?: boolean; refreshDraft?: () => Promise<void>;
 }) {
   const [access, setAccess] = useState<Access | null>(null);
   const [role, setRole] = useState<Role>("viewer");
@@ -47,6 +48,11 @@ export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover 
 
   async function load() {
     setAccess(await request<Access>(root + "/collaboration"));
+  }
+
+  async function refresh() {
+    if (refreshDraft) await refreshDraft();
+    else if (refreshTrip) refreshTrip(await request<Trip>(root));
   }
 
   useEffect(() => {
@@ -67,7 +73,7 @@ export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover 
     catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not update access settings.");
       if (cause instanceof ApiError && cause.status === 409) {
-        try { await load(); refreshTrip(await request<Trip>(root)); }
+        try { await load(); await refresh(); }
         catch { /* Keep the original conflict visible. */ }
       }
     } finally { onBusy(false); }
@@ -80,7 +86,7 @@ export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover 
         { revision: access.revision, ...(next ? { role: next } : {}) });
       setAccess(changed);
       setNotice(next ? "Role updated." : "Member removed.");
-      refreshTrip(await request<Trip>(root));
+      await refresh();
     });
   }
 
@@ -130,7 +136,7 @@ export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover 
         </li>)}</ul>}
       </section>
 
-      <section aria-labelledby="share-title">
+      {!draft && <section aria-labelledby="share-title">
         <h3 id="share-title">Share a read-only itinerary</h3>
         {showCover && <div className="share-cover">{city && <Image src={city === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg"} alt="" width={520} height={120} />}<div><strong>{trip.name}</strong><small>{trip.destinations.join(" · ")}</small></div></div>}
         <p>Anyone with the link can see the trip name, destinations, and scheduled stops. The snapshot stays as published and excludes private notes and planning history.</p>
@@ -151,7 +157,7 @@ export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover 
             })}>Revoke shared link</button>}
         </div>
         {shareUrl && <LinkField key={shareUrl} label="Read-only itinerary link" url={shareUrl} />}
-      </section>
+      </section>}
     </>}
   </div>;
 }

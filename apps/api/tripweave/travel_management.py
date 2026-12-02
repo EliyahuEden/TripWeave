@@ -21,6 +21,7 @@ class TravelSettings(Payload):
     display_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] = ""
     bio: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] = ""
     pace: Literal["relaxed", "balanced", "active"] = "balanced"
+    reuse_pace: bool = False
     currency: Currency = "EUR"
     timezone: str | None = Field(default=None, min_length=1, max_length=80)
 

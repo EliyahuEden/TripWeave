@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { blankTripPreferences, TripDateFields, TripPreferenceFields } from "./trip-preferences";
 import { X } from "lucide-react";
 import { categories, type Activity, type ActivityDetails, type PlaceInput, type SamplePlace, type TripInput } from "./types";
 
@@ -29,23 +30,45 @@ export function Dialog({ title, children, onClose, busy }: { title: string; chil
 export function TripForm({ trip, onSave, busy, action, defaultZone }: {
   trip?: TripInput; defaultZone?: string; onSave: (value: TripInput) => void; busy: boolean; action: string;
 }) {
+  const [start, setStart] = useState(trip?.start_date ?? "");
+  const [end, setEnd] = useState(trip?.end_date ?? "");
+  const [destinations, setDestinations] = useState(trip?.destinations.join("\n") ?? "");
+  const [destinationIdea, setDestinationIdea] = useState("");
+  const destinationList = useId();
+  const [preferences, setPreferences] = useState(trip?.preferences ?? blankTripPreferences);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     onSave({
       name: String(data.get("name")), destinations: String(data.get("destinations")).split("\n").map(name => name.trim()).filter(Boolean),
       start_date: String(data.get("start")), end_date: String(data.get("end")), timezone: String(data.get("timezone")).trim(),
+      preferences,
     });
   }
   return <form onSubmit={submit}>
     <label>Trip name<input name="name" defaultValue={trip?.name} required maxLength={120} data-dialog-initial /></label>
-    <label>Destinations<textarea name="destinations" defaultValue={trip?.destinations.join("\n")} placeholder="One destination per line" required rows={2} /></label>
-    <div className="form-pair">
-      <label>Start date<input type="date" name="start" defaultValue={trip?.start_date} required /></label>
-      <label>End date<input type="date" name="end" defaultValue={trip?.end_date} required /></label>
-    </div>
+    <label>Destinations<textarea name="destinations" value={destinations} onChange={event => setDestinations(event.target.value)}
+      placeholder="One destination per line" required rows={2} /></label>
+    <details className="trip-preferences-fields">
+      <summary>Find a destination</summary>
+      <label>Destination search<input type="search" list={destinationList} value={destinationIdea} maxLength={120}
+        onChange={event => setDestinationIdea(event.target.value)} /></label>
+      <datalist id={destinationList}><option value="Lisbon" /><option value="Chengdu" /></datalist>
+      <button type="button" className="button secondary" disabled={!destinationIdea.trim()} onClick={() => {
+        const value = destinationIdea.trim();
+        const existing = destinations.split("\n").map(name => name.trim()).filter(Boolean);
+        if (!existing.some(name => name.toLowerCase() === value.toLowerCase()) && existing.length < 10) {
+          setDestinations([...existing, value].join("\n"));
+        }
+        setDestinationIdea("");
+      }}>Add destination</button>
+    </details>
+    <TripDateFields start={start} end={end} month={preferences.flexible_month} onChange={(start, end, month) => {
+      setStart(start); setEnd(end); setPreferences(current => ({ ...current, flexible_month: month }));
+    }} />
     <label>Trip timezone<input name="timezone" defaultValue={trip?.timezone || defaultZone || Intl.DateTimeFormat().resolvedOptions().timeZone}
       maxLength={80} required placeholder="Asia/Shanghai" /></label>
+    <TripPreferenceFields value={preferences} onChange={setPreferences} includeSchedule />
     <button className="button primary form-submit" disabled={busy}>{action}</button>
   </form>;
 }

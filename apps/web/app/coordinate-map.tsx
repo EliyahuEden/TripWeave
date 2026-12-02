@@ -2,46 +2,72 @@
 
 import { Crosshair, MapPin, Minus, Navigation, Plus } from "lucide-react";
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
-import { BelemBasemap, belemBounds, loadBelem, type Basemap } from "./belem-basemap";
+import { AtlasBasemap, belemBounds, loadBasemap, mapRegions, type Basemap } from "./atlas-basemap";
+import { StreetMap } from "./street-map";
 import type { Activity } from "./types";
 
-type Props = { activities: Activity[]; selected: string | null; onSelect: (id: string) => void };
+type Props = { activities: Activity[]; selected: string | null; onSelect: (id: string) => void; previewIds?: string[]; referenceIds?: string[]; route?: [number, number][] };
 
-export function CoordinateMap({ activities, selected, onSelect }: Props) {
+export function CoordinateMap({ activities, selected, onSelect, previewIds = [], referenceIds = [], route }: Props) {
   const heading = useId();
   const canvasRef = useRef<HTMLDivElement>(null);
   const selectedPin = useRef<HTMLButtonElement>(null);
-  const [basemap, setBasemap] = useState<Basemap>();
+  const [basemaps, setBasemaps] = useState<Record<string, Basemap>>({});
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [street, setStreet] = useState(false);
+  const [streetUnavailable, setStreetUnavailable] = useState(false);
+  const showStreet = !streetUnavailable && (street || Boolean(route));
+  const [aspectRatio, setAspectRatio] = useState(1);
   const drag = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null);
   const points = activities.flatMap(({ place, id, position }) =>
     place.latitude === null || place.longitude === null ? [] :
       [{ place, id, position, y: place.latitude, x: place.longitude }]);
-  const xMin = Math.min(...points.map(point => point.x));
-  const xMax = Math.max(...points.map(point => point.x));
-  const yMin = Math.min(...points.map(point => point.y));
-  const yMax = Math.max(...points.map(point => point.y));
-  const xScale = Math.max(xMax - xMin, 0.01);
-  const yScale = Math.max(yMax - yMin, 0.01);
+  const xMin = points.length ? Math.min(...points.map(point => point.x)) : 0;
+  const xMax = points.length ? Math.max(...points.map(point => point.x)) : 0;
+  const yMin = points.length ? Math.min(...points.map(point => point.y)) : 0;
+  const yMax = points.length ? Math.max(...points.map(point => point.y)) : 0;
   const inBelem = points.length > 0 && xMin >= belemBounds.west && xMax <= belemBounds.east
     && yMin >= belemBounds.south && yMax <= belemBounds.north;
   const xMid = (xMin + xMax) / 2;
   const centerLatitude = (yMin + yMax) / 2;
+  // Fit both axes using the same local distance scale so a narrow screen preserves street shapes.
+  const longitudeFactor = Math.max(.01, Math.cos(centerLatitude * Math.PI / 180));
+  const yScale = Math.max(yMax - yMin, (xMax - xMin) * longitudeFactor * .56 / (.49 * aspectRatio), .01);
+  const xScale = yScale * aspectRatio * .49 / (.56 * longitudeFactor);
   const mapHeight = yScale / .49;
   const fitLatitude = belemBounds.south + .54 * mapHeight;
   const lowestVisiblePin = fitLatitude - .42 * mapHeight;
   const yMid = inBelem && yMin > lowestVisiblePin &&
     fitLatitude + .46 * mapHeight <= belemBounds.north ? Math.max(fitLatitude, centerLatitude) : centerLatitude;
-  const map = inBelem ? basemap : undefined;
+  const regionKey = mapRegions.filter(region => points.some(point =>
+    point.x >= region.west && point.x <= region.east && point.y >= region.south && point.y <= region.north))
+    .map(region => region.id).join(",");
+  const maps = mapRegions.filter(region => regionKey.split(",").includes(region.id) && basemaps[region.id]);
   const active = points.find(point => point.id === selected);
+  const coordinateSource = active && (referenceIds.includes(active.id) ? "Wikipedia location reference" :
+    previewIds.includes(active.id) ? "Suggested location" : active.place.source === "sample" ? "Sample coordinates" : "User-entered coordinates");
 
   useEffect(() => {
-    if (!inBelem) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (width && height) setAspectRatio(width / height);
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [showStreet]);
+
+  useEffect(() => {
+    if (!regionKey) return;
     let live = true;
-    loadBelem().then(data => { if (live) setBasemap(data); }, () => { /* The coordinate view remains available. */ });
+    for (const region of mapRegions.filter(region => regionKey.split(",").includes(region.id))) {
+      loadBasemap(region).then(data => { if (live) setBasemaps(current => ({ ...current, [region.id]: data })); },
+        () => { /* The coordinate view remains available. */ });
+    }
     return () => { live = false; };
-  }, [inBelem]);
+  }, [regionKey]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -60,7 +86,7 @@ export function CoordinateMap({ activities, selected, onSelect }: Props) {
     const observer = new ResizeObserver(reveal);
     observer.observe(canvas);
     return () => observer.disconnect();
-  }, [selected]);
+  }, [selected, showStreet]);
 
   function startDrag(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || (event.target as HTMLElement).closest("button") || !points.length) return;
@@ -77,13 +103,18 @@ export function CoordinateMap({ activities, selected, onSelect }: Props) {
   return <section className="map-panel" aria-labelledby={heading}>
     <div className="panel-heading map-heading">
       <div><h2 id={heading}>Places map</h2><p>{points.length} mapped · {activities.length - points.length} without coordinates</p></div>
-      <Navigation size={19} aria-hidden="true" />
+      {points.length > 0 && !route ? <button className="button quiet" type="button" aria-pressed={street} onClick={() => {
+        setStreetUnavailable(false); setStreet(value => !value);
+      }}>{street ? "Use local map" : "Open street map"}</button> : <Navigation size={19} aria-hidden="true" />}
     </div>
-    <div className="map-canvas" ref={canvasRef} onPointerDown={startDrag} onPointerMove={moveDrag}
+    {streetUnavailable && <p className="studio-map-message" role="status">Street map unavailable. Showing the local map.</p>}
+    {showStreet && points.length > 0 ? <StreetMap activities={activities} selected={selected} previewIds={previewIds} route={route} onSelect={onSelect} onUnavailable={() => {
+      setStreet(false); setStreetUnavailable(true);
+    }} /> : <div className="map-canvas" ref={canvasRef} onPointerDown={startDrag} onPointerMove={moveDrag}
       onLostPointerCapture={() => { drag.current = null; }}>
       <div className="map-grid" style={{ backgroundPosition: `${pan.x}px ${pan.y}px`, backgroundSize: `${28 * zoom}px ${28 * zoom}px` }} />
-      {map && <BelemBasemap data={map} xMid={xMid} yMid={yMid} xScale={xScale} yScale={yScale}
-        zoom={zoom} offsetX={pan.x} offsetY={pan.y} />}
+      {maps.map(region => <AtlasBasemap key={region.id} data={basemaps[region.id]} region={region} xMid={xMid}
+        yMid={yMid} xScale={xScale} yScale={yScale} zoom={zoom} offsetX={pan.x} offsetY={pan.y} />)}
       <div className="map-north"><Navigation size={13} /> N</div>
       <div className="map-controls">
         <button type="button" aria-label="Zoom in" disabled={zoom >= 3 || !points.length} onClick={() => setZoom(Math.min(3, zoom + 0.35))}><Plus size={17} /></button>
@@ -91,18 +122,22 @@ export function CoordinateMap({ activities, selected, onSelect }: Props) {
         <button type="button" aria-label="Fit places" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}><Crosshair size={15} /></button>
       </div>
       {points.length === 0 && <div className="map-empty"><MapPin size={22} /><span>Add a place with coordinates to see it here.</span></div>}
-      {points.map(point => <button key={point.id} type="button" className="map-pin" ref={selected === point.id ? selectedPin : null} aria-label={`Show ${point.place.name} on itinerary, stop ${point.position + 1}`}
+      {points.map(point => <button key={point.id} type="button" className="map-pin" ref={selected === point.id ? selectedPin : null}
+        data-preview={previewIds.includes(point.id) || undefined}
+        aria-label={previewIds.includes(point.id) ? `Preview ${point.place.name} suggestion` : `Show ${point.place.name} on itinerary, stop ${point.position + 1}`}
         aria-pressed={selected === point.id} onClick={() => onSelect(point.id)}
         style={{ left: `calc(${50 + (point.x - xMid) / xScale * 56 * zoom}% + ${pan.x}px)`,
           top: `calc(${46 - (point.y - yMid) / yScale * 49 * zoom}% + ${pan.y}px)` }}>
-        {point.position + 1}
+        {previewIds.includes(point.id) ? <MapPin size={16} aria-hidden="true" /> : point.position + 1}
       </button>)}
-      <div className="map-scale">{map ? <a href="https://www.openstreetmap.org/copyright"
+      <div className="map-scale">{maps.length ? <a href="https://www.openstreetmap.org/copyright"
         onPointerDown={event => event.stopPropagation()}>{String.fromCharCode(169)} OpenStreetMap contributors</a> : "Coordinate view"}</div>
-    </div>
+    </div>}
     <div className="map-caption">
-      {active ? <><MapPin size={16} /><span><strong>{active.place.name}</strong><small>{active.y.toFixed(4)}, {active.x.toFixed(4)} · {active.place.source === "sample" ? "Sample coordinates" : "User-entered coordinates"}</small></span></>
-        : <><MapPin size={16} /><span><strong>Select a pin to see its stop</strong><small>{map ? "Belém basemap. Routes are unavailable." : "Street and routing data unavailable"}</small></span></>}
+      {active ? <><MapPin size={16} /><span><strong>{active.place.name}</strong><small>{active.y.toFixed(4)}, {active.x.toFixed(4)} · {coordinateSource}</small></span></>
+        : <><MapPin size={16} /><span><strong>Select a pin to see its stop</strong><small>{showStreet ? "Street map · Route geometry depends on routing evidence" : maps.length ?
+          `Local basemap: ${maps.map(region => region.label).join(", ")}. Route geometry is unavailable.` :
+          "Street and routing data unavailable"}</small></span></>}
     </div>
   </section>;
 }

@@ -4,7 +4,7 @@ TripWeave is a planning studio for building a multi-day itinerary around places,
 
 Watch the [local walkthrough](docs/tripweave-demo.webm) or see the [verification coverage](docs/evaluation.md).
 
-See the [local planning and travel management guide](docs/local-planning-release.md) for Lisbon drafts, the sample place shortlist, import, fixed commitments, and Trip Mode. See the [planning safety review](docs/planning-audit.md) for provider configuration and data boundaries. See the [managed release plan](docs/release.md) for the Render recommendation, Lisbon provider evaluation, and hosted configuration. See the [architecture and roadmap](docs/architecture.md) for the schema, API design, validation and optimization approach, agent workflow, and remaining release gates.
+See the [local planning and travel management guide](docs/local-planning-release.md) for prompt-to-trip drafting in Lisbon and Chengdu, the sample place shortlist, import, fixed commitments, and Trip Mode. See the [planning safety review](docs/planning-audit.md) for provider configuration and data boundaries. See the [managed release plan](docs/release.md) for the Render recommendation, Lisbon provider evaluation, and hosted configuration. See the [architecture and roadmap](docs/architecture.md) for the schema, API design, validation and optimization approach, agent workflow, and remaining release gates.
 
 ## Run locally
 
