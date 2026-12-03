@@ -1,16 +1,18 @@
 import gzip
 import heapq
+import logging
 import unicodedata
 from bisect import bisect_left
 from functools import lru_cache
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 from typing import NamedTuple
 
 from pydantic import BaseModel
 
 INDEX = Path(__file__).with_name("data") / "cities.tsv.gz"
 _LOAD_LOCK = Lock()
+log = logging.getLogger(__name__)
 
 
 class City(BaseModel):
@@ -20,6 +22,8 @@ class City(BaseModel):
     region: str
     country: str
     timezone: str
+    latitude: float
+    longitude: float
 
 
 class Entry(NamedTuple):
@@ -36,13 +40,29 @@ class Entry(NamedTuple):
 
 
 def normalize(value: str) -> str:
-    value = unicodedata.normalize("NFKD", value.casefold()).strip()
+    folded = value.casefold()
+    if folded.isascii():
+        return folded.strip()
+    value = unicodedata.normalize("NFKD", folded).strip()
     return "".join(char for char in value if not unicodedata.combining(char))
 
 
 def load() -> tuple[list[str], list[Entry], dict[str, Entry]]:
     with _LOAD_LOCK:
         return _read_index()
+
+
+def warm_up() -> None:
+    if _read_index.cache_info().currsize:
+        return
+
+    def preload():
+        try:
+            load()
+        except (OSError, ValueError):
+            log.warning("Destination index could not be preloaded.", exc_info=True)
+
+    Thread(target=preload, name="tripweave-city-index", daemon=True).start()
 
 
 @lru_cache(maxsize=1)
@@ -55,9 +75,10 @@ def _read_index() -> tuple[list[str], list[Entry], dict[str, Entry]]:
             entry = Entry(normalize(name), int(population or 0), key, name, iso, region, country, zone, float(latitude), float(longitude))
             by_id[key] = entry
             entries.append(entry)
-            ascii_key = normalize(ascii_name)
-            if ascii_key and ascii_key != entry.key:
-                entries.append(entry._replace(key=ascii_key))
+            if ascii_name != name:
+                ascii_key = normalize(ascii_name)
+                if ascii_key and ascii_key != entry.key:
+                    entries.append(entry._replace(key=ascii_key))
     entries.sort()
     return [entry.key for entry in entries], entries, by_id
 
@@ -94,7 +115,8 @@ def search(q: str) -> list[City]:
     distinct: dict[str, Entry] = {}
     for entry in ranked:
         distinct.setdefault(entry.id, entry)
-    return [City(id=entry.id, name=entry.name, country_code=entry.iso, region=entry.region, country=entry.country, timezone=entry.zone)
+    return [City(id=entry.id, name=entry.name, country_code=entry.iso, region=entry.region, country=entry.country, timezone=entry.zone,
+                 latitude=entry.latitude, longitude=entry.longitude)
             for entry in list(distinct.values())[:8]]
 
 

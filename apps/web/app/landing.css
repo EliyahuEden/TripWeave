@@ -1,0 +1,131 @@
+.travel-landing { min-height: 100svh; display: flex; flex-direction: column; background: #07162f; }
+.travel-landing > main { flex: 1; display: flex; flex-direction: column; }
+.travel-landing .journey-header { background: #07162f; border-color: #234466; color: #f5fbff; }
+.travel-landing .journey-header .brand { color: #f5fbff; font: 760 1.35rem/1 var(--title); letter-spacing: -.05em; }
+.travel-landing .journey-header .brand span { background: #143862; color: #8ee5f1; }
+.travel-landing .journey-nav .quiet { color: #dceafa; }
+.travel-landing .journey-nav .quiet:hover { color: white; background: #173655; }
+.travel-landing .journey-nav .secondary { background: transparent; color: #e2f0ff; border-color: #426080; }
+.travel-landing .journey-nav .primary { color: #fff; background: #235bc9; border-color: #235bc9; }
+.landing-hero {
+  flex: 1;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 82% 48%, #143b73 0, #0a254a 42%, #081a36 65%, #07162f 85%);
+  color: #f8fbff;
+}
+.landing-hero::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  content: "";
+  opacity: .45;
+  background-image: radial-gradient(1px 1px at 22% 35%, #8faed5 75%, transparent),
+    radial-gradient(1.2px 1.2px at 83% 70%, #97c3f3 78%, transparent),
+    radial-gradient(1px 1px at 54% 18%, #adcdee 60%, transparent);
+  background-size: 141px 189px, 213px 127px, 331px 227px;
+  mask-image: linear-gradient(90deg, transparent 10%, #0008 48%, black);
+  pointer-events: none;
+}
+.landing-hero-inner {
+  min-height: min(730px, 85svh);
+  display: grid;
+  grid-template-columns: minmax(0, .78fr) minmax(0, 1.22fr);
+  align-items: center;
+  max-width: 1460px;
+}
+.landing-copy { z-index: 2; padding-block: 45px; }
+.landing-copy h1 {
+  max-width: 8.7ch;
+  margin: 0;
+  font: 730 clamp(3rem, 6.2vw, 7.15rem)/.96 var(--title);
+  letter-spacing: -.075em;
+  text-wrap: balance;
+}
+.landing-copy h1 em { color: #92e5f0; font-style: normal; }
+.landing-copy p { margin: 26px 0; max-width: 33ch; color: #c8dbf3; font-size: clamp(1rem, 1.4vw, 1.24rem); line-height: 1.53; }
+.landing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 23px; }
+.travel-landing .landing-actions .button.primary {
+  min-height: 49px; padding-inline: 16px;
+  background: #b7efff; border-color: #b7efff; color: #102843;
+  border-radius: 10px; font-weight: 750;
+}
+.travel-landing .landing-actions .button.primary:hover { color: #102843; background: #e3f9ff; }
+.landing-demo-link { color: #e2efff; display: inline-flex; align-items: center; min-height: 45px; gap: 8px; font-weight: 700; }
+.landing-hero :focus-visible, .travel-landing .journey-header :focus-visible { outline: 2px solid #9aebf4; outline-offset: 4px; }
+.landing-globe {
+  position: relative;
+  display: grid;
+  align-self: stretch;
+  grid-template-rows: minmax(0, 1fr) auto;
+  margin-inline: clamp(-64px, -3vw, -16px);
+  min-width: 0;
+}
+.globe-stage { min-height: clamp(360px, 45vw, 660px); position: relative; isolation: isolate; }
+.globe-poster, .globe-canvas, .globe-markers { position: absolute; inset: 0; width: 100%; height: 100%; }
+.globe-poster {
+  background: url(/earth-poster.webp) 50% 50% / min(89%, 585px) auto no-repeat;
+  filter: drop-shadow(0 0 32px #447fe15c);
+  transition: opacity 240ms;
+}
+.globe-stage[data-ready="true"] .globe-poster { opacity: 0; }
+.globe-stage[data-ready="false"] .globe-canvas { visibility: hidden; }
+.globe-canvas { display: block; cursor: grab; touch-action: pan-y; }
+.globe-canvas:active { cursor: grabbing; }
+.globe-markers { pointer-events: none; }
+.globe-marker {
+  position: absolute; transform: translate(-50%, -50%); min-width: 35px; min-height: 35px;
+  background: transparent; border: 0; cursor: pointer; pointer-events: auto; color: #fff;
+}
+.globe-marker[hidden], .globe-markers[hidden] { display: none; }
+.globe-marker-label {
+  display: none; position: absolute; z-index: 2; white-space: nowrap; left: 26px; top: 24px;
+  background: #0a2347; border: 1px solid #90cced; padding: 5px 8px; border-radius: 6px; font-size: .72rem; font-weight: 700;
+}
+.globe-marker:is(:hover, :focus-visible, [aria-pressed="true"]) .globe-marker-label { display: block; }
+.globe-discover {
+  position: relative; display: grid; align-items: start; justify-items: center; gap: 12px;
+  align-content: center; padding: 0 12px 25px; margin-top: -34px; z-index: 1; min-height: 100px;
+}
+.globe-caption { display: flex; align-items: center; gap: 8px; margin: 0; color: #c7dcf5; font-size: .81rem; }
+.globe-continents { display: flex; justify-content: center; flex-wrap: wrap; gap: 2px 6px; }
+.globe-continents button { border: 0; background: transparent; color: #c7dcf5; min-height: 34px; padding: 3px 6px; cursor: pointer; font: inherit; font-size: .77rem; }
+.globe-continents button:is([aria-pressed="true"], :hover) { color: #b7efff; text-decoration: underline; text-underline-offset: 5px; }
+.globe-credit { color: #bdd0e9; font-size: .68rem; }
+.globe-destinations { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.globe-destinations button {
+  min-height: 38px; padding-inline: 12px; border: 1px solid #5c799a; border-radius: 999px;
+  background: #0c2346; color: #edf7ff; font: 650 .81rem/1 var(--title); cursor: pointer;
+  transition: background var(--travel-fast), color var(--travel-fast);
+}
+.globe-destinations button:is(:hover, [aria-pressed="true"]) { background: #b7efff; color: #173152; }
+.globe-selection {
+  display: flex; align-items: center; gap: 8px; min-height: 43px; padding: 4px 8px 4px 11px;
+  border-radius: 12px; border: 1px solid #53799e; background: #0b2447; color: #c8e1fa;
+}
+.globe-selection div { display: grid; }
+.globe-selection strong { font-size: .91rem; color: white; }
+.globe-selection span { font-size: .73rem; }
+.globe-selection a {
+  min-height: 32px; display: inline-flex; align-items: center; gap: 5px; border-radius: 7px; padding-inline: 8px;
+  background: #b7efff; color: #102942; font-weight: 750; font-size: .8rem; white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .landing-hero-inner { min-height: 0; }
+  .landing-globe { margin-inline: -10px; }
+}
+@media (max-width: 700px) {
+  .landing-hero-inner { display: block; }
+  .landing-copy { padding-block: 32px 6px; }
+  .landing-copy h1 { max-width: 12ch; font-size: clamp(2.72rem, 10vw, 4.65rem); text-wrap: wrap; }
+  .landing-copy p { margin-block: 14px; }
+  .globe-stage { min-height: min(100vw, 400px); margin-top: -4px; }
+  .globe-poster { background-size: min(94%, 410px); }
+  .globe-discover { margin-top: -17px; padding-bottom: 20px; }
+  .globe-destinations button { min-height: 42px; }
+  .globe-continents button { min-height: 42px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .globe-poster, .globe-destinations button { transition: none; }
+}

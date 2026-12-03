@@ -248,6 +248,7 @@ test("uses the trip's dedicated planning and schedule inspector routes", async (
   await expect(page.getByRole("heading", { name: "Schedule inspector" })).toBeVisible();
   await page.getByRole("button", { name: "Check schedule", exact: true }).click();
   await expect(page.getByText("Partially verified", { exact: true })).toBeVisible();
+  await page.locator(".atlas-trip-tools").getByText("Trip tools", { exact: true }).click();
   await page.getByRole("link", { name: "AI planning", exact: true }).click();
   await expect(page.getByRole("heading", { name: "AI planning workspace" })).toBeVisible();
   await page.getByLabel("What should TripWeave check or change?").fill("Check the schedule");

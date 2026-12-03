@@ -28,6 +28,9 @@ class TripPreferences(Payload):
     instructions: str = Field(default="", max_length=600)
     pace: Literal["", "balanced", "relaxed", "active"] = ""
     interests: list[Category] = Field(default_factory=list, max_length=6)
+    themes: list[Literal["Christmas markets", "Nightlife", "Adventure", "Relaxation", "Entertainment", "Scenic views"]] = Field(
+        default_factory=list, max_length=6, exclude_if=lambda value: not value,
+    )
     flexible_month: str | None = Field(default=None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 
 

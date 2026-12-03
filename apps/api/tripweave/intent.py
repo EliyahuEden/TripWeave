@@ -16,8 +16,10 @@ _ROUTE_BY_DAY = re.compile(fr"(?:compare|optimi[sz]e|shorten) (?:the )?(?P<scope
 _WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 _MOVE = re.compile(r"move (?:our |the )?(?P<name>.{1,120}?) to (?P<day>day [1-9][0-9]?|\d{4}-\d{2}-\d{2}|" + "|".join(_WEEKDAYS)
                    + r")(?P<when> morning| at \d{1,2}:\d{2})?")
-_FOCUS = re.compile(r"make (?P<day>day [1-9][0-9]?|\d{4}-\d{2}-\d{2}|" + "|".join(_WEEKDAYS)
+_FOCUS = re.compile(r"make (?P<day>this day|day [1-9][0-9]?|\d{4}-\d{2}-\d{2}|" + "|".join(_WEEKDAYS)
                     + r") (?:more )?focused on (?P<topics>.+)")
+_TOPICS = {"shopping": "Shopping", "restaurants": "Food", "food": "Food", "culture": "Culture", "nature": "Nature"}
+_OPTIMIZE_DAY = re.compile(r"optimi[sz]e (?P<day>this day|day [1-9][0-9]?|\d{4}-\d{2}-\d{2}|" + "|".join(_WEEKDAYS) + r")")
 HELP = "Try “Check the schedule”, “Fix overlaps”, “Build a relaxed plan”, or “Compare route for day 2”."
 
 
@@ -35,7 +37,12 @@ def normalized_prompt(prompt: str) -> str:
 def interpret_followup(prompt: str, days: tuple[date, ...], context_day: date | None, prior: PlanningIntent) -> Interpretation:
     normalized = normalized_prompt(prompt)
     inherited_day = prior.day or context_day
-    if prior.action != "move" and (scope := _FOLLOWUP_SCOPE.fullmatch(normalized)):
+    if prior.action == "focus" and prior.focus and (scope := _FOLLOWUP_SCOPE.fullmatch(normalized)):
+        day = resolve_day(scope["scope"], days, inherited_day)
+        if day is None:
+            return Interpretation(None, "Choose one trip day for this focus.")
+        return Interpretation(PlanningIntent(action="focus", day=day, focus=DayFocus(day=day, categories=prior.focus.categories)))
+    if prior.action not in {"move", "focus"} and (scope := _FOLLOWUP_SCOPE.fullmatch(normalized)):
         command = {
             "check": "check the schedule", "repair": "fix overlaps", "route": "compare route",
             "build": "build a relaxed plan" if prior.pace == "relaxed" else "build a plan",
@@ -62,21 +69,23 @@ def interpret(prompt: str, days: tuple[date, ...], context_day: date | None) -> 
             return Interpretation(None, "Name the specific trip day or calendar date for this move.")
         focus = None
         if second:
-            match_focus = _FOCUS.fullmatch("make " + second)
-            if not match_focus:
-                return Interpretation(None, "Name the second day and what you want it to focus on.")
-            focus_day = resolve_day(match_focus["day"], days, context_day)
-            topics = re.split(r"\s+and\s+|\s*,\s*", match_focus["topics"])
-            mapping = {"shopping": "Shopping", "restaurants": "Food", "food": "Food", "culture": "Culture", "nature": "Nature"}
-            if not focus_day or focus_day == day or any(topic not in mapping for topic in topics):
+            focus = read_focus(_FOCUS.fullmatch("make " + second), days, context_day)
+            if not focus or focus.day == day:
                 return Interpretation(None, "Choose a different trip day and a focus such as shopping, food, culture or nature.")
-            focus = DayFocus(day=focus_day, categories=list(dict.fromkeys(mapping[topic] for topic in topics)))
         when = (move["when"] or "").strip()
         try:
             start = time(*map(int, when.removeprefix("at ").split(":"))) if when.startswith("at ") else None
         except ValueError:
             return Interpretation(None, "Use a valid local time for the visit.")
         return Interpretation(PlanningIntent(action="move", day=day, move=MoveVisit(name=move["name"], start=start, morning=when == "morning", focus=focus)))
+    if match_focus := _FOCUS.fullmatch(normalized):
+        focus = read_focus(match_focus, days, context_day)
+        if not focus:
+            return Interpretation(None, "Choose one trip day and a focus such as shopping, food, culture or nature.")
+        return Interpretation(PlanningIntent(action="focus", day=focus.day, focus=focus))
+    if optimize := _OPTIMIZE_DAY.fullmatch(normalized):
+        day = resolve_day(optimize["day"], days, context_day)
+        return Interpretation(PlanningIntent(action="route", day=day)) if day else Interpretation(None, "Choose one trip day to optimize.")
     match = _COMMAND.fullmatch(normalized)
     if match:
         command = match["command"]
@@ -109,6 +118,16 @@ def interpret(prompt: str, days: tuple[date, ...], context_day: date | None) -> 
         return Interpretation(None, "Compare one day at a time. Name a trip day in the request.")
     pace = ("relaxed" if "relaxed" in normalized else "standard") if action == "build" else None
     return Interpretation(PlanningIntent(action=action, day=day, pace=pace))
+
+
+def read_focus(match: re.Match[str] | None, days: tuple[date, ...], context_day: date | None) -> DayFocus | None:
+    if match is None:
+        return None
+    day = resolve_day(match["day"], days, context_day)
+    topics = re.split(r"\s+and\s+|\s*,\s*(?:and\s+)?", match["topics"])
+    if day is None or any(topic not in _TOPICS for topic in topics):
+        return None
+    return DayFocus(day=day, categories=list(dict.fromkeys(_TOPICS[topic] for topic in topics)))
 
 
 def resolve_day(target: str, days: tuple[date, ...], context_day: date | None) -> date | None:

@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
-import { ArrowUpRight, CalendarDays, Grid2X2, List, MapPin } from "lucide-react";
+import { ArrowUpRight, CalendarDays, Grid2X2, List } from "lucide-react";
 import { AtlasLoading } from "../atlas-feedback";
-import { atlasCity } from "../atlas-shell";
+import { DestinationMap } from "../destination-map";
+import { DestinationTripCard } from "../destination-picture";
+import { destinationPresets, type WorldPoint } from "../destination-presets";
 import { sampleHref, studioHref } from "../journey-routes";
-import { PhotoCredit } from "../public-shell";
 import { ApiError, dateRange, request, type JourneyDraft, type TripSummary } from "../types";
 
 export function TripLibrary() {
@@ -47,6 +47,12 @@ export function TripLibrary() {
 
   const filtered = filter === "drafts" ? [] : trips.filter(trip => filter === "all" || trip.archived === (filter === "archived"));
   const visibleDrafts = filter === "all" || filter === "drafts" ? drafts : [];
+  const places = [...new Set([...filtered.flatMap(trip => trip.destinations), ...visibleDrafts.flatMap(journey => journey.destinations.map(city => city.name))]
+    .map(destination => destination.split(",")[0].trim().toLowerCase()))];
+  const knownDestinations = places.flatMap<WorldPoint>(name => {
+    const matched = destinationPresets.find(city => city.name.toLowerCase() === name);
+    return matched ? [matched] : [];
+  });
   if (sort === "date") filtered.sort((a, b) => a.start_date.localeCompare(b.start_date));
   if (sort === "name") filtered.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -67,31 +73,29 @@ export function TripLibrary() {
       </div>
     </div>
     {!filtered.length && !visibleDrafts.length && <p role="status">No trips match this filter.</p>}
+    <div className="travel-library-grid">
     <ul className="library-list" data-layout={layout}>{visibleDrafts.map(draft => <li key={draft.id}>
-      <Link className="library-trip" href={studioHref(draft.id)}>
-        <div className="library-art"><MapPin size={40} strokeWidth={1.2} aria-hidden="true" /></div>
+      <DestinationTripCard name={draft.destinations[0]?.name ?? ""} href={studioHref(draft.id)}>
         <div className="library-trip-content"><span className="library-role">Draft</span><h2>{draft.name}</h2>
           <p>{draft.destinations.map(city => city.name).join(" · ")}</p>
           <div><span><CalendarDays size={15} aria-hidden="true" /> {draft.destinations.reduce((total, city) => total + city.days, 0)} days · Dates open</span><ArrowUpRight size={20} aria-hidden="true" /></div>
         </div>
-      </Link>
-    </li>)}{filtered.map(trip => {
-      const city = atlasCity(trip.destinations);
-      const photo = city === "lisbon" ? "/lisbon.webp" : city === "chengdu" ? "/chengdu.jpg" : null;
-      return <li key={trip.id}>
-        <Link className="library-trip" href={studioHref(trip.id)}>
-          <div className="library-art">{photo ? <Image src={photo} alt="" fill sizes="(max-width: 700px) 100vw, 420px" /> :
-            <MapPin size={40} strokeWidth={1.2} aria-hidden="true" />}</div>
+      </DestinationTripCard>
+    </li>)}{filtered.map(trip => <li key={trip.id}>
+        <DestinationTripCard name={trip.destinations[0] ?? ""} href={studioHref(trip.id)}>
           <div className="library-trip-content">
             <span className="library-role">{trip.archived ? "Archived" : trip.role === "viewer" ? "View only" : trip.role === "editor" ? "Shared trip" : "Your trip"}</span>
             <h2>{trip.name}</h2>
             <p>{trip.destinations.join(" · ")}</p>
             <div><span><CalendarDays size={15} aria-hidden="true" /> {dateRange(trip)}</span><ArrowUpRight size={20} aria-hidden="true" /></div>
           </div>
-        </Link>
+        </DestinationTripCard>
         <Link className="library-overview" href={"/trips/" + trip.id + "/overview"}>Trip overview <ArrowUpRight size={15} aria-hidden="true" /></Link>
-      </li>;
-    })}</ul>
-    {filtered.some(trip => atlasCity(trip.destinations) === "chengdu") && <p className="library-credits"><PhotoCredit city="chengdu" /></p>}
+      </li>)}</ul>
+    {knownDestinations.length > 0 && <aside className="library-destinations">
+      <h2>Destinations</h2>
+      <DestinationMap points={knownDestinations} label="Saved trip destinations" />
+    </aside>}
+    </div>
   </>;
 }

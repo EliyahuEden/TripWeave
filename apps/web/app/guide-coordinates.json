@@ -1,0 +1,307 @@
+{
+  "rome": {
+    "Colosseum": {
+      "latitude": 41.8903,
+      "longitude": 12.4922,
+      "article_id": 49603
+    },
+    "Roman Forum": {
+      "latitude": 41.8922,
+      "longitude": 12.4852,
+      "article_id": 92894
+    },
+    "Vatican Museums": {
+      "latitude": 41.9064,
+      "longitude": 12.4544,
+      "article_id": 229765
+    },
+    "St. Peter's Square": {
+      "latitude": 41.9022,
+      "longitude": 12.4572,
+      "article_id": 894041
+    },
+    "Pantheon": {
+      "latitude": 41.8986,
+      "longitude": 12.4768,
+      "article_id": 340002
+    },
+    "Piazza Navona": {
+      "latitude": 41.899,
+      "longitude": 12.4731,
+      "article_id": 634993
+    },
+    "Borghese Gallery": {
+      "latitude": 41.9142,
+      "longitude": 12.4922,
+      "article_id": 736555
+    },
+    "Spanish Steps": {
+      "latitude": 41.9061,
+      "longitude": 12.4828,
+      "article_id": 361971
+    },
+    "Aventine Hill": {
+      "latitude": 41.88333333,
+      "longitude": 12.48333333,
+      "article_id": 103787
+    },
+    "Baths of Caracalla": {
+      "latitude": 41.87944444,
+      "longitude": 12.49305556,
+      "article_id": 432943
+    }
+  },
+  "bucharest": {
+    "Stavropoleos Monastery": {
+      "latitude": 44.43182222,
+      "longitude": 26.09879444,
+      "article_id": 4725416
+    },
+    "National Museum of Romanian History": {
+      "latitude": 44.43153056,
+      "longitude": 26.097225,
+      "article_id": 3201736
+    },
+    "Romanian Athenaeum": {
+      "latitude": 44.4413,
+      "longitude": 26.0973,
+      "article_id": 1234776
+    },
+    "Palace of Parliament": {
+      "latitude": 44.4275,
+      "longitude": 26.0875,
+      "article_id": 352844
+    },
+    "Grigore Antipa National Museum of Natural History": {
+      "latitude": 44.4531,
+      "longitude": 26.0846,
+      "article_id": 40073824
+    },
+    "Dimitrie Brândză Botanical Garden": {
+      "latitude": 44.4379,
+      "longitude": 26.06364722,
+      "article_id": 3129247
+    },
+    "Cotroceni National Museum": {
+      "latitude": 44.43388889,
+      "longitude": 26.06194444,
+      "article_id": 1262106
+    }
+  },
+  "lisbon": {
+    "Jerónimos Monastery": {
+      "latitude": 38.69777778,
+      "longitude": -9.20611111,
+      "article_id": 1422901
+    },
+    "Belém Tower": {
+      "latitude": 38.69166667,
+      "longitude": -9.21611111,
+      "article_id": 1608923
+    },
+    "São Jorge Castle": {
+      "latitude": 38.71388889,
+      "longitude": -9.13361111,
+      "article_id": 2785024
+    },
+    "Gulbenkian Museum": {
+      "latitude": 38.73666667,
+      "longitude": -9.15416667,
+      "article_id": 980082
+    },
+    "Parque das Nações": {
+      "latitude": 38.768,
+      "longitude": -9.094,
+      "article_id": 10225872
+    }
+  },
+  "paris": {
+    "Louvre Museum": {
+      "latitude": 48.8611,
+      "longitude": 2.3358,
+      "article_id": 17546
+    },
+    "Tuileries Garden": {
+      "latitude": 48.8639,
+      "longitude": 2.3261,
+      "article_id": 299713
+    },
+    "Eiffel Tower": {
+      "latitude": 48.85822222,
+      "longitude": 2.2945,
+      "article_id": 9232
+    },
+    "Musée d'Orsay": {
+      "latitude": 48.859972,
+      "longitude": 2.326527,
+      "article_id": 53919
+    }
+  },
+  "london": {
+    "Westminster Abbey": {
+      "latitude": 51.49944444,
+      "longitude": -0.1275,
+      "article_id": 43245
+    },
+    "National Gallery": {
+      "latitude": 51.5089,
+      "longitude": -0.1283,
+      "article_id": 98616
+    },
+    "Tate Modern": {
+      "latitude": 51.5078,
+      "longitude": -0.0994,
+      "article_id": 31119
+    },
+    "Tower Bridge": {
+      "latitude": 51.5056,
+      "longitude": -0.0753,
+      "article_id": 60646
+    },
+    "Cutty Sark": {
+      "latitude": 51.48277778,
+      "longitude": -0.00972222,
+      "article_id": 177023
+    },
+    "Royal Observatory Greenwich": {
+      "latitude": 51.477,
+      "longitude": -0.0147,
+      "article_id": 43989
+    }
+  },
+  "new-york": {
+    "Metropolitan Museum of Art": {
+      "latitude": 40.7794,
+      "longitude": -73.9631,
+      "article_id": 37535
+    },
+    "Central Park": {
+      "latitude": 40.78222222,
+      "longitude": -73.96527778,
+      "article_id": 37536
+    },
+    "Whitney Museum of American Art": {
+      "latitude": 40.7396,
+      "longitude": -74.0089,
+      "article_id": 66106
+    },
+    "Brooklyn Bridge": {
+      "latitude": 40.7057,
+      "longitude": -73.9964,
+      "article_id": 47742
+    },
+    "Brooklyn Bridge Park": {
+      "latitude": 40.69777778,
+      "longitude": -73.99833333,
+      "article_id": 7566264
+    }
+  },
+  "tokyo": {
+    "Sensō-ji": {
+      "latitude": 35.71472222,
+      "longitude": 139.79675,
+      "article_id": 871044
+    },
+    "Tokyo National Museum": {
+      "latitude": 35.7189,
+      "longitude": 139.7764,
+      "article_id": 1743486
+    },
+    "Meiji Shrine": {
+      "latitude": 35.67611111,
+      "longitude": 139.69916667,
+      "article_id": 294236
+    },
+    "Shibuya Crossing": {
+      "latitude": 35.6595,
+      "longitude": 139.70056,
+      "article_id": 62473330
+    },
+    "Hamarikyu Gardens": {
+      "latitude": 35.66,
+      "longitude": 139.762,
+      "article_id": 2774164
+    },
+    "Imperial Palace East Gardens": {
+      "latitude": 35.6875,
+      "longitude": 139.7575,
+      "article_id": 73763523
+    }
+  },
+  "sydney": {
+    "Sydney Opera House": {
+      "latitude": -33.85681,
+      "longitude": 151.21514,
+      "article_id": 28222
+    },
+    "Royal Botanic Garden Sydney": {
+      "latitude": -33.86388889,
+      "longitude": 151.21694444,
+      "article_id": 1803839
+    },
+    "Bondi Beach": {
+      "latitude": -33.89111111,
+      "longitude": 151.27416667,
+      "article_id": 368567
+    },
+    "Manly Beach": {
+      "latitude": -33.7897,
+      "longitude": 151.2878,
+      "article_id": 1062981
+    },
+    "Shelly Beach": {
+      "latitude": -33.80053056,
+      "longitude": 151.29779444,
+      "article_id": 5753548
+    }
+  },
+  "cape-town": {
+    "Table Mountain Aerial Cableway": {
+      "latitude": -33.95330278,
+      "longitude": 18.40325,
+      "article_id": 4459630
+    },
+    "Company's Garden": {
+      "latitude": -33.92777778,
+      "longitude": 18.41694444,
+      "article_id": 28232236
+    },
+    "Zeitz Museum of Contemporary Art Africa": {
+      "latitude": -33.9084,
+      "longitude": 18.423,
+      "article_id": 54866317
+    },
+    "Two Oceans Aquarium": {
+      "latitude": -33.90805556,
+      "longitude": 18.4175,
+      "article_id": 5544643
+    },
+    "Kirstenbosch National Botanical Garden": {
+      "latitude": -33.9875,
+      "longitude": 18.4325,
+      "article_id": 974882
+    },
+    "Constantia": {
+      "latitude": -34.03138889,
+      "longitude": 18.41833333,
+      "article_id": 4390531
+    }
+  },
+  "rio": {
+    "Rio de Janeiro Botanical Garden": {
+      "latitude": -22.9675,
+      "longitude": -43.22388889,
+      "article_id": 6654606
+    },
+    "Copacabana Beach": {
+      "latitude": -22.96694444,
+      "longitude": -43.18055556,
+      "article_id": 6724
+    },
+    "Escadaria Selarón": {
+      "latitude": -22.91432222,
+      "longitude": -43.17895278,
+      "article_id": 11140044
+    }
+  }
+}

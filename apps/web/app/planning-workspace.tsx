@@ -23,7 +23,8 @@ const toolNames = {
   load_run_context: "Load the selected run’s planning intent",
   interpret_request: "Interpret request", load_trip_evidence: "Load trip and available evidence",
   check_schedule: "Check schedule", repair_schedule: "Repair and validate schedule", compare_route: "Compare and validate route",
-  build_schedule: "Place unscheduled visits and validate", move_visit: "Check the proposed visit move", research_validation: "Check draft against external estimates",
+  build_schedule: "Place unscheduled visits and validate", move_visit: "Check the proposed visit move", focus_day: "Review the day’s flexible visits",
+  research_validation: "Check draft against external estimates",
   model_dispatch: "Interpret with language provider", lookup_places: "Look up public starter places",
   routing_evidence: "Retrieve walking estimates", opening_evidence: "Check date-specific hours", stage_proposal: "Stage for your approval",
 };
@@ -159,7 +160,7 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
           <textarea id="planning-prompt" ref={input} maxLength={400} rows={3} value={prompt} required
             onChange={event => setPrompt(event.target.value)} placeholder={continuation ? "Same for day 2" : "Start with one request"} />
           <div className="planning-examples">
-            {["Build a relaxed plan", "Check the schedule", "Fix overlaps", "Compare route for this day"].map(example =>
+            {["Build a relaxed plan", "Check the schedule", "Fix overlaps", "Compare route for this day", "Make this day more focused on food"].map(example =>
               <button type="button" className="button secondary" key={example} onClick={() => fill(example)}>{example}</button>)}
           </div>
           <label className="planning-research">

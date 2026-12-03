@@ -1,12 +1,16 @@
 "use client";
 
 import { useState } from "react";
+import { MapPin, Search } from "lucide-react";
 import { CoordinateMap } from "./coordinate-map";
 import type { MapSuggestion } from "./place-finder";
-import { dateLabel, request, type Activity, type Commitment, type PlanningEvidence, type SamplePlace } from "./types";
+import { dateLabel, request, type Activity, type Category, type Commitment, type PlanningEvidence, type SamplePlace } from "./types";
 
 const filters = ["All stops", "Attractions", "Hotels", "Food", "Shopping", "Airports", "Train stations", "Saved", "Reservations"] as const;
 type Filter = typeof filters[number];
+const searchable: Partial<Record<Filter, Category>> = {
+  Attractions: "Sightseeing", Hotels: "Stay", Food: "Food", Shopping: "Shopping", Airports: "Airport", "Train stations": "Train station",
+};
 
 export type DayTravelLeg = { from: Activity; to: Activity; estimate?: PlanningEvidence["transit"][number] };
 type WalkingRoute = { coordinates: [number, number][]; duration_seconds: number; distance_meters: number };
@@ -25,12 +29,14 @@ function matches(activity: Activity, filter: Filter, savedNames: Set<string>) {
   }
 }
 
-export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, saved, catalog, commitments, legs, onDay, onSelect, onAdd }: {
+export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, references = [], saved, catalog, commitments, legs, onDay, onSelect, onAdd, onDiscover }: {
   activities: Activity[]; day: string; dates: string[]; selected: string | null; suggestion?: MapSuggestion;
   overview: boolean;
   allowRouting: boolean;
   saved: string[]; catalog: SamplePlace[]; commitments: Commitment[]; onDay: (day: string) => void;
   legs: DayTravelLeg[];
+  references?: MapSuggestion[];
+  onDiscover?: (category: Category) => void;
   onSelect: (id: string | null) => void; onAdd?: (place: MapSuggestion) => void;
 }) {
   const [requested, setRequested] = useState<Filter>("All stops");
@@ -47,10 +53,13 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   const isIdea = selected === ideaId;
   const active = activities.find(item => item.id === selected);
   const savedIdea = requested === "Saved" && suggestion && saved.includes(suggestion.id);
-  const filter = (active && !matches(active, requested, savedNames)) || (isIdea && !savedIdea) ? "All stops" : requested;
+  const filter = (active && !matches(active, requested, savedNames)) ||
+    (isIdea && !savedIdea && suggestion?.category !== searchable[requested]) ? "All stops" : requested;
   const visible = activities.filter(item => matches(item, filter, savedNames));
   const previewIds: string[] = [];
-  const extra = filter === "Saved" ? catalog.filter(place => saved.includes(place.id)) : suggestion && filter === "All stops" ? [suggestion] : [];
+  const ideas = suggestion ? [suggestion, ...references.filter(place => place.id !== suggestion.id)] : references;
+  const extra: MapSuggestion[] = filter === "Saved" ? catalog.filter(place => saved.includes(place.id)) :
+    ideas.filter(place => filter === "All stops" || searchable[filter] === place.category);
   for (const place of extra) {
     if (visible.some(activity => activity.place.name === place.name)) continue;
     const id = "preview-" + place.id;
@@ -58,7 +67,8 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
     visible.push({ id, day, position: 0, start_time: null, duration_minutes: place.duration_minutes, locked: false,
       notes: "", place: { ...place, source: place.id === suggestion?.id ? suggestion.source ?? "sample" : "sample", hours_status: "unknown", recorded_at: null } });
   }
-  const pinnedPlace = selected === ideaId ? suggestion : selected?.startsWith("preview-") ? catalog.find(place => "preview-" + place.id === selected) : undefined;
+  const pinnedPlace = selected?.startsWith("preview-") ? extra.find(place => "preview-" + place.id === selected) : undefined;
+  const searchCategory = searchable[filter];
   const info = filter === "Reservations" ? commitments.filter(item => item.kind === "reservation") : [];
   const markerLabel = filter === "Reservations" ? "reservation markers" : filter === "Saved" ? "saved places" : filter.toLowerCase();
   return <>
@@ -73,9 +83,12 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
           setRequested(item);
         }}>{item}</button>)}
       </div>
+      {onDiscover && searchCategory && <button className="button quiet" type="button" onClick={() => onDiscover(searchCategory)}>
+        <Search size={15} aria-hidden="true" /> Find {filter.toLowerCase()} nearby</button>}
     </div>
     {filter !== "All stops" && !visible.length && <p className="studio-map-message" role="status">No {markerLabel} {overview ? "in this trip" : "on this day"}.</p>}
-    <CoordinateMap key={overview ? "overview" : day} activities={visible} previewIds={previewIds} selected={selected}
+    <CoordinateMap key={overview ? "overview" : day} activities={visible} previewIds={previewIds}
+      referenceIds={extra.filter(place => place.article_id).map(place => "preview-" + place.id)} selected={selected}
       onSelect={onSelect} route={activeRoute?.coordinates} />
     {readyForRoute && <details className="studio-map-legs" open={activeRoute ? true : undefined}>
       <summary>Walking route preview</summary>
@@ -101,8 +114,13 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
         <small>{leg.estimate ? `${leg.estimate.minutes} min · ${leg.estimate.status === "stale" ? "Stale estimate" : "Estimated"} · ${leg.estimate.source}` : "Travel time unknown"}</small>
       </li>)}</ol>
     </details>}
-    {pinnedPlace && onAdd && <p className="studio-map-message"><button className="button secondary" type="button"
-      onClick={() => onAdd(pinnedPlace)}>Add {pinnedPlace.name} to day</button></p>}
+    {pinnedPlace && <div className="map-idea-card">
+      <MapPin size={20} aria-hidden="true" /><div><strong>{pinnedPlace.name}</strong>
+        <small>{pinnedPlace.category} · {pinnedPlace.duration_minutes} min suggested</small>
+        {pinnedPlace.article_id && <a href={`https://en.wikipedia.org/?curid=${pinnedPlace.article_id}`} target="_blank" rel="noreferrer">Wikipedia reference</a>}
+      </div>
+      {onAdd && <button className="button secondary" type="button" onClick={() => onAdd(pinnedPlace)}>Add {pinnedPlace.name} to day</button>}
+    </div>}
     {!!info.length && <div className="studio-map-message"><strong>Recorded reservations without coordinates</strong>
       <ul>{info.map(item => <li key={item.id}>{item.title}</li>)}</ul></div>}
   </>;

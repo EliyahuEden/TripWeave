@@ -11,7 +11,7 @@ from .starter_contracts import StarterStage, StarterVariant
 RunState = Literal["queued", "running", "review", "complete", "needs_input", "cancelled", "stale", "failed"]
 ToolName = Literal[
     "load_run_context", "interpret_request", "model_dispatch", "load_trip_evidence", "lookup_places", "routing_evidence", "opening_evidence",
-    "check_schedule", "repair_schedule", "compare_route", "build_schedule", "move_visit", "research_validation", "stage_proposal",
+    "check_schedule", "repair_schedule", "compare_route", "build_schedule", "move_visit", "focus_day", "research_validation", "stage_proposal",
 ]
 
 
@@ -36,11 +36,12 @@ class MoveVisit(Payload):
 
 class PlanningIntent(Payload):
     version: Literal[1] = 1
-    action: Literal["check", "repair", "route", "build", "move"]
+    action: Literal["check", "repair", "route", "build", "move", "focus"]
     day: date | None = None
 
     pace: Literal["standard", "relaxed"] | None = None
     move: MoveVisit | None = Field(default=None, exclude_if=lambda value: value is None)
+    focus: DayFocus | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def route_needs_day(self):
@@ -48,6 +49,8 @@ class PlanningIntent(Payload):
             raise ValueError("This action requires one trip day.")
         if (self.action == "move") != (self.move is not None):
             raise ValueError("A move needs one named visit.")
+        if (self.action == "focus") != (self.focus is not None) or (self.focus and self.focus.day != self.day):
+            raise ValueError("A focus needs one trip day and at least one category.")
         return self
 
 

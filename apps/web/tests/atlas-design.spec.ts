@@ -41,7 +41,7 @@ test("reviews all atlas screens using a private sample journey", async ({ page, 
     await expect(page.locator(ready).first()).toBeVisible();
     if (screen) await capture(page, width, screen);
   }
-  await visit("/", ".hero-sample img", "01-landing");
+  await visit("/", ".globe-poster", "01-landing");
   await visit("/sign-in", "#sign-in-password", "02-sign-in");
   await page.getByRole("button", { name: "Show password" }).focus();
   await page.keyboard.press("Enter");

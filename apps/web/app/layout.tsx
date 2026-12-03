@@ -7,6 +7,7 @@ import "./journey.css";
 import "./atlas.css";
 import "./atlas-edition.css";
 import "./signature-studio.css";
+import "./travel-experience.css";
 
 export const metadata: Metadata = {
   title: "TripWeave | Trip planning studio",

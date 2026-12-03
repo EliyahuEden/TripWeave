@@ -71,6 +71,7 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        city_index.warm_up()
         stop = Event()
         worker = Thread(target=planner_worker.serve, args=(engine, stop, worker_wake), daemon=True)
         if embedded_planner:
@@ -442,6 +443,7 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         candidates = starter.trip_catalog(db, trip, data.brief)
         if candidates or data.brief.must_visit:
             starter.validate_brief(candidates, data.start_date, data.end_date, data.brief)
+        if data.generate and (candidates or data.brief.must_visit):
             planning_runs.create(db, trip, user.id, PlanningRequest(prompt="Draft a trip from the confirmed brief",
                                  revision=trip.revision, request_key=data.request_key), kind="starter")
             worker_wake.set()

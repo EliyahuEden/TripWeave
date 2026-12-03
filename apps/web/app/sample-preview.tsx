@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { ArrowUpRight, MapPin } from "lucide-react";
-import Link from "next/link";
 import { CoordinateMap } from "./coordinate-map";
 import { studioHref } from "./journey-routes";
 import { dateLabel, request, tripDays, type Trip } from "./types";
@@ -26,7 +25,7 @@ export function SamplePreview() {
   return <div className="sample-preview">
     <div className="sample-preview-header">
       <div><span><MapPin size={14} aria-hidden="true" /> Lisbon, Portugal</span><h3>{trip?.name ?? "Lisbon itinerary"}</h3></div>
-      <Link className="button secondary" href={studioHref("sample-lisbon", day || undefined, selected)}>Open sample <ArrowUpRight size={15} aria-hidden="true" /></Link>
+      <a className="button secondary" href={studioHref("sample-lisbon", day || undefined, selected)}>Open sample <ArrowUpRight size={15} aria-hidden="true" /></a>
     </div>
     {trip ? <>
       <div className="sample-preview-days" role="group" aria-label="Sample days">

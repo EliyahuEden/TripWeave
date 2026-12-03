@@ -99,6 +99,34 @@ def named_visit(db: Session, plan: evidence.PlanningSnapshot, trip_id: str, quer
     return matches[0] if len(matches) == 1 else None
 
 
+def order_focus(db: Session, trip: Trip, plan: evidence.PlanningSnapshot, candidate: tuple[Stop, ...], focus: DayFocus):
+    if focus.day in plan.protected_days:
+        return candidate
+    locked = {lock.id for lock in plan.locks}
+    categories = dict(db.execute(select(Place.id, Place.category).where(Place.trip_id == trip.id)).all())
+    indexes = [index for index, stop in enumerate(candidate) if stop.day == focus.day and stop.start is None and stop.id not in locked]
+    ordered = sorted((candidate[index] for index in indexes), key=lambda stop: categories.get(stop.place_id) not in focus.categories)
+    updated = list(candidate)
+    for index, stop in zip(indexes, ordered):
+        updated[index] = stop
+    return tuple(updated)
+
+
+def focus_day(db: Session, trip: Trip, actor: str, plan: evidence.PlanningSnapshot, focus: DayFocus) -> ScheduleDraft | None:
+    candidate = order_focus(db, trip, plan, plan.stops, focus)
+    changes = schedule_changes(plan, candidate)
+    if not changes:
+        return None
+    result = validate(candidate, plan.zone, **plan.options())
+    if result.status == "infeasible":
+        return None
+    changes[0].focus = focus
+    view = ScheduleProposal(revision=trip.revision, result=result, changes=changes)
+    row = PlanProposal(trip_id=trip.id, actor_id=actor, base_revision=trip.revision, recorded_at=trips.now(),
+                       changes=[change.model_dump(mode="json") for change in changes])
+    return ScheduleDraft(view, row, candidate)
+
+
 def move_visit(db: Session, trip: Trip, actor: str, plan: evidence.PlanningSnapshot, visit: Stop, day: date,
                start: time | None, focus: DayFocus | None = None):
     if day not in (plan.rules.allowed_dates or ()) or day in plan.protected_days or any(lock.id == visit.id for lock in plan.locks):
@@ -113,14 +141,8 @@ def move_visit(db: Session, trip: Trip, actor: str, plan: evidence.PlanningSnaps
     position = next((index for index, row in enumerate(target) if start is not None and (row.start is None or row.start > start)), len(target))
     target.insert(position, replace(visit, day=day, start=start))
     candidate = tuple(before + target + after)
-    if focus and focus.day not in plan.protected_days:
-        categories = dict(db.execute(select(Place.id, Place.category).where(Place.trip_id == trip.id)).all())
-        indexes = [index for index, stop in enumerate(candidate) if stop.day == focus.day and stop.start is None]
-        ordered = sorted((candidate[index] for index in indexes), key=lambda stop: categories.get(stop.place_id) not in focus.categories)
-        updated = list(candidate)
-        for index, stop in zip(indexes, ordered):
-            updated[index] = stop
-        candidate = tuple(updated)
+    if focus:
+        candidate = order_focus(db, trip, plan, candidate, focus)
     result = validate(candidate, plan.zone, **plan.options())
     changes = schedule_changes(plan, candidate)
     if not changes or result.status == "infeasible":
@@ -195,6 +217,8 @@ def apply(db: Session, trip: Trip, actor_id: str, proposal_id: str, expected_rev
         plan = evidence.snapshot(db, trip)
         stop = next((stop for stop in plan.stops if stop.id == moved.activity_id), None)
         checked = move_visit(db, trip, actor_id, plan, stop, moved.day, moved.start_time, moved.focus) if stop else None
+    elif focused := next((ScheduleChange.model_validate(change).focus for change in row.changes if change.get("focus")), None):
+        checked = focus_day(db, trip, actor_id, evidence.snapshot(db, trip), focused)
     else:
         checked = draft(db, trip, actor_id, row.route_day, repair_day=row.repair_day,
                         build_day=row.build_day, build_pace=row.build_pace)

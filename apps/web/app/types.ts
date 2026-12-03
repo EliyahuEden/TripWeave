@@ -1,3 +1,5 @@
+import type { TravelTheme } from "./travel-interests";
+
 export const categories = ["Sightseeing", "Food", "Nature", "Culture", "Stay", "Shopping", "Airport", "Train station", "Other"] as const;
 export type Category = typeof categories[number];
 
@@ -10,6 +12,7 @@ export type TripPreferences = {
   instructions: string;
   pace: "" | StarterPace;
   interests: Category[];
+  themes?: TravelTheme[];
   flexible_month: string | null;
 };
 
@@ -129,7 +132,7 @@ export type PlanningRun = {
   applied_revision: number | null;
   reverted_revision: number | null;
   output: {
-    intent: { version: 1; action: "check" | "repair" | "route" | "build" | "move"; day: string | null; pace: "standard" | "relaxed" | null } | null;
+    intent: { version: 1; action: "check" | "repair" | "route" | "build" | "move" | "focus"; day: string | null; pace: "standard" | "relaxed" | null } | null;
     model_usage?: { model: string; input_tokens: number; output_tokens: number; estimated_usd?: string | null } | null;
     check: Feasibility | null;
     proposal: ScheduleProposal | null;

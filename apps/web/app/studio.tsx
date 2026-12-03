@@ -2,7 +2,7 @@
 
 import {
   ArrowDown, ArrowUp, CalendarDays, Check, ChevronDown, CircleHelp, Clock3, Compass, Globe2, GripVertical,
-  Leaf, ListChecks, LockKeyhole, MapPin, Pencil, Plane, Plus, Route, Shapes, ShoppingBag, TentTree, TrainFront, Trash2, UserRound, Users, Utensils,
+  Copy, Leaf, ListChecks, LockKeyhole, MapPin, Pencil, Plane, Plus, Route, Shapes, ShoppingBag, TentTree, TrainFront, Trash2, UserRound, Users, Utensils,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -29,8 +29,9 @@ import { ItineraryVersions } from "./itinerary-versions";
 import { supportsStarter } from "./trip-alternatives";
 import { StarterWorkspace } from "./starter-workspace";
 import { PlanningWorkspace } from "./planning-workspace";
+import { ItineraryChat } from "./itinerary-chat";
 import { ApiError, dateLabel, dateRange, request, timezoneForDay, tripDays, type Activity, type ActivityDetails,
-  type Commitment, type Feasibility, type Identity, type JourneyDraft, type PlanningEvidence, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
+  type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type PlanningEvidence, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
 type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "trip-mode" | "history" | null;
 const icons = { Sightseeing: Compass, Food: Utensils, Nature: Leaf, Culture: Shapes, Stay: TentTree, Other: MapPin,
@@ -41,6 +42,8 @@ export default function Studio() {
   const [showOverview, setShowOverview] = useState(false);
   const [savedCatalog, setSavedCatalog] = useState<string[]>([]);
   const [suggestion, setSuggestion] = useState<MapSuggestion>();
+  const [discovery, setDiscovery] = useState<{ city: string; category: Category; sequence: number }>();
+  const [references, setReferences] = useState<{ city: string; places: MapSuggestion[] }>();
   const [dayEvidence, setDayEvidence] = useState<{ key: string; values: PlanningEvidence }>();
   const [fixedItems, setFixedItems] = useState<{ key: string; items: Commitment[] }>();
   const [unavailable, setUnavailable] = useState<"sign-in" | "access" | null>(null);
@@ -70,6 +73,7 @@ export default function Studio() {
   const [history, setHistory] = useState<{ revision: number; past: number[]; future: number[] }>();
   const [feasibility, setFeasibility] = useState<Feasibility | null>(null);
   const [proposal, setProposal] = useState<ScheduleProposal | null>(null);
+  const [inlineComparison, setInlineComparison] = useState(false);
   const [timelinePreview, setTimelinePreview] = useState<ScheduleProposal | null>(null);
   const [showEvidence, setShowEvidence] = useState(false);
   const [planningError, setPlanningError] = useState("");
@@ -213,7 +217,7 @@ export default function Studio() {
   }, [loading, trip?.id]);
 
   async function run(operation: () => Promise<void>, refresh?: boolean, reportError: (message: string) => void = setError) {
-    if (pending.current) return;
+    if (pending.current) return false;
     pending.current = true;
     setBusy(true);
     setError("");
@@ -221,12 +225,14 @@ export default function Studio() {
     setPlanningError("");
     try {
       await operation();
+      return true;
     } catch (cause) {
       reportError(cause instanceof Error ? cause.message : "Unable to save. Try again.");
       if (refresh && trip && cause instanceof ApiError && cause.status === 409) {
         try { sync(await request<Trip>("/trips/" + trip.id)); }
         catch { /* Preserve the original actionable error. */ }
       }
+      return false;
     } finally {
       setBusy(false);
       pending.current = false;
@@ -369,8 +375,8 @@ export default function Studio() {
   }
 
   function updateActivity(method: string, suffix: string, data: object, message: string, after?: (value: Trip) => void) {
-    if (!trip) return;
-    void run(async () => {
+    if (!trip) return Promise.resolve(false);
+    return run(async () => {
       const value = await request<Trip>("/trips/" + trip.id + "/activities" + suffix, method, { ...data, revision: trip.revision });
       sync(value);
       setHistory(previous => ({ revision: value.revision, past: [...(previous?.revision === trip.revision ? previous.past.slice(-19) : []), trip.revision], future: [] }));
@@ -443,6 +449,35 @@ export default function Studio() {
   const timelineEditable = editable && !timelinePreview;
   const canEdit = timelineEditable && !busy;
   const starterAvailable = trip && !preview && supportsStarter(trip);
+  const discoveryCity = stage?.destination ?? trip?.destinations[0] ?? "";
+  const nearby = references?.city === discoveryCity ? references.places : undefined;
+
+  function compareDayRoute(inTimeline: boolean) {
+    if (!trip) return;
+    setInlineComparison(inTimeline);
+    setPlanningError("");
+    void run(async () => {
+      setProposal(null);
+      setProposal(await request<ScheduleProposal>("/trips/" + trip.id + "/schedule-proposals", "POST",
+        { revision: trip.revision, route_day: day }));
+    }, true, setPlanningError);
+  }
+
+  const proposalReview = proposal && trip && <div className="check-result proposal" aria-labelledby="proposal-title">
+    <h3 id="proposal-title">{proposal.route || proposal.unavailable ? "Day route comparison" : "Proposed timing changes"}</h3>
+    <ScheduleProposalDetails proposal={proposal} activities={trip.activities} />
+    <div className="proposal-actions">
+      {proposal.id && <button className="button secondary" type="button" disabled={busy}
+        onClick={() => previewOnTrip(proposal)}>Preview on trip</button>}
+      {proposal.id && <button className="button primary" disabled={busy} onClick={() => void run(async () => {
+        const saved = await request<Trip>("/trips/" + trip.id + "/schedule-proposals/" + proposal.id + "/apply", "POST", { revision: proposal.revision });
+        sync(saved);
+        setFeasibility(proposal.result);
+        setNotice(proposal.route ? "Route changes applied" : "Timing changes applied");
+      }, true, setPlanningError)}>{proposal.route ? "Apply route changes" : "Apply timing changes"}</button>}
+      <button className="button quiet" disabled={busy} onClick={() => setProposal(null)}>Dismiss preview</button>
+    </div>
+  </div>;
 
   function addSuggestion(place: MapSuggestion) {
     if (place.article_id) {
@@ -556,6 +591,22 @@ export default function Studio() {
           <button className="button secondary" type="button" onClick={() => setTimelinePreview(null)}>Return to saved itinerary</button>
         </div>}
         <StudioLayout key={trip.id} view={studioView} onView={setStudioView} assistant={!preview && <>
+          <ItineraryChat days={dates.map(date => {
+            const stage = trip.stages.find(item => date >= item.start_date && date <= item.end_date);
+            return { name: stage?.destination ?? trip.destinations[0] ?? trip.name, date,
+              protected: stage?.kind === "travel" || stage?.kind === "rest" };
+          })} current={Math.max(1, dates.indexOf(day) + 1)}
+            stops={trip.activities.map(activity => ({ id: activity.id, day: dates.indexOf(activity.day) + 1,
+              name: activity.place.name, category: activity.place.category, locked: activity.locked }))}
+            editable={timelineEditable} busy={busy} revision={trip.revision} onApply={change => {
+              if (change.kind === "remove") return updateActivity("DELETE", "/" + change.stop.id, {}, "Activity removed", () => setSelected(null));
+              const chosenDay = dates[change.day - 1];
+              if (change.kind === "move") return updateActivity("POST", "/" + change.stop.id + "/move", {
+                day: chosenDay, position: trip.activities.filter(activity => activity.day === chosenDay).length,
+              }, "Activity moved", () => selectStop(change.stop.id, chosenDay));
+              return updateActivity("POST", "", { day: chosenDay, duration_minutes: change.category === "Food" ? 45 : 60,
+                place: { name: change.name, category: change.category, latitude: null, longitude: null } }, "Activity added", () => selectDay(chosenDay));
+            }} />
           <PlanningWorkspace
           trip={trip} day={day} editable={editable} busy={busy} onPreview={previewOnTrip}
           onInspect={id => {
@@ -576,7 +627,9 @@ export default function Studio() {
               await request("/catalog/saved/" + place.id, exists ? "DELETE" : "PUT");
               setSavedCatalog(current => exists ? current.filter(id => id !== place.id) : [...current, place.id]);
             }} />
-          <PlaceFinder key={stage?.destination ?? trip.destinations[0]} city={stage?.destination ?? trip.destinations[0]}
+          <PlaceFinder key={discoveryCity + (discovery?.city === discoveryCity ? discovery.sequence : "")} city={discoveryCity}
+            suggestedCategory={discovery?.city === discoveryCity ? discovery.category : undefined}
+            onResults={places => setReferences({ city: discoveryCity, places })}
             onMap={showSuggestion} onAdd={canEdit && stage?.kind !== "travel" && stage?.kind !== "rest" ? addSuggestion : undefined}
             onSave={!trip.archived ? async place => {
               await request(`/trips/${trip.id}/suggestions`, "POST", {
@@ -625,6 +678,10 @@ export default function Studio() {
               <button type="button" className="button quiet" disabled={busy || !history.past.length} onClick={() => restoreEdit("past")}>Undo edit</button>
               <button type="button" className="button quiet" disabled={busy || !history.future.length} onClick={() => restoreEdit("future")}>Redo edit</button>
             </div>}
+            {timelineEditable && activities.length > 1 && <button className="button quiet optimize-day" type="button" disabled={busy}
+              onClick={() => compareDayRoute(true)}><Route size={16} aria-hidden="true" /> Optimize day</button>}
+            {inlineComparison && (planningError ? <p className="message error" role="alert">{planningError}</p> :
+              (proposal?.route?.day === day || (proposal?.unavailable && !proposal.route)) && proposalReview)}
             {!!commitments.length && <section className="studio-fixed-items" aria-label="Fixed commitments for this day">
               {commitments.map(item => <div key={item.id}><LockKeyhole size={14} aria-hidden="true" />
                 <span><strong>{item.title}</strong><small>{item.trip_day === day ?
@@ -640,8 +697,8 @@ export default function Studio() {
                 return <li key={activity.id} data-active={active}
                   onDragOver={event => { if (canEdit && dragId.current) event.preventDefault(); }}
                   onDrop={event => { if (canEdit) drop(event, day, activity.position); }}>
-                  {transit && <div className="studio-transit"><Route size={13} aria-hidden="true" />
-                    <span>{transit.minutes} min · {transit.status === "stale" ? "Stale estimate" : "Estimated from previous stop"}<small>{transit.source}</small></span>
+                  {index > 0 && <div className="studio-transit"><Route size={13} aria-hidden="true" />
+                    <span>{transit ? <>{transit.minutes} min · {transit.status === "stale" ? "Stale estimate" : "Estimated from previous stop"}<small>{transit.source}</small></> : "Travel time unknown"}</span>
                   </div>}
                   <div className="activity-row">
                     <div className="activity-time">{activity.start_time?.slice(0, 5) || "Any time"}</div>
@@ -673,6 +730,14 @@ export default function Studio() {
                       `Estimated opening ${hours.opens_at.slice(0, 5)}–${hours.closes_at?.slice(0, 5)}`} · {hours.source}</small>}
                     {timelineEditable && <div className="activity-actions">
                       <button type="button" className="button quiet" onClick={() => open("activity", activity)} disabled={busy}><Pencil size={14} /> Edit</button>
+                      <button type="button" className="icon-button" aria-label="Duplicate activity" disabled={busy} onClick={() => {
+                        const { name, category, latitude, longitude } = activity.place;
+                        updateActivity("POST", "", { day, duration_minutes: activity.duration_minutes, notes: activity.notes,
+                          place: { name, category, latitude, longitude } }, "Activity duplicated", saved => {
+                          const duplicate = saved.activities.filter(item => item.day === day).at(-1);
+                          if (duplicate) selectStop(duplicate.id);
+                        });
+                      }}><Copy size={15} aria-hidden="true" /></button>
                       <button type="button" className="icon-button" aria-label="Move activity up" disabled={busy || activity.position === 0}
                         onClick={() => moveTo(activity.id, day, activity.position - 1)}><ArrowUp size={16} /></button>
                       <button type="button" className="icon-button" aria-label="Move activity down" disabled={busy || activity.position === activities.length - 1}
@@ -693,25 +758,34 @@ export default function Studio() {
           </section>}
         </>} map={<StudioMap key={trip.id} activities={showOverview && !timelinePreview ? trip.activities : activities}
           day={day} dates={dates} overview={showOverview} allowRouting={!preview} selected={mapSelected}
-          suggestion={suggestion} saved={savedCatalog} catalog={cityCatalog} commitments={commitments} legs={legs} onDay={date => {
+          suggestion={suggestion} references={nearby} saved={savedCatalog} catalog={cityCatalog} commitments={commitments} legs={legs} onDay={date => {
             if (date) selectDay(date);
             else { selectStop(null); setShowOverview(true); }
           }}
           onSelect={id => {
             const candidate = suggestion && id === "preview-" + suggestion.id ? suggestion :
-              id?.startsWith("preview-") ? cityCatalog.find(place => "preview-" + place.id === id) : undefined;
+              id?.startsWith("preview-") ? [...cityCatalog, ...(nearby ?? [])].find(place => "preview-" + place.id === id) : undefined;
             if (candidate) showSuggestion(candidate);
             else if (id) {
               setShowOverview(false);
               selectStop(id, trip.activities.find(item => item.id === id)?.day ?? day);
             } else selectStop(null);
-          }} onAdd={canEdit ? addSuggestion : undefined} />} />
+          }} onAdd={canEdit ? addSuggestion : undefined} onDiscover={!preview && discoveryCity ? category => {
+            setDiscovery(previous => ({ city: discoveryCity, category, sequence: (previous?.sequence ?? 0) + 1 }));
+            if (studioView !== "all" || window.matchMedia("(max-width: 1179px)").matches) setStudioView("assistant");
+            requestAnimationFrame(() => {
+              const search = document.querySelector<HTMLElement>("#studio-place-search summary");
+              search?.focus({ preventScroll: true });
+              search?.scrollIntoView({ block: "nearest" });
+            });
+          } : undefined} />} />
 
         {!preview && <section className="schedule-check" aria-labelledby="schedule-check-title">
           <div className="panel-heading">
             <div><h2 id="schedule-check-title">Schedule check</h2><p>Check timing conflicts across all days.</p></div>
             <button className="button secondary" disabled={busy} onClick={() => void run(async () => {
               setProposal(null);
+              setInlineComparison(false);
               setFeasibility(await request<Feasibility>("/trips/" + trip.id + "/feasibility"));
             }, true, setPlanningError)}><ListChecks size={16} /> Check schedule</button>
           </div>
@@ -720,40 +794,23 @@ export default function Studio() {
               onClick={() => setShowEvidence(!showEvidence)}>Planning evidence <ChevronDown size={14} /></button>
             {editable && <button type="button" className="button quiet" disabled={busy} onClick={() => open("limits")}>Daily limits</button>}
             {editable && activities.length > 1 && <button className="button secondary" type="button" disabled={busy}
-              onClick={() => void run(async () => {
-                setProposal(null);
-                setProposal(await request<ScheduleProposal>("/trips/" + trip.id + "/schedule-proposals", "POST",
-                  { revision: trip.revision, route_day: day }));
-              }, true, setPlanningError)}>Compare day route</button>}
+              onClick={() => compareDayRoute(false)}>Compare day route</button>}
             {Boolean(trip.daily_limit_minutes || trip.preferred_daily_minutes) && <p>
               {trip.daily_limit_minutes ? `Daily limit ${trip.daily_limit_minutes} min` : ""}
               {trip.daily_limit_minutes && trip.preferred_daily_minutes ? " · " : ""}
               {trip.preferred_daily_minutes ? `Preferred ${trip.preferred_daily_minutes} min` : ""}
             </p>}
           </div>
-          {planningError && <p className="message error" role="alert">{planningError}</p>}
+          {planningError && !inlineComparison && <p className="message error" role="alert">{planningError}</p>}
           {feasibility && <div className="check-result" role="status">
             <ScheduleResult result={feasibility} activities={trip.activities} />
             {editable && feasibility.diagnostics.some(item => item.code === "overlap" || item.code === "timeline_out_of_order") && !proposal &&
               <button className="button secondary" disabled={busy} onClick={() => void run(async () => {
+                setInlineComparison(false);
                 setProposal(await request<ScheduleProposal>("/trips/" + trip.id + "/schedule-proposals", "POST", { revision: trip.revision }));
               }, true, setPlanningError)}>Preview timing changes</button>}
           </div>}
-          {proposal && <div className="check-result proposal" aria-labelledby="proposal-title">
-            <h3 id="proposal-title">{proposal.route || proposal.unavailable ? "Day route comparison" : "Proposed timing changes"}</h3>
-            <ScheduleProposalDetails proposal={proposal} activities={trip.activities} />
-            <div className="proposal-actions">
-              {proposal.id && <button className="button secondary" type="button" disabled={busy}
-                onClick={() => previewOnTrip(proposal)}>Preview on trip</button>}
-              {proposal.id && <button className="button primary" disabled={busy} onClick={() => void run(async () => {
-                const saved = await request<Trip>("/trips/" + trip.id + "/schedule-proposals/" + proposal.id + "/apply", "POST", { revision: proposal.revision });
-                sync(saved);
-                setFeasibility(proposal.result);
-                setNotice("Timing changes applied");
-              }, true, setPlanningError)}>{proposal.route ? "Apply route changes" : "Apply timing changes"}</button>}
-              <button className="button quiet" disabled={busy} onClick={() => setProposal(null)}>Dismiss preview</button>
-            </div>
-          </div>}
+          {!inlineComparison && proposalReview}
           {showEvidence && <PlanningEvidenceEditor key={trip.id + day}
             url={"/trips/" + trip.id + "/evidence/" + day} day={day} timezone={timezoneForDay(trip, day)} activities={activities}
             revision={trip.revision} editable={editable} busy={busy} onChange={(path, method, values) => void run(async () => {

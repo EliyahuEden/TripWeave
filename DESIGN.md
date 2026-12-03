@@ -1,8 +1,8 @@
 # TripWeave design
 
-TripWeave pairs a warm ivory canvas with a deep teal workspace rail and selective terracotta actions. Newsreader gives trip and day titles a travel-editorial character. DM Sans keeps dates, controls and planning evidence readable. Destination photography belongs in the landing hero, trip library, trip headers and sign-in. Photo credits travel with the imagery.
+TripWeave combines a midnight-blue public entrance with a bright planning workspace. The planning palette uses cloud #F4F7FC, white, navy #182B48, and action blue #225AC9. Aqua #49D5D0 complements the public globe. DM Sans serves headings, dates, controls and planning evidence. Destination photographs retain source credits in the trip library, trip headers, and previews.
 
-The workspace rail takes travelers to the trip overview, route and stages, studio, planning tools, commitments, sharing, history and budget. The studio brings the assistant, day-by-day editor and map together. Activity details open within the editor. The assistant shows planning runs, proposal review and sample discovery. Trip mode has its own day, next activity and offline itinerary layout.
+The workspace header prioritizes My trips, Plan a trip, and Explore. Within a trip, Planner, Overview, and Trip mode are available through the trip navigation. Trip tools and the account menu contain secondary actions. The studio groups the assistant, day-by-day editor, and map. Activity details and route comparison open within the editor. Trip Mode has its own day, next activity, and offline itinerary layout.
 
 Show unknown, stale, estimated and verified facts in text alongside the relevant place or route. The local Belém map supplies geographic context. Coordinate-only maps identify their coverage. The app shows no route line or travel duration without route evidence. Planning proposals show the saved and suggested schedule side by side before approval.
 
@@ -12,10 +12,10 @@ The 18 reference screens map to the existing workflows below. The [browser galle
 
 | Screen | Entry | Interaction |
 | --- | --- | --- |
-| 01 Landing | `/` | Open a sample itinerary and select a day or place. |
+| 01 Landing | `/` | Explore the globe or city selector, start a prefilled trip, or open the Lisbon sample. |
 | 02 Authentication | `/sign-in` | Sign in, reveal the password or enter account recovery. |
 | 03 My Trips | `/trips` | Filter, sort and switch between grid and list. |
-| 04 Create | `/plan` | Choose a brief, destinations, file import or sample. |
+| 04 Create | `/plan` | Find destinations, preview the route, and choose exact or flexible dates. The form also links to prompt entry, import and samples. |
 | 05 Onboarding | Plan from a prompt | Review extracted dates, pace, interests, arrival protection and must-visit places for Lisbon or Chengdu. |
 | 06 Overview | Trip overview | See saved totals and jump directly to a day. |
 | 07 Studio | Itinerary studio | Resize the assistant, editor and map, focus a panel, change days, and inspect or edit a stop. |
@@ -31,6 +31,8 @@ The 18 reference screens map to the existing workflows below. The [browser galle
 | 17 Budget | Budget | Set a target, record expenses and inspect spending within one currency. |
 | 18 Settings | `/settings` | Save a profile, control whether new planning briefs reuse your pace and download a private trip archive. |
 
-The rail uses light paper for the trip library and account and dark teal inside a journey. From 1180 CSS pixels, the assistant, editor and map start at approximately 26%, 27% and 47% of the workspace. Keyboard and pointer controls resize the splitters. Tablet layouts keep the day editor and map together where space permits, and phones switch between List, AI and Map. Trip Mode has touch navigation to the day, commitments and offline download. Marker numbers are part of their accessible names. A newly selected offscreen stop returns into view.
+From 1180 CSS pixels, the assistant, editor and map start at approximately 26%, 27% and 47% of the workspace. Keyboard and pointer controls resize the splitters. Tablet layouts keep the day editor and map together where space permits, and phones switch between List, AI and Map. Trip Mode has touch navigation to the day, commitments and offline download. Marker numbers are part of their accessible names. A newly selected offscreen stop returns into view.
 
-Shared semantic colors live in the atlas stylesheets. Newsreader and DM Sans are served locally. The [photograph registry](apps/web/app/place-photography.ts) records authors, source pages and licenses for locally optimized place images. Only known sample places use those images. User-entered places use category icons. Short CSS transitions communicate selection and proposal changes and respect reduced motion.
+Shared semantic colors, compact spacing, panel radii, shadows, and short transitions live in the atlas and travel experience stylesheets. DM Sans is served locally. The [photograph registry](apps/web/app/place-photography.ts) records authors, source pages, and licenses for sample images. Activity categories provide a fallback for places with no attributed photograph. Transitions communicate selection and respect reduced motion.
+
+The public globe uses a locally optimized [NASA Blue Marble mosaic](https://svs.gsfc.nasa.gov/2915), original low-poly landmark and aircraft geometry, and a static poster derived from the same mosaic. The globe loads only on the landing page. Explore and planning use the separate interactive street map and existing coordinate fallback.

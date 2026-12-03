@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 
 test("explores the real Lisbon preview and opens the sample from the homepage", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Plan the trip you actually want to take." })).toBeVisible();
-  await page.getByRole("link", { name: "Explore a sample", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "The world is yours to explore." })).toBeVisible();
+  await page.getByRole("link", { name: "Explore trips", exact: true }).click();
+  await page.locator("#lisbon-preview summary").click();
   await page.getByRole("group", { name: "Sample days" }).getByRole("button", { name: /Day 2/ }).click();
   const stop = page.getByRole("list", { name: "Sample activities" }).getByRole("button", { name: /Jardim da Torre/ });
   await stop.click();
@@ -16,8 +17,8 @@ test("explores the real Lisbon preview and opens the sample from the homepage", 
 
 test("creates a trip from the landing and returns to it from My trips", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "Plan your journey", exact: true }).click();
-  await page.getByRole("link", { name: "Create it myself", exact: true }).click();
+  await page.getByRole("link", { name: "Start planning", exact: true }).click();
+  await page.getByRole("link", { name: "Advanced trip setup", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create a trip" });
   await expect(dialog.getByLabel("Trip name")).toBeFocused();
   const trip = "A weekend in Lisbon";
@@ -126,7 +127,7 @@ test("generates Lisbon drafts, previews sample places, and applies only after ap
 
 test("creates a trip from a prompt and reviews its map before approval", async ({ page }) => {
   await page.goto("/plan");
-  await page.getByRole("link", { name: "Plan with AI" }).click();
+  await page.getByRole("link", { name: "Start from a prompt" }).click();
   await page.getByRole("button", { name: "Try Chengdu" }).click();
   await page.getByRole("button", { name: "Review trip brief" }).click();
   await expect(page.getByRole("heading", { name: "Confirm your trip brief" })).toBeFocused();

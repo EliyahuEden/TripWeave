@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BookOpen, CalendarDays, ChevronRight, CircleAlert, Clock3, Compass, Ellipsis, GitCompareArrows, History, LayoutGrid, Luggage, Mountain, Plus, Route, Settings, Sparkles, Ticket, Users, Wallet } from "lucide-react";
+import { BookOpen, CalendarDays, ChevronRight, CircleAlert, Clock3, Compass, Ellipsis, GitCompareArrows, History, LayoutGrid, Luggage, Plus, Route, Settings, Sparkles, Ticket, UserRound, Users, Wallet } from "lucide-react";
 import type { ReactNode } from "react";
 
 const primary = [
@@ -28,7 +28,7 @@ export function AtlasRail({ active, tripId, canManage = true }: {
 }) {
   const base = tripId ? "/trips/" + encodeURIComponent(tripId) + "/" : "";
   return <aside className="atlas-rail">
-    <Link className="atlas-brand" href="/" aria-label="TripWeave home"><Mountain size={25} strokeWidth={1.55} />TripWeave</Link>
+    <Link className="atlas-brand" href="/" aria-label="TripWeave home"><Route size={23} aria-hidden="true" />TripWeave</Link>
     <nav className="atlas-primary" aria-label="Workspace">
       {primary.map(({ label, href, key, icon: Icon }) => <Link key={key} href={href}
         aria-current={active === key ? "page" : undefined}><Icon size={17} aria-hidden="true" />{label}</Link>)}
@@ -39,16 +39,20 @@ export function AtlasRail({ active, tripId, canManage = true }: {
         return <Link key={path} href={base + path} aria-current={active === path ? "page" : undefined}>
           <item.icon size={16} aria-hidden="true" />{path === "studio" ? "Planner" : path === "overview" ? "Overview" : item.label}</Link>;
       })}
-    </nav><details className="atlas-trip-tools" open={Boolean(active && tripLinks.some(({path}) => active === path && !mainTripViews.includes(path))) || undefined}>
+    </nav><details className="atlas-trip-tools" data-active={Boolean(active && tripLinks.some(({path}) => active === path && !mainTripViews.includes(path))) || undefined}>
       <summary><Ellipsis size={16} aria-hidden="true" /> Trip tools</summary>
       <nav aria-label="Trip tools">{tripLinks.filter(({ path }) => !mainTripViews.includes(path) && (canManage || !["history", "budget"].includes(path)))
         .map(({ label, path, icon: Icon }) => <Link key={path} href={base + path}
           aria-current={active === path ? "page" : undefined}><Icon size={16} aria-hidden="true" />{label}</Link>)}</nav>
     </details></>}
-    <div className="atlas-utility">
-      <Link className="credit-link" href="/photography">Photography</Link>
-      <Link href="/settings" aria-current={active === "settings" ? "page" : undefined}><Settings size={17} aria-hidden="true" />Settings</Link>
-    </div>
+    <details className="atlas-utility atlas-profile">
+      <summary aria-label="Account"><UserRound size={18} aria-hidden="true" /></summary>
+      <div className="atlas-menu">
+        <Link href="/account"><UserRound size={16} aria-hidden="true" />Account</Link>
+        <Link href="/settings" aria-current={active === "settings" ? "page" : undefined}><Settings size={16} aria-hidden="true" />Settings</Link>
+        <Link className="credit-link" href="/photography">Photography</Link>
+      </div>
+    </details>
   </aside>;
 }
 

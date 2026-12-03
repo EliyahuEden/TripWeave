@@ -31,11 +31,12 @@ test("plans six flexible Bucharest days and confirms dates inside Planner", asyn
   const add = page.getByRole("dialog", { name: "Add a draft stop" });
   await add.getByLabel("Stop name").fill("Therme Spa");
   await add.getByRole("button", { name: "Save stop" }).click();
-  await expect(page.getByRole("button", { name: /Therme Spa/ })).toBeVisible();
+  const therme = page.getByRole("button", { name: /^Therme Spa/ });
+  await expect(therme).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(page.getByRole("button", { name: /Therme Spa/ })).toHaveCount(0);
+  await expect(therme).toHaveCount(0);
   await page.getByRole("button", { name: "Redo", exact: true }).click();
-  await expect(page.getByRole("button", { name: /Therme Spa/ })).toBeVisible();
+  await expect(therme).toBeVisible();
   expect(await savedStops()).toHaveLength(2);
   if (await draftView.isVisible()) await draftView.getByRole("button", { name: "Map", exact: true }).click();
   await expect(page.getByRole("button", { name: /Show Cișmigiu Gardens/ })).toBeVisible();

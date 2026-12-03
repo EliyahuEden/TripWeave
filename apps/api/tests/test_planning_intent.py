@@ -61,3 +61,13 @@ def test_local_intent_regression(prompt, action, index):
 def test_implicit_day_requires_valid_context(prompt):
     assert interpret(prompt, DAYS, None).intent is None
     assert interpret(prompt, DAYS, date(2027, 4, 11)).intent is None
+
+
+def test_focuses_a_named_day_on_supported_interests():
+    friday = DAYS[-1] + timedelta(days=1)
+    trip_days = (*DAYS, friday)
+    result = interpret("Make Friday more focused on shopping and restaurants.", trip_days, DAYS[0])
+    assert result.intent.action == "focus"
+    assert result.intent.focus.day == friday
+    assert result.intent.focus.categories == ["Shopping", "Food"]
+    assert interpret("Make Friday more focused on shopping and book a flight", trip_days, DAYS[0]).intent is None

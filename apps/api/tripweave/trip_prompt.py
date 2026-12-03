@@ -90,6 +90,7 @@ class CreateFromBrief(Payload):
     end_date: date
     brief: StarterBrief
     preferences: TripPreferences | None = None
+    generate: bool = True
     request_key: UUID
 
     @model_validator(mode="after")

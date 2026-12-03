@@ -339,6 +339,17 @@ def execute(engine: Engine, run_id: str, token: str):
             started = perf_counter()
             plan = evidence.snapshot(db, trip)
             mark("load_trip_evidence", started)
+            if intent.action == "focus" and intent.focus:
+                started = perf_counter()
+                candidate = proposals.focus_day(db, trip, run.actor_id, plan, intent.focus)
+                mark("focus_day", started, "proposal_ready" if candidate else "unavailable")
+                message = ("Matching flexible visits would appear earlier. Fixed and timed visits keep their slots." if candidate else
+                           "There’s no safe reordering for those interests. Find nearby places to review more options for this day.")
+                budget()
+                _finish(db, run, token, "review" if candidate else "complete", PlanningOutput(
+                    intent=intent, proposal=candidate.view if candidate else None, message=message, trace=trace,
+                ), candidate.proposal if candidate else None)
+                return
             if intent.action == "move" and intent.move and intent.day:
                 started = perf_counter()
                 visit = proposals.named_visit(db, plan, trip.id, intent.move.name)

@@ -8,20 +8,19 @@ import { CollaborationPanel } from "./collaboration";
 import { CoordinateMap } from "./coordinate-map";
 import { DraftPlaces } from "./draft-places";
 import { Dialog } from "./forms";
+import { planDestination } from "./full-itinerary";
+import { ItineraryChat, type ItineraryChange } from "./itinerary-chat";
 import { StudioLayout, type StudioView } from "./studio-layout";
-import { ApiError, dateLabel, request, type Activity, type DraftPlace, type DraftStop, type JourneyDraft } from "./types";
+import { researchTerms, travelThemes } from "./travel-interests";
+import { ApiError, categories, dateLabel, request, type Activity, type DraftPlace, type DraftStop, type JourneyDraft } from "./types";
 
 type Calendar = { start_date: string; end_date: string; dates: string[]; revision: number };
 type ResearchProgress = { city: string; status: "searching" | "found" | "unlocated" | "empty" | "full" | "unavailable" }[];
 type CityMatch = { id: string; name: string; region: string; country: string; country_code: string; timezone: string };
-const interestKeywords: Record<string, string> = {
-  Culture: "museum",
-  Nature: "garden",
-  Food: "restaurant",
-  Shopping: "market",
-};
 const referencePattern = /^Location reference: (https:\/\/en\.wikipedia\.org\/\?curid=\d+)$/;
-const searchTopics = { museum: "Museums", garden: "Gardens", park: "Parks", restaurant: "Restaurants", market: "Markets", church: "Churches" };
+const searchTopics: Record<string, string> = { museum: "Museums", garden: "Gardens", park: "Parks", restaurant: "Restaurants",
+  market: "Markets", church: "Churches", landmark: "Landmarks",
+  ...Object.fromEntries(Object.entries(travelThemes).map(([name, keyword]) => [keyword, name])) };
 const normalizePlace = (value: string) => value.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").trim();
 
 function calendarDays(draft: JourneyDraft) {
@@ -41,6 +40,7 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
   const [modal, setModal] = useState<"dates" | "sharing" | null>(null);
   const [calendar, setCalendar] = useState<Calendar>();
   const [start, setStart] = useState("");
+  const [previewLoaded, setPreviewLoaded] = useState(false);
   const [undo, setUndo] = useState<DraftStop[][]>([]);
   const [redo, setRedo] = useState<DraftStop[][]>([]);
   const [proposed, setProposed] = useState<DraftStop[]>();
@@ -51,9 +51,9 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
   const research = useRef<AbortController | null>(null);
   const [editing, setEditing] = useState<DraftStop>();
   const root = "/trips/" + draft.id;
+  const previewKey = `tripweave.itinerary-preview:${draft.id}`;
   const editable = draft.role !== "viewer";
-  const [topic, setTopic] = useState(() =>
-    initial.preferences?.interests.map(interest => interestKeywords[interest]).find(Boolean) ?? "museum");
+  const [topic, setTopic] = useState(() => researchTerms(initial.preferences)[0] ?? "museum");
   const busy = saving || researching;
   const days = calendarDays(draft);
   const current = days[day - 1];
@@ -74,13 +74,14 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
 
   async function act(action: () => Promise<void>) {
     setBusy(true); setError("");
-    try { await action(); }
+    try { await action(); return true; }
     catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not update the draft.");
       if (cause instanceof ApiError && cause.status === 409) {
         setCalendar(undefined); setProposed(undefined); setUndo([]); setRedo([]);
         await refresh().catch(() => undefined);
       }
+      return false;
     } finally { setBusy(false); }
   }
 
@@ -93,7 +94,7 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
   }
 
   function update(stops: DraftStop[], remaining?: DraftStop[]) {
-    void act(async () => {
+    return act(async () => {
       await save(stops);
       setUndo(previous => [...previous.slice(-19), draft.stops]);
       setRedo([]);
@@ -109,7 +110,29 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
     const reordered = [...draft.stops];
     const other = reordered.indexOf(next);
     [reordered[first], reordered[other]] = [reordered[other], reordered[first]];
-    update(reordered);
+    void update(reordered, proposed);
+  }
+
+  async function applyChat(change: ItineraryChange) {
+    if (change.kind === "add") {
+      const newStop: DraftStop = { id: crypto.randomUUID(), day: change.day, name: change.name, category: change.category,
+        latitude: null, longitude: null, duration_minutes: change.category === "Food" ? 45 : 60, notes: "" };
+      if (draft.stops.length + (proposed?.length ?? 0) >= 180) return false;
+      const saved = await update([...draft.stops, newStop], proposed);
+      if (saved) showVisit(newStop);
+      return saved;
+    }
+    const editStops = (stops: DraftStop[]) => change.kind === "remove" ? stops.filter(stop => stop.id !== change.stop.id) :
+      stops.map(stop => stop.id === change.stop.id ? { ...stop, day: change.day } : stop);
+    if (proposed?.some(stop => stop.id === change.stop.id)) {
+      const preview = editStops(proposed);
+      setProposed(preview.length ? preview : undefined);
+      if (change.kind === "move") setDay(change.day);
+      return true;
+    }
+    const saved = await update(editStops(draft.stops), proposed);
+    if (saved && change.kind === "move") setDay(change.day);
+    return saved;
   }
 
   function buildPreview(pool: DraftPlace[]) {
@@ -137,7 +160,7 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
     return next;
   }
 
-  async function researchPlan(scope: "trip" | "day", retry = false) {
+  async function researchPlan(scope: "trip" | "day", retry = false, terms = [topic], full = false, chosen: DraftPlace[] = []) {
     if (!editable || saving || research.current) return;
     const controller = new AbortController();
     research.current = controller;
@@ -153,6 +176,7 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
     const cities = draft.destinations.filter(city => (retry ? progress.some(entry => entry.city === city.name && entry.status === "unavailable") :
       scope === "trip" || city.name === current.name) &&
       days.some(date => date.name === city.name && !date.protected));
+    let requestsLeft = full ? 6 : Infinity;
     let firstResult = true;
     const suggestions = retry ? [...(proposed ?? [])] : [];
     try {
@@ -162,22 +186,45 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
           [...entries, { city: city.name, status: "searching" }]);
         let status: ResearchProgress[number]["status"] = "unavailable";
         try {
-          const lookup = await request<CityMatch[]>(`/destinations/search?q=${encodeURIComponent(city.name)}`, "GET", undefined, signal);
+          const lookup = requestsLeft ? await request<CityMatch[]>(`/destinations/search?q=${encodeURIComponent(city.name)}`, "GET", undefined, signal)
+            .catch(cause => { if (!full) throw cause; return []; }) : [];
           const [name, ...qualifiers] = city.name.split(",").map(normalizePlace);
           const matches = lookup.filter(item => normalizePlace(item.name) === name && item.timezone === city.timezone &&
             qualifiers.filter(Boolean).every(part => [item.region, item.country, item.country_code]
               .some(field => normalizePlace(field).startsWith(part))));
-          const references = matches.length > 1 ? { anchor: null, places: [] } : await request<{
-            anchor: string | null;
-            places: Omit<DraftPlace, "duration_minutes" | "destination">[];
-          }>("/trip-briefs/place-references", "POST", { ...(matches.length === 1 ? { city_id: matches[0].id } : { article: city.name }),
-            keywords: topic, match_titles: true }, signal);
+          const collected = new Map<string, Omit<DraftPlace, "duration_minutes" | "destination">>();
+          let located = false;
+          let successful = false;
+          if (matches.length <= 1) {
+            for (const keywords of (full ? terms.slice(0, Math.max(1, Math.floor(6 / cities.length))) : terms)) {
+              if (!requestsLeft || signal.aborted) break;
+              requestsLeft--;
+              try {
+                const result = await request<{ anchor: string | null; places: Omit<DraftPlace, "duration_minutes" | "destination">[] }>(
+                  "/trip-briefs/place-references", "POST", { ...(matches.length === 1 ? { city_id: matches[0].id } : { article: city.name }),
+                    keywords, match_titles: !full || keywords !== "restaurant" }, signal);
+                successful = true;
+                located ||= Boolean(result.anchor);
+                for (const place of result.places) {
+                  if (place.latitude !== null && place.longitude !== null) {
+                    const key = normalizePlace(place.name);
+                    const restaurant = /\b(restaurant|cafe|bistro|tavern|brasserie|bakery)\b/i.test(key);
+                    const category = full && place.category === "Other" ? restaurant ? "Food" : "Sightseeing" : place.category;
+                    if (full && keywords === "restaurant" && category !== "Food") continue;
+                    if (!collected.has(key)) collected.set(key, { ...place, category });
+                  }
+                }
+              } catch { if (signal.aborted) return; }
+            }
+          }
           if (signal.aborted) return;
-          const visits = buildPreview(references.places.filter(place => place.latitude !== null && place.longitude !== null)
-            .slice(0, Math.min(12, 180 - draft.stops.length - suggestions.length))
-            .map(place => ({ ...place, destination: city.name, duration_minutes: 60 })));
+          const room = 180 - draft.stops.length - suggestions.length;
+          const visits = full ? planDestination(draft, draft.destinations.indexOf(city), [...collected.values()], chosen).slice(0, room)
+            : buildPreview([...collected.values()].slice(0, Math.min(12, room))
+              .map(place => ({ ...place, destination: city.name, duration_minutes: 60 })));
           suggestions.push(...visits);
-          status = visits.length ? "found" : references.anchor === null ? "unlocated" : references.places.length ? "full" : "empty";
+          status = visits.length ? "found" : matches.length > 1 ? "unlocated" : !successful ? "unavailable" :
+            !located ? "unlocated" : collected.size ? "full" : "empty";
           if (visits.length) {
             setProposed([...suggestions]);
             if (firstResult) {
@@ -197,12 +244,26 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
   }
 
   const startFromPrompt = useEffectEvent(() => {
+    const query = new URLSearchParams(window.location.search);
+    const requestedStart = query.get("start");
+    if (requestedStart && /^\d{4}-\d{2}-\d{2}$/.test(requestedStart)) setStart(requestedStart);
+    const full = query.get("plan") === "full";
+    let chosen: DraftPlace[] = [];
     try {
+      const cached = JSON.parse(sessionStorage.getItem(previewKey) ?? "null") as { start?: string; revision: number; stops?: DraftStop[] } | null;
+      if (cached?.revision === draft.revision && cached.stops?.length) setProposed(cached.stops);
+      if (!requestedStart && cached?.start) setStart(cached.start);
       if (sessionStorage.getItem("tripweave.research-draft") !== initial.id) return;
       sessionStorage.removeItem("tripweave.research-draft");
-    } catch { return; }
+      const chosenKey = `tripweave.plan-places:${initial.id}`;
+      chosen = JSON.parse(sessionStorage.getItem(chosenKey) ?? "[]") as DraftPlace[];
+      sessionStorage.removeItem(chosenKey);
+    } catch { if (!full) return; }
+    finally { setPreviewLoaded(true); }
     if (window.matchMedia("(max-width: 1179px)").matches) setLayout("assistant");
-    void researchPlan("trip");
+    const initialTerms = researchTerms(draft.preferences).slice(0, full ? 2 : 3);
+    const terms = initialTerms.length ? initialTerms : [topic];
+    void researchPlan("trip", false, full ? [...new Set([...terms, "restaurant"])] : terms, full, chosen);
   });
 
   useEffect(() => {
@@ -213,6 +274,14 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
       research.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (!previewLoaded) return;
+    try {
+      if (proposed?.length || start) sessionStorage.setItem(previewKey, JSON.stringify({ start, stops: proposed, revision: draft.revision }));
+      else sessionStorage.removeItem(previewKey);
+    } catch { /* The current view remains editable. */ }
+  }, [previewLoaded, previewKey, start, proposed, draft.revision]);
 
   function cancelResearch() {
     research.current?.abort();
@@ -241,12 +310,14 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
       </div><div className="journey-actions">
         <button className="button quiet" type="button" disabled={busy} onClick={() => void act(async () => { await refresh(); setUndo([]); setRedo([]); setProposed(undefined); })}>Refresh draft</button>
         {draft.role === "owner" && <button className="button secondary" type="button" onClick={() => setModal("sharing")}>Share draft</button>}
-        {editable && <button className="button primary" type="button" disabled={busy} onClick={() => { setCalendar(undefined); setModal("dates"); }}>Choose dates</button>}
+        {editable && <button className="button primary" type="button" disabled={busy || Boolean(proposed?.length)} onClick={() => { setCalendar(undefined); setModal("dates"); }}>Choose dates</button>}
       </div></header>
       {error && !modal && <p className="message error" role="alert">{error}</p>}
       <StudioLayout view={layout} onView={setLayout} assistant={editable ? <div className="draft-pane-content">
-        <h2>Planning assistant</h2>
-        <p>TripWeave searches Wikipedia near each destination for places in the selected category. Review suggested visits before adding them.</p>
+        <ItineraryChat days={days} current={day} stops={[...draft.stops, ...(proposed ?? [])]} editable={editable} busy={busy}
+          revision={draft.revision} onApply={applyChat} />
+        <h2>Find more places</h2>
+        <p>Search Wikipedia near your destination and review places you’d like to add.</p>
         <label className="atlas-form draft-research-topic">Search category
           <select value={topic} disabled={busy} onChange={event => { setTopic(event.target.value); setProgress([]); }}>
             {Object.entries(searchTopics).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -266,8 +337,12 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
         {researching && <button className="button quiet" type="button" onClick={cancelResearch}>Stop research</button>}
         {researchStopped && <p role="status">Research stopped. You can review any visits already found or start again.</p>}
         {proposed && <section className="draft-proposal" aria-label="Suggested draft visits">
-          {proposed.length ? <><h3><Sparkles size={17} aria-hidden="true" /> Suggested visits</h3>
+          {proposed.length ? <><h3><Sparkles size={17} aria-hidden="true" /> Suggested itinerary</h3>
             <p>Review the locations and suggested visit lengths. Opening hours and travel times still need checking.</p>
+            <div className="journey-actions">
+              <button className="button primary" type="button" disabled={busy} onClick={() => update([...draft.stops, ...proposed])}>Add proposed visits</button>
+              <button className="button quiet" type="button" disabled={busy} onClick={() => setProposed(undefined)}>Discard preview</button>
+            </div>
             <ul>{proposed.map(stop => <li key={stop.id} data-selected={selected === stop.id}>
               <button className="button quiet draft-proposal-place" type="button" onClick={() => showVisit(stop)}
                 aria-pressed={selected === stop.id}><strong>{stop.name}</strong><small>Day {stop.day} · {days[stop.day - 1].name} · {stop.duration_minutes} min suggested</small></button>
@@ -283,12 +358,12 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
                 {referencePattern.test(stop.notes) &&
                   <a className="button quiet" href={stop.notes.match(referencePattern)?.[1]} target="_blank" rel="noreferrer"
                     aria-label={`Wikipedia source for ${stop.name}`}><ExternalLink size={14} aria-hidden="true" /></a>}
+                {stop.category === "Food" && stop.latitude === null && <a className="button quiet" target="_blank" rel="noreferrer"
+                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${stop.name} ${days[stop.day - 1].name}`)}`}
+                  aria-label={`Find ${stop.name}`}>Find food nearby</a>}
               </div>
             </li>)}</ul>
-            <div className="journey-actions">
-              <button className="button primary" type="button" disabled={busy} onClick={() => update([...draft.stops, ...proposed])}>Add proposed visits</button>
-              <button className="button quiet" type="button" disabled={busy} onClick={() => setProposed(undefined)}>Discard preview</button>
-            </div></> : !progress.length && <p>No visits could be added to the available days.</p>}
+            </> : !progress.length && <p>No visits could be added to the available days.</p>}
         </section>}
         {!researching && <div className="journey-actions">
           <button className="button secondary" disabled={busy} type="button" onClick={() => void researchPlan(researchScope,
@@ -309,13 +384,13 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
           <button key={index} type="button" aria-pressed={day === index + 1} onClick={() => { setDay(index + 1); setSelected(null); }}>Day {index + 1}</button>)}</nav>
         <h2>Day {day} · {current.name}</h2>
         {current.protected ? <p>Travel day</p> : !displayed.length && <p>{editable ? "Add places from the planning panel or enter a stop." : "No visits planned yet."}</p>}
-        {editable && !proposed?.length && <div className="journey-actions">
+        {editable && <div className="journey-actions">
           {!current.protected && <button className="button secondary" type="button" disabled={busy} onClick={() => setEditing({ id: crypto.randomUUID(), day,
             name: "", duration_minutes: 60, category: "Sightseeing", notes: "", latitude: null, longitude: null })}>Add a stop</button>}
-          <button className="button quiet" type="button" disabled={busy || !undo.length} onClick={() => void act(async () => {
+          <button className="button quiet" type="button" disabled={busy || !undo.length || Boolean(proposed?.length)} onClick={() => void act(async () => {
             await save(undo.at(-1)!); setUndo(undo.slice(0, -1)); setRedo([...redo, draft.stops]);
           })}>Undo</button>
-          <button className="button quiet" type="button" disabled={busy || !redo.length} onClick={() => void act(async () => {
+          <button className="button quiet" type="button" disabled={busy || !redo.length || Boolean(proposed?.length)} onClick={() => void act(async () => {
             await save(redo.at(-1)!); setRedo(redo.slice(0, -1)); setUndo([...undo, draft.stops]);
           })}>Redo</button>
         </div>}
@@ -324,10 +399,14 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
           <button className="button quiet" type="button" aria-pressed={selected === stop.id} onClick={() => setSelected(stop.id)}>
             <strong>{stop.name}</strong><span>{stop.duration_minutes} min · {stop.category}{proposed?.includes(stop) && " · Proposed"}</span>
           </button>
-          {editable && !proposed?.length && <div className="draft-stop-actions">
+          {!proposed?.includes(stop) && stop.category === "Food" && stop.latitude === null && <a className="button quiet" target="_blank" rel="noreferrer"
+            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${stop.name} ${current.name}`)}`} aria-label={`Find ${stop.name}`}>Find food nearby</a>}
+          {editable && !proposed?.includes(stop) && <div className="draft-stop-actions">
             <button className="button quiet" type="button" disabled={busy} onClick={() => setEditing(stop)}>Edit</button>
             <button className="button quiet" type="button" disabled={busy || index === 0} onClick={() => move(stop, -1)}>Earlier</button>
-            <button className="button quiet" type="button" disabled={busy || index === displayed.length - 1} onClick={() => move(stop, 1)}>Later</button>
+            <button className="button quiet" type="button" disabled={busy || !draft.stops.includes(displayed[index + 1])} onClick={() => move(stop, 1)}>Later</button>
+            <button className="button quiet danger" type="button" disabled={busy} aria-label={`Remove ${stop.name}`}
+              onClick={() => update(draft.stops.filter(item => item.id !== stop.id), proposed)}>Remove</button>
           </div>}
         </li>)}</ol>
       </div>} map={<CoordinateMap key={day} activities={pins} selected={selected} onSelect={setSelected}
@@ -352,7 +431,7 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
         <form className="atlas-form" onSubmit={event => {
           event.preventDefault();
           const exists = draft.stops.some(stop => stop.id === editing.id);
-          update(exists ? draft.stops.map(stop => stop.id === editing.id ? editing : stop) : [...draft.stops, editing]);
+          update(exists ? draft.stops.map(stop => stop.id === editing.id ? editing : stop) : [...draft.stops, editing], proposed);
         }}>
           <label>Stop name<input required maxLength={120} value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })} /></label>
           <label>Day<select value={editing.day} onChange={e => setEditing({ ...editing, day: Number(e.target.value) })}>
@@ -360,10 +439,13 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
           </select></label>
           <label>Visit duration (minutes)<input required type="number" min={5} max={240} value={editing.duration_minutes || ""}
             onChange={e => setEditing({ ...editing, duration_minutes: e.target.valueAsNumber })} /></label>
+          <label>Category<select value={editing.category} onChange={e => setEditing({ ...editing, category: e.target.value as DraftStop["category"] })}>
+            {categories.map(category => <option key={category}>{category}</option>)}
+          </select></label>
           <label>Notes<textarea maxLength={1000} value={editing.notes} onChange={e => setEditing({ ...editing, notes: e.target.value })} /></label>
           <div className="journey-actions"><button className="button primary" disabled={busy}>Save stop</button>
             {draft.stops.some(stop => stop.id === editing.id) && <button type="button" className="button quiet danger" disabled={busy}
-              onClick={() => update(draft.stops.filter(stop => stop.id !== editing.id))}>Remove stop</button>}</div>
+              onClick={() => update(draft.stops.filter(stop => stop.id !== editing.id), proposed)}>Remove stop</button>}</div>
           {error && <p role="alert" className="message error">{error}</p>}
         </form>
       </Dialog>}
