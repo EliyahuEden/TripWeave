@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { startWhenShown } from "./map-loading";
 import type { Map as MapCanvas, Marker } from "maplibre-gl";
 import type { WorldPoint } from "./destination-presets";
 
@@ -14,7 +15,9 @@ export function DestinationMap({ points, label }: { points: WorldPoint[]; label:
 
   useEffect(() => {
     let active = true;
-    const timeout = window.setTimeout(() => { if (active) setUnavailable(true); }, 9000);
+    let timeout: number | undefined;
+    const stop = element.current ? startWhenShown(element.current, () => {
+    timeout = window.setTimeout(() => { if (active) setUnavailable(true); }, 9000);
     void import("maplibre-gl").then(module => {
       if (!active || !element.current) return;
       const instance = new module.Map({ container: element.current, style: "https://tiles.openfreemap.org/styles/liberty",
@@ -31,7 +34,8 @@ export function DestinationMap({ points, label }: { points: WorldPoint[]; label:
         if (active) { setUnavailable(false); setReady(true); }
       });
     }).catch(() => { if (active) setUnavailable(true); });
-    return () => { active = false; window.clearTimeout(timeout); map.current?.remove(); map.current = null; };
+    }) : undefined;
+    return () => { active = false; stop?.stop(); window.clearTimeout(timeout); map.current?.remove(); map.current = null; };
   }, []);
 
   useEffect(() => {

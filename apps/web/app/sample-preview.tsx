@@ -1,10 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, MapPin } from "lucide-react";
 import { CoordinateMap } from "./coordinate-map";
 import { studioHref } from "./journey-routes";
 import { dateLabel, request, tripDays, type Trip } from "./types";
+
+/** The interactive Lisbon sample behind a disclosure: its map and data load only once someone opens it. */
+export function SamplePreviewDisclosure() {
+  const [opened, setOpened] = useState(false);
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  // A link to #lisbon-preview opens it; the toggle event then loads the preview.
+  useEffect(() => { if (window.location.hash === "#lisbon-preview" && disclosure.current) disclosure.current.open = true; }, []);
+  return <details ref={disclosure} id="lisbon-preview" className="explore-places guide-preview"
+    onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
+    <summary>Interactive Lisbon sample</summary>
+    {opened && <SamplePreview />}
+  </details>;
+}
 
 export function SamplePreview() {
   const [trip, setTrip] = useState<Trip>();

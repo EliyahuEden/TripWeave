@@ -36,23 +36,23 @@ class NoRedirects(HTTPRedirectHandler):
         return None
 
 
-def post_json(url: str, body: dict, headers: dict[str, str], timeout: float):
+def post_json(url: str, body: dict, headers: dict[str, str], timeout: float, *, limit: int = 131072):
     request = Request(url, data=json.dumps(body).encode(),
                       headers={"Content-Type": "application/json", **headers})
-    return read_json(request, timeout)
+    return read_json(request, timeout, limit=limit)
 
 
-def read_json(request: Request, timeout: float):
+def read_json(request: Request, timeout: float, *, limit: int = 131072):
     deadline = monotonic() + timeout
     try:
         with build_opener(NoRedirects()).open(request, timeout=timeout) as reply:
             payload = bytearray()
             while monotonic() < deadline:
-                chunk = reply.read1(min(16384, 131073 - len(payload)))
+                chunk = reply.read1(min(16384, limit + 1 - len(payload)))
                 if not chunk:
                     return json.loads(payload)
                 payload.extend(chunk)
-                if len(payload) > 131072:
+                if len(payload) > limit:
                     break
         raise ProviderUnavailable()
     except HTTPError as exc:

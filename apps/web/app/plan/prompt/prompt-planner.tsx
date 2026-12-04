@@ -148,6 +148,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
   const [travelMonth, setTravelMonth] = useState("");
   const [city, setCity] = useState<City>("lisbon");
   const [busy, setBusy] = useState<"reading" | "researching" | "creating">();
+  const [aiPlanning, setAiPlanning] = useState(false);
   const [error, setError] = useState("");
   const [needsAccount, setNeedsAccount] = useState(false);
   const [canUseModel, setCanUseModel] = useState(false);
@@ -203,6 +204,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
     } catch { /* The planner works without browser storage. */ }
     let live = true;
     request<SamplePlace[]>("/sample/places").then(data => { if (live) setCatalog(data); }, () => {});
+    request<{ available: boolean }>("/assistant/capabilities").then(data => { if (live) setAiPlanning(data.available); }, () => {});
     request<{ pace: StarterBrief["pace"]; reuse_pace: boolean }>("/settings").then(data => {
       if (live && data.reuse_pace) {
         preferredPace.current = data.pace;
@@ -339,8 +341,11 @@ export function PromptPlanner({ structured = false, initialDestination }: {
       arrival_day: stop.arrival_day || (index === 0 && brief.protect_arrival) })),
       preferences: { ...preferences, pace: input.brief.pace, interests: input.brief.interests },
       travel_month: travelMonth || null, travelers: input.brief.travelers };
-    const complete = research && structured;
-    const usesDraft = undated || complete;
+    // With the live AI assistant on the server, a dated trip is created empty and the assistant plans every day in the studio.
+    const aiPlan = aiPlanning && structured && research && !undated && Boolean(brief.start_date);
+    const complete = research && structured && !aiPlan;
+    const usesDraft = !aiPlan && (undated || complete);
+    if (aiPlan) input.generate = false;
     async function asTraveler<T>(callback: () => Promise<T>) {
       try { return await callback(); }
       catch (cause) {
@@ -351,7 +356,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
     }
 
     try {
-      if (!usesDraft && research && !input.brief.places.length && !cityPlaces.length) {
+      if (!usesDraft && !aiPlan && research && !input.brief.places.length && !cityPlaces.length) {
         const terms = researchTerms({ interests: brief.interests, themes: preferences.themes }).slice(0, 2);
         const researchKey = JSON.stringify([confirmations, terms]);
         if (researched.current?.key === researchKey) input.brief.places = [...researched.current.places];
@@ -401,6 +406,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
       const draftQuery = new URLSearchParams();
       if (complete) draftQuery.set("plan", "full");
       if (complete && !undated && brief.start_date) draftQuery.set("start", brief.start_date);
+      if (aiPlan) draftQuery.set("ai", "plan");
       router.push(studio + (draftQuery.size ? `?${draftQuery}` : usesDraft || !generate ? "" : "#draft-days"));
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) setNeedsAccount(true);
@@ -640,7 +646,8 @@ export function PromptPlanner({ structured = false, initialDestination }: {
           <button type="submit" className="button primary tp-ai-button" disabled={Boolean(busy) || !canCreate}><Sparkles size={16} aria-hidden="true" /> Plan with AI</button>
         </div>
         <p className="tp-plan-hint" role="status">{busy ? busy === "researching" ? "Finding places for your trip…" : "Saving your trip brief…" :
-          blocker || "Plan with AI suggests places to visit, lunch and dinner for each stay day. You review the draft before saving it."}</p>
+          blocker || (aiPlanning ? "The AI assistant plans every day with real places, meals and a place to stay. You can keep its plan or go back." :
+            "Plan with AI suggests places to visit, lunch and dinner for each stay day. You review the draft before saving it.")}</p>
         {error && <p role="alert" className="message error">{error}</p>}
         {needsAccount && <p className="tp-plan-hint">Sign in to save your trip. <Link href="/sign-in?next=%2Fplan" onClick={() => {
           try { sessionStorage.setItem(resumeKey, JSON.stringify({ brief, preferences, route, places, undated, manual, draftLength, travelMonth })); } catch { /* Sign-in remains available. */ }

@@ -12,7 +12,9 @@ from .account_links import fingerprint
 from .models import AuditEvent, PlanningRun, ProviderDailyBudget, TripInvitation
 
 LIMITS = {"signup": (40, 3600), "login": (100, 60), "mail": (40, 600), "complete": (60, 60), "guest": (150, 600),
-          "brief": (60, 60), "place_reference": (30, 60), "walking_route": (1, 1)}
+          "brief": (60, 60), "place_reference": (30, 60), "walking_route": (1, 1),
+          "place_search": (120, 60), "place_photo": (900, 60),
+          "assistant": (60, 60)}
 
 
 def rate_limit(redis: Redis | None, operation: str, email: str | None = None, *, required: bool = False):
@@ -30,6 +32,12 @@ def rate_limit(redis: Redis | None, operation: str, email: str | None = None, *,
         keys.append((f"tripweave:auth:v1:place-reference:{fingerprint(email)}", 6, 60))
     if email is not None and operation == "walking_route":
         keys.append((f"tripweave:routing:v1:{fingerprint(email)}", 8, 60))
+    if email is not None and operation == "place_search":
+        keys.append((f"tripweave:places:v1:search:{fingerprint(email)}", 20, 60))
+    if email is not None and operation == "assistant":
+        keys.append((f"tripweave:assistant:v1:{fingerprint(email)}", 6, 60))
+    if email is not None and operation == "place_photo":
+        keys.append((f"tripweave:places:v1:photo:{fingerprint(email)}", 150, 60))
     try:
         with redis.pipeline() as pipeline:
             for key, _, interval in keys:

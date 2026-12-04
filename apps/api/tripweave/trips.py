@@ -59,7 +59,7 @@ def detail(db: Session, trip: Trip, role: str) -> TripView:
             id=activity.id, day=activity.day, position=activity.position, notes=activity.notes,
             duration_minutes=activity.duration_minutes, start_time=activity.start_time, locked=activity.locked,
             place=PlaceView(name=place.name, category=place.category, latitude=place.latitude,
-                            longitude=place.longitude, source=place.source,
+                            longitude=place.longitude, source=place.source, provider_place_id=place.provider_place_id,
                             recorded_at=place.recorded_at.replace(tzinfo=UTC).isoformat(),
                             hours_status="unknown" if hours is None else
                             "estimated" if hours.expires_at > checked_at and hours.timezone == zones.get(activity.day, trip.timezone) else "stale"),
@@ -180,7 +180,8 @@ def save_checkpoint(db: Session, trip: Trip, revision: int):
             id=activity.id, day=activity.day, position=activity.position, notes=activity.notes,
             duration_minutes=activity.duration_minutes, start_time=activity.start_time, locked=activity.locked,
             place=PlaceView(name=place.name, category=place.category, latitude=place.latitude, longitude=place.longitude,
-                            source=place.source, recorded_at=place.recorded_at.replace(tzinfo=UTC).isoformat()),
+                            source=place.source, provider_place_id=place.provider_place_id,
+                            recorded_at=place.recorded_at.replace(tzinfo=UTC).isoformat()),
         )
         activities.append({"activity": view.model_dump(mode="json"), "place_id": place.id,
                            "timezone": zones.get(activity.day, trip.timezone)})

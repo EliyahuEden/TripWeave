@@ -45,6 +45,15 @@ function destinationPoints(names: string[]) {
 
 const draftDays = (draft: JourneyDraft) => draft.destinations.reduce((total, city) => total + city.days, 0);
 const cityCount = (count: number) => count + (count === 1 ? " city" : " cities");
+const placeCount = (count: number) => count + (count === 1 ? " place" : " places");
+
+function savedLabel(value: string) {
+  const saved = new Date(value);
+  const days = Math.floor((Date.now() - saved.getTime()) / 86400000);
+  if (days < 1) return "Saved today";
+  if (days < 2) return "Saved yesterday";
+  return "Saved " + new Intl.DateTimeFormat("en", { month: "short", day: "numeric", ...(days > 300 ? { year: "numeric" } : {}) }).format(saved);
+}
 
 function DraftCard({ draft }: { draft: JourneyDraft }) {
   return <DestinationTripCard name={draft.destinations[0]?.name ?? ""} href={studioHref(draft.id)}>
@@ -61,8 +70,10 @@ function TripCard({ trip, overview = false }: { trip: TripSummary; overview?: bo
     <DestinationTripCard name={trip.destinations[0] ?? ""} href={studioHref(trip.id)}>
       <div className="library-trip-content">
         <h2>{trip.name}</h2>
-        <p><CalendarDays size={14} aria-hidden="true" /> {dateRange(trip)} · {cityCount(trip.destinations.length)}</p>
-        <span className="library-role">{trip.archived ? "Archived" : trip.role === "viewer" ? "View only" : trip.role === "editor" ? "Shared trip" : "Your trip"}</span>
+        <p><CalendarDays size={14} aria-hidden="true" /> {dateRange(trip)}</p>
+        <p className="library-trip-counts">{trip.place_count !== undefined && <>{placeCount(trip.place_count)} · </>}{cityCount(trip.destinations.length)}</p>
+        <span className="library-role">{trip.archived ? "Archived" : trip.role === "viewer" ? "View only" : trip.role === "editor" ? "Shared trip" : "Your trip"}
+          {trip.updated_at && <span className="library-saved"> · {savedLabel(trip.updated_at)}</span>}</span>
       </div>
     </DestinationTripCard>
     {overview && <Link className="library-overview" href={"/trips/" + trip.id + "/overview"}>Trip overview <ArrowRight size={14} aria-hidden="true" /></Link>}

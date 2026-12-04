@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Map as StreetCanvas, Marker, LngLatLike, GeoJSONSource, LngLatBounds, FitBoundsOptions } from "maplibre-gl";
 import type { Activity } from "./types";
+import { startWhenShown } from "./map-loading";
+import { distanceLabel, walkEstimate } from "./walk-estimate";
 
 /** Keeps fitted stops clear of the floating chips at the top and the caption and attribution at the bottom. */
 function fitOptions(box: HTMLElement): FitBoundsOptions {
@@ -18,15 +20,18 @@ function fitOptions(box: HTMLElement): FitBoundsOptions {
   return { maxZoom: 15, duration: 0, padding: { top: top * fit, bottom: bottom * fit, left: 56, right: 64 } };
 }
 
-export function StreetMap({ activities, selected, previewIds, route, dayColors, onSelect, onUnavailable }: {
+export function StreetMap({ activities, selected, previewIds, route, dayColors, path = false, onSelect, onUnavailable }: {
   activities: Activity[]; selected: string | null; previewIds: string[]; onSelect: (id: string) => void; onUnavailable: () => void;
   route?: [number, number][]; dayColors?: Record<string, string>;
+  /** Join one day's stops in visiting order with a dashed line and rough walking minutes per leg. */
+  path?: boolean;
 }) {
   const element = useRef<HTMLDivElement>(null);
   const map = useRef<StreetCanvas | null>(null);
   const library = useRef<typeof import("maplibre-gl") | null>(null);
   const markers = useRef(new Map<string, Marker>());
   const pendingFit = useRef<LngLatBounds | null>(null);
+  const loader = useRef<ReturnType<typeof startWhenShown>>(null);
   const handlers = useRef({ onSelect, onUnavailable });
   handlers.current = { onSelect, onUnavailable };
   // Markers are DOM elements and can be placed once the map exists; the route line waits for the style to finish loading.
@@ -36,7 +41,9 @@ export function StreetMap({ activities, selected, previewIds, route, dayColors, 
   useEffect(() => {
     let active = true;
     let observer: ResizeObserver | undefined;
-    const timeout = window.setTimeout(() => handlers.current.onUnavailable(), 12000);
+    let timeout: number | undefined;
+    const stop = loader.current = element.current ? startWhenShown(element.current, () => {
+    timeout = window.setTimeout(() => handlers.current.onUnavailable(), 12000);
     void import("maplibre-gl").then(module => {
       if (!active || !element.current) return;
       library.current = module;
@@ -66,8 +73,12 @@ export function StreetMap({ activities, selected, previewIds, route, dayColors, 
       });
       observer.observe(element.current);
     }).catch(() => { if (active) handlers.current.onUnavailable(); });
-    return () => { active = false; observer?.disconnect(); window.clearTimeout(timeout); map.current?.remove(); map.current = null; };
+    }) : null;
+    return () => { active = false; stop?.stop(); observer?.disconnect(); window.clearTimeout(timeout); map.current?.remove(); map.current = null; };
   }, []);
+
+  // Picking a stop means the map is about to be looked at: load it now rather than when it scrolls into view.
+  useEffect(() => { if (selected) loader.current?.now(); }, [selected]);
 
   const markerKey = JSON.stringify(activities.flatMap(activity => activity.place.longitude === null || activity.place.latitude === null ? [] : [{
     id: activity.id, name: activity.place.name, position: activity.position, coordinates: [activity.place.longitude, activity.place.latitude],
@@ -105,6 +116,38 @@ export function StreetMap({ activities, selected, previewIds, route, dayColors, 
     const focus = selected ? markers.current.get(selected) : undefined;
     if (focus) map.current?.easeTo({ center: focus.getLngLat(), duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 350 });
   }, [markerKey, created, selected]);
+
+  // The day's visiting order: straight dashed legs, each labelled with an estimated walk. A routed walk replaces it.
+  const pathKey = JSON.stringify(path && !route ? activities
+    .filter(activity => !previewIds.includes(activity.id) && activity.place.latitude !== null && activity.place.longitude !== null)
+    .sort((a, b) => a.position - b.position).map(activity => [activity.place.longitude, activity.place.latitude]) : []);
+
+  useEffect(() => {
+    const instance = map.current;
+    const module = library.current;
+    if (!ready || !instance || !module) return;
+    const stops = JSON.parse(pathKey) as [number, number][];
+    const data = stops.length > 1 ? { type: "LineString" as const, coordinates: stops } : { type: "FeatureCollection" as const, features: [] };
+    const source = instance.getSource<GeoJSONSource>("tripweave-path");
+    if (source) source.setData(data);
+    else if (stops.length > 1) {
+      instance.addSource("tripweave-path", { type: "geojson", data });
+      instance.addLayer({ id: "tripweave-path", type: "line", source: "tripweave-path", layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#245fd8", "line-opacity": 0.85, "line-width": 3, "line-dasharray": [1.2, 1.6] } });
+    }
+    const labels = stops.slice(1).flatMap((to, index) => {
+      const from = stops[index];
+      const estimate = walkEstimate({ latitude: from[1], longitude: from[0] }, { latitude: to[1], longitude: to[0] });
+      if (!estimate) return [];
+      const label = document.createElement("span");
+      label.className = "street-leg";
+      // Past a comfortable walk the minutes mislead (people take transit), so show the distance instead.
+      label.textContent = estimate.meters > 3000 ? distanceLabel(estimate.meters) : `~${estimate.minutes} min walk`;
+      label.title = "Estimate from straight-line distance";
+      return [new module.Marker({ element: label }).setLngLat([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]).addTo(instance)];
+    });
+    return () => { for (const label of labels) label.remove(); };
+  }, [ready, pathKey]);
 
   useEffect(() => {
     const instance = map.current;

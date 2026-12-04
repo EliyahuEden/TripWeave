@@ -1,14 +1,12 @@
 "use client";
 
 import {
-  ArrowDown, ArrowDownUp, ArrowRight, ArrowUp, CalendarDays, Check, ChevronDown, CircleHelp, Clock3, Footprints, GripVertical,
+  ArrowDown, ArrowDownUp, ArrowRight, ArrowUp, BedDouble, CalendarDays, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Footprints, GripVertical,
   Copy, History, Lightbulb, ListChecks, ListPlus, LockKeyhole, LogOut, MapPin, MoreHorizontal, Pencil, Plus, Redo2, Route, Share2,
   Ticket, Trash2, Undo2, UserRound, Waypoints,
 } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { placePhoto } from "./place-photography";
 import { AtlasLoading } from "./atlas-feedback";
 import { atlasCity } from "./atlas-shell";
 import { StudioMenu } from "./studio-menu";
@@ -32,12 +30,37 @@ import { supportsStarter } from "./trip-alternatives";
 import { StarterWorkspace } from "./starter-workspace";
 import { PlanningWorkspace } from "./planning-workspace";
 import { ItineraryChat } from "./itinerary-chat";
+import { TripAssistant } from "./trip-assistant";
+import { StopPhoto, StopPhotoCredit } from "./stop-photo";
+import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
 import { categoryIcons, dayColor } from "./planner-theme";
 import { ApiError, dateLabel, dateRange, request, timezoneForDay, tripDays, type Activity, type ActivityDetails,
   type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type PlanningEvidence, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
 type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "trip-mode" | "history" | null;
 const icons = categoryIcons;
+type Settled<T> = Promise<{ value: T } | { error: unknown }>;
+const settle = <T,>(promise: Promise<T>): Settled<T> => promise.then(value => ({ value }), (error: unknown) => ({ error }));
+
+/** Everything the studio's first view needs, sent together: each extra round costs a full round trip on phones. */
+function bootRequests(address: URL) {
+  const target = studioTarget(address);
+  const own = target && target !== "sample" && target !== "sample-lisbon";
+  return {
+    href: address.href,
+    me: settle(request<Identity>("/auth/me")),
+    places: settle(request<SamplePlace[]>("/sample/places")),
+    listing: settle(request<TripSummary[]>("/trips")),
+    settings: settle(request<{ timezone: string | null }>("/settings")),
+    ownTrip: own ? settle(request<Trip>("/trips/" + target)) : undefined,
+    sample: target === "sample-lisbon" ? settle(request<Trip>("/sample/lisbon")) : target === "sample" ? settle(request<Trip>("/sample")) : undefined,
+  };
+}
+
+// Sent as soon as this code arrives on a studio address, before React has started the page.
+let earlyRequests: ReturnType<typeof bootRequests> | null =
+  typeof window !== "undefined" && studioTarget(new URL(window.location.href)) ? bootRequests(new URL(window.location.href)) : null;
+
 export default function Studio() {
   const router = useRouter();
   const [studioView, setStudioView] = useState<StudioView>("all");
@@ -73,6 +96,15 @@ export default function Studio() {
   const [dropDate, setDropDate] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [aiReady, setAiReady] = useState(false);
+  // "Plan with AI" on the Plan page opens the studio with ?ai=plan: the assistant then plans every day.
+  const [autoPlan] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("ai") === "plan");
+  const clearAutoPlan = useCallback(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("ai");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    if (window.matchMedia("(max-width: 1179px)").matches) setStudioView("assistant");
+  }, []);
   const [history, setHistory] = useState<{ revision: number; past: number[]; future: number[] }>();
   const [feasibility, setFeasibility] = useState<Feasibility | null>(null);
   const [proposal, setProposal] = useState<ScheduleProposal | null>(null);
@@ -141,19 +173,21 @@ export default function Studio() {
     try {
       const address = new URL(window.location.href);
       const target = studioTarget(address);
-      const [profile, examples] = await Promise.all([
-        request<Identity>("/auth/me").catch(cause => {
-          if (cause instanceof ApiError && cause.status === 401) return null;
-          throw cause;
-        }),
-        request<SamplePlace[]>("/sample/places"),
-      ]);
+      // The first boot reuses the requests sent while the page was starting; later boots ask again.
+      const sent = earlyRequests?.href === address.href ? earlyRequests : bootRequests(address);
+      earlyRequests = null;
+      const { listing, settings, ownTrip } = sent;
+      const [me, places] = await Promise.all([sent.me, sent.places]);
+      if ("error" in me && !(me.error instanceof ApiError && me.error.status === 401)) throw me.error;
+      if ("error" in places) throw places.error;
+      const profile = "value" in me ? me.value : null;
+      const examples = places.value;
       setIdentity(profile);
       setCatalog(examples);
-      const [list, preferences] = profile ? await Promise.all([
-        request<TripSummary[]>("/trips"),
-        request<{ timezone: string | null }>("/settings").catch(() => undefined),
-      ]) : [[], undefined] as const;
+      const [listed, configured] = await Promise.all([listing, settings]);
+      if (profile && "error" in listed) throw listed.error;
+      const list = profile && "value" in listed ? listed.value : [];
+      const preferences = profile && "value" in configured ? configured.value : undefined;
       setDefaultZone(preferences?.timezone ?? undefined);
       setTrips([...list]);
       if (target && target !== "sample" && target !== "sample-lisbon") {
@@ -163,7 +197,9 @@ export default function Studio() {
           return;
         }
         try {
-          const value = await request<Trip>("/trips/" + target);
+          const loaded = await ownTrip!;
+          if ("error" in loaded) throw loaded.error;
+          const value = loaded.value;
           setBriefStart(address.hash === "#draft-days");
           choose(value, address);
           const place = address.searchParams.get("place");
@@ -197,7 +233,9 @@ export default function Studio() {
         return;
       }
       const entry = !target && !manual && !auth ? list.find(item => !item.archived) : undefined;
-      choose(await request<Trip>(entry ? "/trips/" + entry.id : target === "sample-lisbon" ? "/sample/lisbon" : "/sample"),
+      const sample = !entry && sent.sample ? await sent.sample : undefined;
+      if (sample && "error" in sample) throw sample.error;
+      choose(sample ? sample.value : await request<Trip>(entry ? "/trips/" + entry.id : target === "sample-lisbon" ? "/sample/lisbon" : "/sample"),
              address, manual || auth);
       if (manual) setModal("create");
       if (auth && !profile?.email) setModal(authMode === "sign-up" || profile ? "sign-up" : "sign-in");
@@ -370,6 +408,12 @@ export default function Studio() {
     setDay(date);
     setSelected(id);
     if (trip) window.history.replaceState(null, "", studioHref(trip.id, date, id));
+  }
+
+  /** Sends a request to the AI assistant panel and brings it into view on narrow screens. */
+  function askAssistant(text: string) {
+    if (window.matchMedia("(max-width: 1179px)").matches) setStudioView("assistant");
+    window.dispatchEvent(new CustomEvent("tripweave:ask", { detail: text }));
   }
 
   function selectDay(date: string) {
@@ -709,22 +753,7 @@ export default function Studio() {
       }, true, setPlanningError)} />}
   </section>;
 
-  const assistant = !preview && <ItineraryChat days={dates.map(date => {
-      const stage = trip.stages.find(item => date >= item.start_date && date <= item.end_date);
-      return { name: stage?.destination ?? trip.destinations[0] ?? trip.name, date,
-        protected: stage?.kind === "travel" || stage?.kind === "rest" };
-    })} current={Math.max(1, dayIndex + 1)}
-    stops={trip.activities.map(activity => ({ id: activity.id, day: dates.indexOf(activity.day) + 1,
-      name: activity.place.name, category: activity.place.category, locked: activity.locked }))}
-    editable={timelineEditable} busy={busy} revision={trip.revision} onApply={change => {
-      if (change.kind === "remove") return updateActivity("DELETE", "/" + change.stop.id, {}, "Activity removed", () => setSelected(null));
-      const chosenDay = dates[change.day - 1];
-      if (change.kind === "move") return updateActivity("POST", "/" + change.stop.id + "/move", {
-        day: chosenDay, position: trip.activities.filter(activity => activity.day === chosenDay).length,
-      }, "Activity moved", () => selectStop(change.stop.id, chosenDay));
-      return updateActivity("POST", "", { day: chosenDay, duration_minutes: change.category === "Food" ? 45 : 60,
-        place: { name: change.name, category: change.category, latitude: null, longitude: null } }, "Activity added", () => selectDay(chosenDay));
-    }}>
+  const assistantTools =
     <div className="tp-assistant-tools">
       <PlanningWorkspace
         trip={trip} day={day} editable={editable} busy={busy} onPreview={previewOnTrip}
@@ -746,8 +775,28 @@ export default function Studio() {
         <StarterWorkspace trip={trip} catalog={catalog} onTrip={sync} onRevision={revision => sync({ ...trip, revision })}
           busy={busy} onVisit={(place, date) => { if (window.matchMedia("(min-width: 1180px)").matches) showSuggestion(place, date); }} />
       </details>}
-    </div>
-  </ItineraryChat>;
+    </div>;
+
+  const localChat = <ItineraryChat days={dates.map(date => {
+      const stage = trip.stages.find(item => date >= item.start_date && date <= item.end_date);
+      return { name: stage?.destination ?? trip.destinations[0] ?? trip.name, date,
+        protected: stage?.kind === "travel" || stage?.kind === "rest" };
+    })} current={Math.max(1, dayIndex + 1)}
+    stops={trip.activities.map(activity => ({ id: activity.id, day: dates.indexOf(activity.day) + 1,
+      name: activity.place.name, category: activity.place.category, locked: activity.locked }))}
+    editable={timelineEditable} busy={busy} revision={trip.revision} onApply={change => {
+      if (change.kind === "remove") return updateActivity("DELETE", "/" + change.stop.id, {}, "Activity removed", () => setSelected(null));
+      const chosenDay = dates[change.day - 1];
+      if (change.kind === "move") return updateActivity("POST", "/" + change.stop.id + "/move", {
+        day: chosenDay, position: trip.activities.filter(activity => activity.day === chosenDay).length,
+      }, "Activity moved", () => selectStop(change.stop.id, chosenDay));
+      return updateActivity("POST", "", { day: chosenDay, duration_minutes: change.category === "Food" ? 45 : 60,
+        place: { name: change.name, category: change.category, latitude: null, longitude: null } }, "Activity added", () => selectDay(chosenDay));
+    }}>{assistantTools}</ItineraryChat>;
+
+  const assistant = !preview && <TripAssistant trip={trip} editable={timelineEditable} busy={busy} currentDay={Math.max(1, dayIndex + 1)}
+    onTrip={(value, message) => { sync(value); setNotice(message); }} onAvailability={setAiReady} autoPlan={autoPlan} onAutoPlanned={clearAutoPlan} fallback={localChat}>{assistantTools}</TripAssistant>;
+
 
   const itineraryHead = <div className="tp-tabs" role="group" aria-label="Itinerary panel">
     {([["itinerary", "Itinerary"], ["ideas", "Ideas"], ["bookings", "Bookings"]] as const).map(([value, label]) =>
@@ -811,25 +860,29 @@ export default function Studio() {
     {activities.length ? <ol className="timeline tp-timeline">
       {activities.map((activity, index) => {
         const Icon = icons[activity.place.category];
-        const photo = activity.place.source === "sample" && placePhoto(activity.place.name);
         const active = selected === activity.id;
         const transit = legs[index - 1]?.estimate;
+        const rough = index > 0 && !transit ? walkEstimate(activities[index - 1].place, activity.place) : null;
         const hours = facts?.hours.find(item => item.activity_id === activity.id);
         return <li key={activity.id} data-active={active}
           onDragOver={event => { if (canEdit && dragId.current) event.preventDefault(); }}
           onDrop={event => { if (canEdit) drop(event, day, activity.position); }}>
           {index > 0 && <div className="studio-transit tp-leg"><Footprints size={14} aria-hidden="true" />
-            <span>{transit ? <>{transit.minutes} min · {transit.status === "stale" ? "Stale estimate" : "Estimated from previous stop"}<small>{transit.source}</small></> : "Travel time unknown"}</span>
+            <span>{transit ? <>{transit.minutes} min · {transit.status === "stale" ? "Stale estimate" : "Estimated from previous stop"}<small>{transit.source}</small></> :
+              rough ? <>About {rough.minutes} min walk · {distanceLabel(rough.meters)}<small title="Straight-line distance with a detour allowance">estimate</small></> : "Travel time unknown"}</span>
           </div>}
           <div className="activity-row tp-stop">
             <span className="activity-number tp-stop-index" aria-hidden="true">{activity.position + 1}</span>
             <div className="tp-stop-card">
               <button type="button" className="activity-select" aria-expanded={active}
                 onClick={() => selectStop(active ? null : activity.id)}>
-                {photo ? <Image className="stop-thumb" src={photo.src} alt="" width={64} height={64} /> : <span className="category-icon" data-category={activity.place.category}><Icon size={22} /></span>}
+                <StopPhoto activity={activity} icon={<Icon size={22} />} />
                 <span className="activity-label"><strong>{activity.place.name}</strong>
-                  <small>{activity.place.category} <span>·</span> Suggested visit: {activity.duration_minutes} min</small>
+                  <small>{activity.place.category} <span>·</span> Suggested visit: {durationLabel(activity.duration_minutes)}</small>
+                  {hours?.status === "estimated" && <small className="tp-stop-hours">{hours.opens_at === null ? "Closed (estimate)" :
+                    `Open ${hours.opens_at.slice(0, 5)}–${hours.closes_at?.slice(0, 5)} (estimate)`}</small>}
                   <small className="activity-time">{activity.start_time?.slice(0, 5) || "Any time"} {activity.locked && <LockKeyhole size={12} aria-label="Locked start" />}</small>
+                  <StopPhotoCredit activity={activity} />
                 </span>
                 <MoreHorizontal size={18} className="row-chevron" aria-hidden="true" />
               </button>
@@ -847,7 +900,7 @@ export default function Studio() {
             {activity.notes && <p>{activity.notes}</p>}
             {!preview && !timelinePreview && activity.start_time && !trip.activity_starts[activity.id] &&
               <p>Check local start time before traveling.</p>}
-            <small>{activity.place.source === "sample" ? "Sample place" : "Manual entry"}{activity.place.hours_status === "estimated" ? " · Estimated hours" :
+            <small>{activity.place.source === "sample" ? "Sample place" : activity.place.provider_place_id ? "Place from Google Maps" : "Manual entry"}{activity.place.hours_status === "estimated" ? " · Estimated hours" :
               activity.place.hours_status === "stale" ? " · Hours estimate is stale" : " · Opening hours unknown"}</small>
             {hours?.status === "estimated" && <small>{hours.opens_at === null ? "Estimated closed" :
               `Estimated opening ${hours.opens_at.slice(0, 5)}–${hours.closes_at?.slice(0, 5)}`} · {hours.source}</small>}
@@ -877,8 +930,15 @@ export default function Studio() {
         </li>;
       })}
     </ol> : <div className="empty-day"><CalendarDays size={24} /><strong>No activities planned</strong><span>{editable ? "Add a place to get this day started." : "This day is open."}</span></div>}
-    {timelineEditable && activities.length > 0 && <button type="button" className="tp-add-row" onClick={() => open("activity")} disabled={busy}>
-      <span><Plus size={16} aria-hidden="true" /></span>Add a place to {dateLabel(day, { weekday: "long" })}</button>}
+    {timelineEditable && <div className="tp-add-actions" role="group" aria-label={`Add to ${dateLabel(day, { weekday: "long" })}`}>
+      <button type="button" onClick={() => { setShowOverview(false); setPanelTab("ideas"); }} disabled={busy}><Plus size={15} aria-hidden="true" /> Places</button>
+      <Link href={"/trips/" + trip.id + "/commitments"}><Plus size={15} aria-hidden="true" /> Transportation</Link>
+      <button type="button" onClick={() => open("activity")} disabled={busy}><Plus size={15} aria-hidden="true" /> Custom activity</button>
+    </div>}
+    {timelineEditable && aiReady && <button type="button" className="tp-stay-row" disabled={busy} onClick={() => askAssistant(
+      `Suggest 3 well-rated places to stay near my day ${Math.max(1, dayIndex + 1)} stops${stage ? " in " + stage.destination : ""}, with a short reason for each`)}>
+      <span><BedDouble size={18} aria-hidden="true" /></span><span><strong>Find a place to stay{stage ? " in " + stage.destination : ""}</strong>
+        <small>The AI assistant suggests hotels near this day’s stops, with links to check prices</small></span><ChevronRight size={16} aria-hidden="true" /></button>}
     <div className="timeline-note"><CircleHelp size={16} /><span>{preview ? "Opening hours and travel times are unknown." : "Review hours and travel estimates in Schedule check."}{trip.sample && " Sample times are illustrative."}</span></div>
     {photoCity && <small className="tp-credit"><PhotoCredit city={photoCity} /></small>}
   </section>;

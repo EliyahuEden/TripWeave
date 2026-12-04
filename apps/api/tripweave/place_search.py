@@ -1,0 +1,304 @@
+"""Search real places (sights, food, stays) for a trip through Google Places API (New).
+
+Results are read-only suggestions: nothing here writes to a trip. Photos are fetched through
+`photo_url`, so the browser never sees the API key. Results are cached in memory for a few
+minutes only; Google's terms allow keeping place ids, not the rest of the content.
+"""
+
+import os
+import re
+from collections import OrderedDict
+from threading import Lock
+from time import monotonic
+from typing import Literal, Protocol
+from urllib.parse import quote, urlencode
+from urllib.request import Request
+
+from pydantic import BaseModel, Field
+
+from .provider_http import ProviderUnavailable, post_json, read_json
+
+SOURCE = "google-maps-platform"
+SEARCH_COST = "TRIPWEAVE_PLACE_SEARCH_MAX_MICROS"
+PHOTO_COST = "TRIPWEAVE_PLACE_PHOTO_MAX_MICROS"
+CACHE_SECONDS = 600
+CACHE_SIZE = 256
+TIMEOUT = 4.0
+
+Kind = Literal["attraction", "museum", "park", "restaurant", "cafe", "nightlife", "shopping", "hotel"]
+# Google place types (Table A) used to narrow a text search for each kind.
+INCLUDED_TYPE: dict[str, str] = {
+    "attraction": "tourist_attraction", "museum": "museum", "park": "park", "restaurant": "restaurant",
+    "cafe": "cafe", "nightlife": "bar", "shopping": "shopping_mall", "hotel": "lodging",
+}
+FOOD_TYPES = {"restaurant", "cafe", "bakery", "bar", "meal_takeaway", "coffee_shop", "food_court"}
+PRICE_LEVELS = {"PRICE_LEVEL_FREE": 0, "PRICE_LEVEL_INEXPENSIVE": 1, "PRICE_LEVEL_MODERATE": 2,
+                "PRICE_LEVEL_EXPENSIVE": 3, "PRICE_LEVEL_VERY_EXPENSIVE": 4}
+FIELDS = ",".join("places." + field for field in (
+    "id", "displayName", "location", "formattedAddress", "primaryType", "types", "rating", "userRatingCount",
+    "priceLevel", "editorialSummary", "currentOpeningHours.openNow", "regularOpeningHours.weekdayDescriptions",
+    "photos.name", "photos.authorAttributions", "googleMapsUri", "websiteUri",
+))
+PLACE_ID = re.compile(r"[A-Za-z0-9_-]{1,300}")
+PHOTO_NAME = re.compile(r"places/[A-Za-z0-9_-]{1,300}/photos/[A-Za-z0-9_-]{1,800}")
+
+
+class Point(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+
+class PlaceSearch(BaseModel):
+    query: str = Field(min_length=2, max_length=120)
+    kind: Kind | None = None
+    near: Point | None = None
+    radius_meters: int = Field(default=5000, ge=200, le=50000)
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class PhotoCredit(BaseModel):
+    name: str
+    url: str | None = None
+
+
+class PlacePhoto(BaseModel):
+    name: str
+    credits: list[PhotoCredit]
+
+
+class PlaceCandidate(BaseModel):
+    provider_id: str
+    name: str
+    kind: str
+    latitude: float
+    longitude: float
+    address: str | None = None
+    rating: float | None = None
+    rating_count: int | None = None
+    price_level: int | None = None
+    summary: str | None = None
+    open_now: bool | None = None
+    hours: list[str] = []
+    photo: PlacePhoto | None = None
+    maps_url: str | None = None
+    website: str | None = None
+
+
+class SearchResult(BaseModel):
+    available: bool
+    source: str | None = None
+    places: list[PlaceCandidate] = []
+    message: str | None = None
+
+
+class PlacesProvider(Protocol):
+    name: str
+
+    def search(self, query: str, kind: str | None, center: Point | None, radius: int, limit: int,
+               timeout: float) -> list[PlaceCandidate]: ...
+
+    def photo_url(self, photo_name: str, max_width: int, timeout: float) -> str: ...
+
+    def place_photo(self, place_id: str, timeout: float) -> "PlacePhoto | None": ...
+
+
+def _text(value: object) -> str | None:
+    if isinstance(value, dict):
+        value = value.get("text")
+    return value.strip()[:600] if isinstance(value, str) and value.strip() else None
+
+
+def _https(value: object) -> str | None:
+    return value if isinstance(value, str) and value.startswith("https://") and len(value) <= 2000 else None
+
+
+def _kind(item: dict, requested: str | None) -> str:
+    if requested:
+        return requested
+    types = {item.get("primaryType"), *(item.get("types") or [])}
+    for kind, google in INCLUDED_TYPE.items():
+        if google in types:
+            return kind
+    return "restaurant" if types & FOOD_TYPES else "attraction"
+
+
+def parse_place(item: object, requested: str | None = None) -> PlaceCandidate | None:
+    """One Places API result, or None when it lacks an id, a name or a valid location."""
+    if not isinstance(item, dict):
+        return None
+    try:
+        provider_id = item["id"]
+        name = _text(item["displayName"])
+        latitude = float(item["location"]["latitude"])
+        longitude = float(item["location"]["longitude"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if (not isinstance(provider_id, str) or not PLACE_ID.fullmatch(provider_id) or not name
+            or not (-90 <= latitude <= 90 and -180 <= longitude <= 180)):
+        return None
+    rating = item.get("rating")
+    count = item.get("userRatingCount")
+    photo = None
+    for raw in item.get("photos") or []:
+        if isinstance(raw, dict) and isinstance(raw.get("name"), str) and PHOTO_NAME.fullmatch(raw["name"]):
+            credits = [PhotoCredit(name=author, url=_https(credit.get("uri")))
+                       for credit in raw.get("authorAttributions") or []
+                       if isinstance(credit, dict) and (author := _text(credit.get("displayName")))]
+            photo = PlacePhoto(name=raw["name"], credits=credits)
+            break
+    hours = item.get("regularOpeningHours") or {}
+    current = item.get("currentOpeningHours") or {}
+    descriptions = hours.get("weekdayDescriptions") if isinstance(hours, dict) else None
+    return PlaceCandidate(
+        provider_id=provider_id, name=name[:120], kind=_kind(item, requested), latitude=latitude, longitude=longitude,
+        address=_text(item.get("formattedAddress")),
+        rating=float(rating) if type(rating) in (int, float) and 0 <= rating <= 5 else None,
+        rating_count=count if type(count) is int and count >= 0 else None,
+        price_level=PRICE_LEVELS.get(item.get("priceLevel")),
+        summary=_text(item.get("editorialSummary")),
+        open_now=current.get("openNow") if isinstance(current, dict) and type(current.get("openNow")) is bool else None,
+        hours=[line[:120] for line in descriptions if isinstance(line, str)][:7] if isinstance(descriptions, list) else [],
+        photo=photo, maps_url=_https(item.get("googleMapsUri")), website=_https(item.get("websiteUri")),
+    )
+
+
+class GooglePlacesProvider:
+    name = SOURCE
+
+    def __init__(self, key: str):
+        self._key = key
+
+    def search(self, query: str, kind: str | None, center: Point | None, radius: int, limit: int,
+               timeout: float) -> list[PlaceCandidate]:
+        body: dict = {"textQuery": query, "languageCode": "en", "pageSize": limit}
+        if kind:
+            body["includedType"] = INCLUDED_TYPE[kind]
+        if center:
+            body["locationBias"] = {"circle": {"center": center.model_dump(), "radius": float(radius)}}
+        reply = post_json("https://places.googleapis.com/v1/places:searchText", body,
+                          {"X-Goog-Api-Key": self._key, "X-Goog-FieldMask": FIELDS}, timeout)
+        if not isinstance(reply, dict) or not isinstance(reply.get("places", []), list):
+            raise ProviderUnavailable()
+        places, seen = [], set()
+        for item in reply.get("places", []):
+            place = parse_place(item, kind)
+            if place and place.provider_id not in seen:
+                seen.add(place.provider_id)
+                places.append(place)
+        return places[:limit]
+
+    def photo_url(self, photo_name: str, max_width: int, timeout: float) -> str:
+        if not PHOTO_NAME.fullmatch(photo_name):
+            raise ProviderUnavailable()
+        query = urlencode({"maxWidthPx": max_width, "skipHttpRedirect": "true"})
+        request = Request(f"https://places.googleapis.com/v1/{quote(photo_name)}/media?{query}",
+                          headers={"X-Goog-Api-Key": self._key})
+        reply = read_json(request, timeout)
+        url = _https(reply.get("photoUri")) if isinstance(reply, dict) else None
+        if url is None:
+            raise ProviderUnavailable()
+        return url
+
+    def place_photo(self, place_id: str, timeout: float) -> PlacePhoto | None:
+        """The first photo (and its required credit) of one saved place, from Place Details."""
+        if not PLACE_ID.fullmatch(place_id):
+            raise ProviderUnavailable()
+        request = Request(f"https://places.googleapis.com/v1/places/{place_id}",
+                          headers={"X-Goog-Api-Key": self._key, "X-Goog-FieldMask": "id,photos"})
+        reply = read_json(request, timeout)
+        if not isinstance(reply, dict):
+            raise ProviderUnavailable()
+        return _first_photo(reply)
+
+
+def _first_photo(item: object) -> PlacePhoto | None:
+    place = parse_place(item | {"displayName": {"text": "photo"}, "location": {"latitude": 0, "longitude": 0}}
+                        if isinstance(item, dict) else None)
+    return place.photo if place else None
+
+
+class _Cache:
+    def __init__(self):
+        self._items: OrderedDict[tuple, tuple[float, object]] = OrderedDict()
+        self._lock = Lock()
+
+    def get(self, key: tuple):
+        with self._lock:
+            hit = self._items.get(key)
+            if hit is None or hit[0] < monotonic():
+                self._items.pop(key, None)
+                return None
+            self._items.move_to_end(key)
+            return hit[1]
+
+    def put(self, key: tuple, value: object):
+        with self._lock:
+            self._items[key] = (monotonic() + CACHE_SECONDS, value)
+            self._items.move_to_end(key)
+            while len(self._items) > CACHE_SIZE:
+                self._items.popitem(last=False)
+
+    def clear(self):
+        with self._lock:
+            self._items.clear()
+
+
+cache = _Cache()
+
+
+def _budget_ready() -> bool:
+    from . import provider_budget
+    try:
+        return all(provider_budget.configured_micros(key) > 0
+                   for key in (SEARCH_COST, PHOTO_COST, "TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS"))
+    except ProviderUnavailable:
+        return False
+
+
+def configured() -> PlacesProvider | None:
+    """Google Places when its key and cost limits are set; otherwise None (search reports it is off)."""
+    key = os.getenv("TRIPWEAVE_GOOGLE_MAPS_KEY")
+    if key and os.getenv("TRIPWEAVE_PLACES_PROVIDER", "google") == "google" and _budget_ready():
+        return GooglePlacesProvider(key)
+    return None
+
+
+def search(provider: PlacesProvider, request: PlaceSearch, center: Point | None, charge) -> list[PlaceCandidate]:
+    """Run one search. `charge(cost_key)` reserves budget and raises ProviderUnavailable when spent."""
+    near = request.near or center
+    key = ("search", provider.name, request.query.casefold().strip(), request.kind,
+           (round(near.latitude, 3), round(near.longitude, 3)) if near else None, request.radius_meters, request.limit)
+    hit = cache.get(key)
+    if hit is not None:
+        return hit
+    charge(SEARCH_COST)
+    places = provider.search(request.query.strip(), request.kind, near, request.radius_meters, request.limit, TIMEOUT)
+    cache.put(key, places)
+    return places
+
+
+def place_photo(provider: PlacesProvider, place_id: str, charge) -> PlacePhoto | None:
+    """Photo name and credit for a place saved in a trip. Details are charged at the search rate, which is higher."""
+    key = ("place-photo", provider.name, place_id)
+    hit = cache.get(key)
+    if hit is not None:
+        return hit or None
+    if not PLACE_ID.fullmatch(place_id):
+        raise ProviderUnavailable()
+    charge(SEARCH_COST)
+    found = provider.place_photo(place_id, TIMEOUT)
+    cache.put(key, found or False)
+    return found
+
+
+def photo(provider: PlacesProvider, photo_name: str, max_width: int, charge) -> str:
+    key = ("photo", provider.name, photo_name, max_width)
+    hit = cache.get(key)
+    if hit is not None:
+        return hit
+    if not PHOTO_NAME.fullmatch(photo_name):
+        raise ProviderUnavailable()
+    charge(PHOTO_COST)
+    url = provider.photo_url(photo_name, max_width, TIMEOUT)
+    cache.put(key, url)
+    return url

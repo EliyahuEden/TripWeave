@@ -36,6 +36,9 @@ export type TripSummary = TripInput & {
   sample: boolean;
   archived: boolean;
   role: "owner" | "editor" | "viewer";
+  /** Only in the My trips list. */
+  place_count?: number;
+  updated_at?: string | null;
   daily_limit_minutes: number | null;
   preferred_daily_minutes: number | null;
 };
@@ -49,6 +52,7 @@ export type PlaceInput = {
 
 export type Place = PlaceInput & {
   source: "sample" | "manual";
+  provider_place_id?: string;
   hours_status: "unknown" | "estimated" | "stale";
   recorded_at: string | null;
 };

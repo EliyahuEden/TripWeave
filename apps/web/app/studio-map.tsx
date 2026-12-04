@@ -99,7 +99,7 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
     </div>
     <CoordinateMap key={overview ? "overview" : day} activities={visible} previewIds={previewIds} dayColors={dayColors}
       referenceIds={extra.filter(place => place.article_id).map(place => "preview-" + place.id)} selected={selected}
-      onSelect={onSelect} route={activeRoute?.coordinates} />
+      onSelect={onSelect} route={activeRoute?.coordinates} path={!overview} />
     <div className="tp-map-dock">
     {readyForRoute && <details className="studio-map-legs" open={activeRoute ? true : undefined}>
       <summary>Walking route preview</summary>

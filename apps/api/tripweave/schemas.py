@@ -146,8 +146,15 @@ class TripSummary(BaseModel):
     preferred_daily_minutes: int | None = None
 
 
+class TripCard(TripSummary):
+    """A trip in the My trips list, with how full it is and when it last changed."""
+    place_count: int = 0
+    updated_at: str | None = None
+
+
 class PlaceView(PlaceInput):
     source: Literal["sample", "manual"]
+    provider_place_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     hours_status: Literal["unknown", "estimated", "stale"] = "unknown"
     recorded_at: str | None = None
 

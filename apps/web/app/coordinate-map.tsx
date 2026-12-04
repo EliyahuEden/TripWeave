@@ -7,9 +7,9 @@ import { StreetMap } from "./street-map";
 import type { Activity } from "./types";
 
 type Props = { activities: Activity[]; selected: string | null; onSelect: (id: string) => void; previewIds?: string[]; referenceIds?: string[]; route?: [number, number][];
-  dayColors?: Record<string, string> };
+  dayColors?: Record<string, string>; path?: boolean };
 
-export function CoordinateMap({ activities, selected, onSelect, previewIds = [], referenceIds = [], route, dayColors }: Props) {
+export function CoordinateMap({ activities, selected, onSelect, previewIds = [], referenceIds = [], route, dayColors, path }: Props) {
   const heading = useId();
   const canvasRef = useRef<HTMLDivElement>(null);
   const selectedPin = useRef<HTMLButtonElement>(null);
@@ -110,7 +110,7 @@ export function CoordinateMap({ activities, selected, onSelect, previewIds = [],
       }}><Layers size={17} aria-hidden="true" /></button>}
     </div>
     {streetUnavailable && <p className="studio-map-message" role="status">Street map unavailable. Showing the local map.</p>}
-    {showStreet && points.length > 0 ? <StreetMap activities={activities} selected={selected} previewIds={previewIds} route={route} dayColors={dayColors} onSelect={onSelect} onUnavailable={() => {
+    {showStreet && points.length > 0 ? <StreetMap activities={activities} selected={selected} previewIds={previewIds} route={route} dayColors={dayColors} path={path} onSelect={onSelect} onUnavailable={() => {
       setStreet(false); setStreetUnavailable(true);
     }} /> : <div className="map-canvas" ref={canvasRef} onPointerDown={startDrag} onPointerMove={moveDrag}
       onLostPointerCapture={() => { drag.current = null; }}>

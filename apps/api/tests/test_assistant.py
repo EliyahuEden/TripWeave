@@ -1,0 +1,275 @@
+import json
+import os
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+
+from tripweave import assistant, place_search
+from tripweave.main import create_app
+from tripweave.provider_http import ProviderUnavailable
+
+from test_place_search import FakeProvider
+
+
+def call(name, args, call_id=None):
+    return {"type": "function_call", "name": name, "arguments": json.dumps(args), "call_id": call_id or f"c-{name}"}
+
+
+def reply(text="Done.", sections=(), suggestions=("Make day 2 more relaxed",)):
+    return call("reply", {"text": text, "sections": list(sections), "suggestions": list(suggestions)})
+
+
+def add(ref, day=1, start="12:30", activity_id=None, action="add", position=None):
+    return {"action": action, "day": day, "place_ref": ref, "activity_id": activity_id, "position": position,
+            "start_time": start, "duration_minutes": None, "notes": None}
+
+
+class FakeModel:
+    name = "fake-model"
+
+    def __init__(self, *rounds):
+        self.rounds = list(rounds)
+        self.seen = []
+
+    def respond(self, instructions, items, tools, force_reply, timeout):
+        self.seen.append([dict(item) for item in items])
+        if not self.rounds:
+            return [reply("Out of script.")], assistant.Usage()
+        return self.rounds.pop(0), assistant.Usage(input_tokens=100, output_tokens=20)
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    url = os.getenv("TRIPWEAVE_TEST_DATABASE_URL", f"sqlite:///{(tmp_path / 'assistant.sqlite3').as_posix()}")
+    monkeypatch.setenv("DATABASE_URL", url)
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    if os.getenv("TRIPWEAVE_TEST_DATABASE_URL"):
+        command.downgrade(config, "base")
+    command.upgrade(config, "head")
+    monkeypatch.setenv("TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS", "5000000")
+    monkeypatch.setenv(assistant.CALL_COST, "20000")
+    monkeypatch.setenv(place_search.SEARCH_COST, "32000")
+    monkeypatch.setenv(place_search.PHOTO_COST, "7000")
+    place_search.cache.clear()
+    return create_app(url, embedded_planner=False)
+
+
+def use(monkeypatch, model, places=None):
+    monkeypatch.setattr(assistant, "configured", lambda: model)
+    monkeypatch.setattr(place_search, "configured", lambda: places)
+
+
+def start_trip(client):
+    assert client.post("/api/v1/auth/guest").status_code == 201
+    trip = client.post("/api/v1/trips", json=dict(name="Lisbon long weekend", destinations=["Lisbon"],
+                                                   start_date="2027-05-10", end_date="2027-05-12", timezone="Europe/Lisbon"))
+    assert trip.status_code == 201, trip.text
+    return trip.json()
+
+
+def ask(client, trip_id, text):
+    response = client.post(f"/api/v1/trips/{trip_id}/assistant/messages", json={"text": text})
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    return [json.loads(line) for line in response.text.splitlines() if line]
+
+
+def test_assistant_searches_adds_a_real_place_and_the_edit_can_be_undone(app, monkeypatch):
+    model = FakeModel(
+        [call("get_itinerary", {})],
+        [call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+        [call("update_itinerary", {"operations": [add("P1")]})],
+        [reply("Lunch is sorted.", [{"title": "Day 1 · Lunch", "body": "Seafood by the river.", "place_refs": ["P1", "P99"]}])],
+    )
+    use(monkeypatch, model, FakeProvider())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        events = ask(client, trip["id"], "Find me a seafood lunch on day 1")
+        steps = [event["label"] for event in events if event["type"] == "step"]
+        assert steps == ["Understanding your request", "Reading your itinerary", "Searching restaurants: seafood",
+                         "Updating your itinerary"]
+        assert [event["type"] for event in events][0] == "user"
+        assert any(event["type"] == "itinerary" and event["changes"] == ["Added Time Out Market to day 1"] for event in events)
+        message = events[-1]["message"]
+        assert events[-1]["type"] == "message" and message["state"] == "applied"
+        content = message["content"]
+        assert content["text"] == "Lunch is sorted." and content["changes"] == ["Added Time Out Market to day 1"]
+        assert content["sections"][0]["place_refs"] == ["P1"]  # unknown refs are dropped
+        assert content["places"]["P1"]["rating"] == 4.5 and content["places"]["P1"]["photo"]["name"]
+        assert content["generated_by"] == "fake-model" and "usage" not in content
+
+        # The model saw the itinerary and search results as tool output.
+        outputs = [item for item in model.seen[-1] if item.get("type") == "function_call_output"]
+        assert json.loads(outputs[0]["output"])["trip"]["days"] == 3
+        assert json.loads(outputs[1]["output"])["places"][0]["ref"] == "P1"
+
+        saved = client.get(f"/api/v1/trips/{trip['id']}").json()
+        [stop] = saved["activities"]
+        assert stop["place"]["name"] == "Time Out Market" and stop["place"]["provider_place_id"] == "abc123"
+        assert stop["start_time"] == "12:30:00" and stop["duration_minutes"] == 75
+
+        state = client.get(f"/api/v1/trips/{trip['id']}/assistant").json()
+        assert state["available"] and state["live_places"]
+        assert [m["role"] for m in state["messages"]] == ["user", "assistant"]
+
+        undo = client.post(f"/api/v1/trips/{trip['id']}/assistant/messages/{message['id']}/undo",
+                           json={"revision": saved["revision"]})
+        assert undo.status_code == 200, undo.text
+        assert undo.json()["activities"] == []
+        again = client.post(f"/api/v1/trips/{trip['id']}/assistant/messages/{message['id']}/undo",
+                            json={"revision": undo.json()["revision"]})
+        assert again.status_code == 409
+        assert client.get(f"/api/v1/trips/{trip['id']}/assistant").json()["messages"][-1]["state"] == "undone"
+
+
+def test_later_turns_reuse_places_found_earlier_and_keep_older_edits(app, monkeypatch):
+    places = FakeProvider()
+    use(monkeypatch, FakeModel(
+        [call("search_places", {"query": "seafood", "kind": "restaurant", "destination": "Lisbon"})],
+        [reply("Here are a few.", [{"title": "Seafood", "body": "Good picks.", "place_refs": ["P1"]}])],
+        [call("update_itinerary", {"operations": [add("P1", day=2, start="19:30")]})],
+        [reply("Added for dinner.")],
+    ), places)
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        first = ask(client, trip["id"], "Seafood places?")[-1]["message"]
+        assert first["state"] is None and first["content"]["places"]["P1"]["name"] == "Time Out Market"
+        second = ask(client, trip["id"], "Add that one for dinner on day 2")[-1]["message"]
+        assert second["state"] == "applied" and len(places.calls) == 1
+        stops = client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]
+        assert [(s["day"], s["start_time"]) for s in stops] == [("2027-05-11", "19:30:00")]
+
+        kept = client.post(f"/api/v1/trips/{trip['id']}/assistant/messages/{second['id']}/keep")
+        assert kept.status_code == 200 and kept.json()["state"] == "kept"
+        revision = client.get(f"/api/v1/trips/{trip['id']}").json()["revision"]
+        assert client.post(f"/api/v1/trips/{trip['id']}/assistant/messages/{second['id']}/undo",
+                           json={"revision": revision}).status_code == 409
+
+
+def test_bad_or_locked_edits_are_refused_and_reported_to_the_model(app, monkeypatch):
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        locked = client.post(f"/api/v1/trips/{trip['id']}/activities", json={
+            "revision": trip["revision"], "day": "2027-05-10", "place": {"name": "Family lunch", "category": "Food"},
+            "duration_minutes": 90, "start_time": "13:00", "locked": True})
+        assert locked.status_code == 201, locked.text
+        activity_id = locked.json()["activities"][0]["id"]
+        model = FakeModel(
+            [call("update_itinerary", {"operations": [add("P7")]}, "a"),
+             call("update_itinerary", {"operations": [add(None, action="remove", activity_id=activity_id, start=None)]}, "b"),
+             call("update_itinerary", {"operations": [add(None, action="clear_day", day=9, start=None)]}, "c")],
+            [reply("I left your plans as they are.")],
+        )
+        use(monkeypatch, model)
+        message = ask(client, trip["id"], "Clear day 1")[-1]["message"]
+        errors = [json.loads(item["output"])["error"] for item in model.seen[-1] if item.get("type") == "function_call_output"]
+        assert "Unknown place_ref" in errors[0] and "locked" in errors[1] and "between 1 and 3" in errors[2]
+        assert message["state"] is None and message["content"]["changes"] == []
+        assert [a["place"]["name"] for a in client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]] == ["Family lunch"]
+
+
+def test_sample_places_stand_in_when_live_search_is_off(app, monkeypatch):
+    model = FakeModel([call("search_places", {"query": "panda", "kind": None, "destination": None})], [reply()])
+    use(monkeypatch, model, None)
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = client.post("/api/v1/trips", json=dict(name="Chengdu", destinations=["Chengdu"], start_date="2027-04-12",
+                                                       end_date="2027-04-13", timezone="Asia/Shanghai")).json()
+        message = ask(client, trip["id"], "Pandas?")[-1]["message"]
+        result = json.loads([i for i in model.seen[-1] if i.get("type") == "function_call_output"][0]["output"])
+        assert result["live_search"] is False and result["places"][0]["name"] == "Chengdu Panda Base"
+        assert message["content"]["sample_places_only"] is True
+
+
+def test_assistant_access_setup_and_provider_failure(app, monkeypatch):
+    use(monkeypatch, None)
+    with TestClient(app) as client, TestClient(app) as outsider:
+        trip = start_trip(client)
+        path = f"/api/v1/trips/{trip['id']}/assistant"
+        assert client.get(path).json() == {"available": False, "live_places": False, "messages": []}
+        assert client.post(path + "/messages", json={"text": "Plan day 1"}).status_code == 503
+        assert outsider.post("/api/v1/auth/guest").status_code == 201
+        assert outsider.get(path).status_code == 404
+
+        class Broken(FakeModel):
+            def respond(self, *args):
+                raise ProviderUnavailable()
+
+        use(monkeypatch, Broken())
+        events = ask(client, trip["id"], "Plan day 1")
+        assert events[-1] == {"type": "error", "message": "The assistant is unavailable right now. Try again in a moment."}
+        assert client.post(path + "/messages", json={"text": ""}).status_code == 422
+
+
+def test_openai_request_shape_and_configuration(monkeypatch):
+    sent = {}
+
+    def respond(url, body, headers, timeout, *, limit):
+        sent.update(url=url, body=body, headers=headers, limit=limit)
+        return {"status": "completed", "output": [reply()], "usage": {"input_tokens": 9, "output_tokens": 3}}
+
+    monkeypatch.setattr(assistant, "post_json", respond)
+    output, usage = assistant.OpenAIChat("gpt-test", "secret", "low").respond("rules", [{"role": "user", "content": "hi"}],
+                                                                             assistant.TOOLS, True, 30)
+    assert sent["url"] == "https://api.openai.com/v1/responses" and sent["headers"]["Authorization"] == "Bearer secret"
+    assert sent["body"]["store"] is False and sent["body"]["tool_choice"] == {"type": "function", "name": "reply"}
+    assert sent["body"]["reasoning"] == {"effort": "low"} and sent["limit"] == assistant.MAX_REPLY_BYTES
+    assert output[0]["name"] == "reply" and (usage.input_tokens, usage.output_tokens) == (9, 3)
+
+    monkeypatch.setattr(assistant, "post_json", lambda *a, **k: {"status": "failed", "output": []})
+    with pytest.raises(ProviderUnavailable):
+        assistant.OpenAIChat("gpt-test", "secret", None).respond("rules", [], assistant.TOOLS, False, 30)
+
+    for key in ("TRIPWEAVE_LLM_PROVIDER", "TRIPWEAVE_OPENAI_MODEL", "OPENAI_API_KEY", assistant.CALL_COST,
+                "TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS", "TRIPWEAVE_OPENAI_REASONING_EFFORT"):
+        monkeypatch.delenv(key, raising=False)
+    assert assistant.configured() is None
+    monkeypatch.setenv("TRIPWEAVE_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("TRIPWEAVE_OPENAI_MODEL", "gpt-test")
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    assert assistant.configured() is None  # no cost limit yet
+    monkeypatch.setenv(assistant.CALL_COST, "20000")
+    monkeypatch.setenv("TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS", "5000000")
+    assert isinstance(assistant.configured(), assistant.OpenAIChat)
+
+
+def test_a_found_place_can_be_added_to_a_day_without_a_model_call(app, monkeypatch):
+    model = FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+                      [reply("Try these.", [{"title": "Seafood", "body": "Picks.", "place_refs": ["P1"]}])])
+    use(monkeypatch, model, FakeProvider())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Seafood?")
+        calls = len(model.seen)
+        path = f"/api/v1/trips/{trip['id']}/assistant/places/p1/add"
+        added = client.post(path, json={"revision": trip["revision"], "day": "2027-05-12"})
+        assert added.status_code == 200, added.text
+        [stop] = added.json()["activities"]
+        assert stop["day"] == "2027-05-12" and stop["place"]["provider_place_id"] == "abc123"
+        assert len(model.seen) == calls
+        assert client.post(path, json={"revision": trip["revision"], "day": "2027-05-12"}).status_code == 409
+        assert client.post(f"/api/v1/trips/{trip['id']}/assistant/places/p9/add",
+                           json={"revision": added.json()["revision"], "day": "2027-05-12"}).status_code == 404
+
+
+def test_capabilities_tell_the_plan_page_whether_ai_planning_is_on(app, monkeypatch):
+    with TestClient(app) as client:
+        use(monkeypatch, None)
+        assert client.get("/api/v1/assistant/capabilities").json() == {"available": False, "live_places": False}
+        use(monkeypatch, FakeModel(), FakeProvider())
+        assert client.get("/api/v1/assistant/capabilities").json() == {"available": True, "live_places": True}
+
+
+def test_trip_list_counts_places_and_reports_when_it_changed(app, monkeypatch):
+    use(monkeypatch, FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+                               [call("update_itinerary", {"operations": [add("P1"), add("P1", day=2)]})], [reply()]), FakeProvider())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        [card] = client.get("/api/v1/trips").json()
+        assert card["place_count"] == 0 and card["updated_at"]
+        ask(client, trip["id"], "Seafood twice")
+        [card] = client.get("/api/v1/trips").json()
+        assert card["place_count"] == 2 and card["updated_at"].endswith("+00:00")

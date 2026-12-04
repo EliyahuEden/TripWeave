@@ -116,6 +116,10 @@ export function StudioLayout({ view, onView, title, actions, assistant, assistan
       {assistant && <button type="button" aria-pressed={active === "assistant"} onClick={() => onView("assistant")}>AI</button>}
       <button type="button" aria-pressed={active === "map"} onClick={() => onView("map")}>Map</button>
     </div>
+    {assistant && !full && !desktopPanes.includes("assistant") && <button type="button" className="tp-ask-ai" onClick={() => {
+      setHidden(current => current.filter(item => item !== "assistant"));
+      onView("all");
+    }}><Sparkles size={16} aria-hidden="true" /> Ask AI</button>}
     <div ref={container} className="studio-columns signature-columns tp-columns" data-columns={desktopPanes.length}
       data-resizable={canResize || undefined} style={{
         "--assistant-width": split.assistant + "%", "--itinerary-width": split.list + "%",

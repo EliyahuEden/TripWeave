@@ -186,6 +186,7 @@ class Place(Base):
     longitude: Mapped[float | None]
     source: Mapped[str] = mapped_column(String(16))
     recorded_at: Mapped[datetime]
+    provider_place_id: Mapped[str | None] = mapped_column(String(300))
 
 
 class Activity(Base):
@@ -216,6 +217,24 @@ class ItineraryVersion(Base):
     revision: Mapped[int] = mapped_column(primary_key=True)
     timezone: Mapped[str] = mapped_column(String(80))
     activities: Mapped[list[dict]] = mapped_column(JSON)
+
+
+class AssistantMessage(Base):
+    __tablename__ = "assistant_messages"
+    __table_args__ = (
+        CheckConstraint("role in ('user', 'assistant')"),
+        CheckConstraint("state IS NULL OR state in ('applied', 'kept', 'undone')"),
+        Index("ix_assistant_messages_trip", "trip_id", "created_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    trip_id: Mapped[str] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"))
+    actor_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    role: Mapped[str] = mapped_column(String(9))
+    content: Mapped[dict] = mapped_column(JSON)
+    base_revision: Mapped[int | None]
+    applied_revision: Mapped[int | None]
+    state: Mapped[str | None] = mapped_column(String(8))
+    created_at: Mapped[datetime]
 
 
 class AuditEvent(Base):

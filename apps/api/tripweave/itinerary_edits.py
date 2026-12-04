@@ -1,0 +1,196 @@
+"""Apply a batch of itinerary edits from the assistant as one trip revision.
+
+The whole batch is one `trips.bump`, so the revision before it is saved as a checkpoint and the
+change can be undone in one step with `itinerary_versions.restore`. Every edit is checked here;
+the model never writes to the database itself.
+"""
+
+import re
+from dataclasses import dataclass
+from datetime import date, time
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import evidence, trips
+from .feasibility import validate
+from .models import Activity, Place, Trip, TripDay
+
+ACTIONS = ("add", "remove", "move", "retime", "clear_day")
+DEFAULT_MINUTES = {"attraction": 90, "museum": 120, "park": 75, "restaurant": 75, "cafe": 40,
+                   "nightlife": 90, "shopping": 60, "hotel": 30}
+CATEGORY = {"attraction": "Sightseeing", "museum": "Culture", "park": "Nature", "restaurant": "Food", "cafe": "Food",
+            "nightlife": "Food", "shopping": "Shopping", "hotel": "Stay"}
+CLOCK = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
+MAX_OPERATIONS = 60
+
+OPERATION_SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "required": ["action", "day", "place_ref", "activity_id", "position", "start_time", "duration_minutes", "notes"],
+    "properties": {
+        "action": {"type": "string", "enum": list(ACTIONS)},
+        "day": {"type": ["integer", "null"], "description": "1-based trip day. Needed for add, move and clear_day."},
+        "place_ref": {"type": ["string", "null"], "description": "A ref returned by search_places. Needed for add."},
+        "activity_id": {"type": ["string", "null"], "description": "Existing activity id for remove, move and retime."},
+        "position": {"type": ["integer", "null"], "description": "0-based position in the day; null adds at the end."},
+        "start_time": {"type": ["string", "null"], "description": "Local 24-hour time HH:MM, or null."},
+        "duration_minutes": {"type": ["integer", "null"]},
+        "notes": {"type": ["string", "null"], "description": "Short tip shown on the stop, under 200 characters."},
+    },
+}
+
+
+class EditError(Exception):
+    """An edit the assistant asked for cannot be applied; the message is shown to the model."""
+
+
+@dataclass(frozen=True)
+class PlaceRef:
+    name: str
+    kind: str
+    latitude: float
+    longitude: float
+    provider_place_id: str | None = None
+    category: str | None = None
+    duration_minutes: int | None = None
+
+
+def _clock(value: str | None) -> time | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not (match := CLOCK.fullmatch(value.strip())):
+        raise EditError(f"Start time {value!r} must be HH:MM.")
+    return time(int(match[1]), int(match[2]))
+
+
+def _minutes(value: int | None, fallback: int) -> int:
+    minutes = fallback if value is None else value
+    if type(minutes) is not int or not 5 <= minutes <= 720:
+        raise EditError("Durations must be between 5 and 720 minutes.")
+    return minutes
+
+
+def trip_days(db: Session, trip: Trip) -> list[date]:
+    return list(db.scalars(select(TripDay.date).where(TripDay.trip_id == trip.id).order_by(TripDay.date)))
+
+
+def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: dict[str, PlaceRef]) -> tuple[list[str], list[str]]:
+    """Apply `operations` in order. Returns (what changed, schedule warnings). Raises EditError on a bad edit."""
+    if not operations:
+        raise EditError("No changes were given.")
+    if len(operations) > MAX_OPERATIONS:
+        raise EditError(f"Send at most {MAX_OPERATIONS} changes at once.")
+    days = trip_days(db, trip)
+    if not days:
+        raise EditError("This trip has no dates yet, so stops cannot be placed on days.")
+
+    def day_of(number) -> date:
+        if type(number) is not int or not 1 <= number <= len(days):
+            raise EditError(f"Day must be between 1 and {len(days)}.")
+        return days[number - 1]
+
+    def activity(activity_id) -> Activity:
+        row = db.scalar(select(Activity).where(Activity.trip_id == trip.id, Activity.id == activity_id)) \
+            if isinstance(activity_id, str) else None
+        if row is None:
+            raise EditError(f"Activity {activity_id!r} is not in this itinerary. Call get_itinerary for current ids.")
+        return row
+
+    def renumber(day: date, ordered: list[Activity] | None = None):
+        for index, row in enumerate(ordered if ordered is not None else trips.activity_rows(db, trip.id, day)):
+            row.position = index
+
+    def place_name(row: Activity) -> str:
+        place = db.get(Place, row.place_id)
+        return place.name if place else "a stop"
+
+    def drop(row: Activity):
+        place = db.get(Place, row.place_id)
+        db.delete(row)
+        db.flush()
+        if place is not None:
+            db.delete(place)
+
+    trips.bump(db, trip, trip.revision, actor_id, "activity.assistant")
+    changes: list[str] = []
+    for op in operations:
+        action = op.get("action")
+        if action not in ACTIONS:
+            raise EditError(f"Unknown change {action!r}.")
+        notes = op.get("notes")
+        if notes is not None and (not isinstance(notes, str) or len(notes) > 400):
+            raise EditError("Notes must be under 400 characters.")
+        if action == "add":
+            ref = refs.get(op.get("place_ref") or "")
+            if ref is None:
+                raise EditError(f"Unknown place_ref {op.get('place_ref')!r}. Use a ref returned by search_places in this conversation.")
+            day = day_of(op.get("day"))
+            ordered = trips.activity_rows(db, trip.id, day)
+            position = op.get("position")
+            position = len(ordered) if position is None else position
+            if type(position) is not int or not 0 <= position <= len(ordered):
+                raise EditError(f"Position must be between 0 and {len(ordered)} on day {op.get('day')}.")
+            place = trips.save_place(db, trip.id, {
+                "name": ref.name[:120], "category": ref.category or CATEGORY.get(ref.kind, "Other"),
+                "latitude": ref.latitude, "longitude": ref.longitude,
+            }, "manual" if ref.provider_place_id else "sample")
+            place.provider_place_id = ref.provider_place_id
+            row = Activity(trip_id=trip.id, place_id=place.id, day=day, position=position,
+                           duration_minutes=_minutes(op.get("duration_minutes"), ref.duration_minutes or DEFAULT_MINUTES.get(ref.kind, 60)),
+                           start_time=_clock(op.get("start_time")), locked=False, notes=(notes or "").strip())
+            db.add(row)
+            db.flush()
+            ordered.insert(position, row)
+            renumber(day, ordered)
+            changes.append(f"Added {ref.name} to day {op['day']}")
+        elif action == "remove":
+            row = activity(op.get("activity_id"))
+            if row.locked:
+                raise EditError(f"{place_name(row)} is locked by the traveller and cannot be removed.")
+            day, name = row.day, place_name(row)
+            drop(row)
+            renumber(day)
+            changes.append(f"Removed {name}")
+        elif action == "move":
+            row = activity(op.get("activity_id"))
+            day = day_of(op.get("day"))
+            if row.locked and row.day != day:
+                raise EditError(f"{place_name(row)} is locked to its day.")
+            old_day = row.day
+            target = [item for item in trips.activity_rows(db, trip.id, day) if item.id != row.id]
+            position = op.get("position")
+            position = len(target) if position is None else position
+            if type(position) is not int or not 0 <= position <= len(target):
+                raise EditError(f"Position must be between 0 and {len(target)}.")
+            row.day = day
+            if op.get("start_time") is not None and not row.locked:
+                row.start_time = _clock(op.get("start_time"))
+            elif old_day != day and not row.locked:
+                row.start_time = None
+            target.insert(position, row)
+            renumber(day, target)
+            if old_day != day:
+                renumber(old_day, [item for item in trips.activity_rows(db, trip.id, old_day) if item.id != row.id])
+            changes.append(f"Moved {place_name(row)} to day {op['day']}")
+        elif action == "retime":
+            row = activity(op.get("activity_id"))
+            if row.locked:
+                raise EditError(f"{place_name(row)} is locked; its time cannot change.")
+            row.start_time = _clock(op.get("start_time"))
+            if op.get("duration_minutes") is not None:
+                row.duration_minutes = _minutes(op.get("duration_minutes"), row.duration_minutes)
+            if notes is not None:
+                row.notes = notes.strip()
+            changes.append(f"Retimed {place_name(row)}")
+        else:
+            day = day_of(op.get("day"))
+            removed = [row for row in trips.activity_rows(db, trip.id, day) if not row.locked]
+            for row in removed:
+                drop(row)
+            renumber(day)
+            changes.append(f"Cleared {len(removed)} stops from day {op['day']}")
+    db.flush()
+    plan = evidence.snapshot(db, trip)
+    result = validate(plan.stops, plan.zone, **plan.options())
+    warnings = sorted({item.code for item in result.diagnostics if item.severity in ("conflict", "preference")})
+    return changes, warnings

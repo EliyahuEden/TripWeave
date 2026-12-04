@@ -1,4 +1,5 @@
 import hashlib
+import json
 import logging
 import os
 import secrets
@@ -14,9 +15,10 @@ from zoneinfo import ZoneInfo
 from alembic.migration import MigrationContext
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from pwdlib import PasswordHash
-from sqlalchemy import delete, select, update
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -24,11 +26,11 @@ from . import account_links, evidence, operations, planner_worker, planning_runs
 from .catalog import CATALOG, sample_trip
 from .database import database_url, expected_schema_heads, make_engine
 from .feasibility import Result, unique_instant, validate
-from .models import Activity, AuditEvent, HoursEstimate, LoginSession, Place, SavedCatalogPlace, TransitEstimate, Trip, TripCommitment, TripMember, User
+from .models import Activity, AssistantMessage, AuditEvent, HoursEstimate, LoginSession, Place, SavedCatalogPlace, TransitEstimate, Trip, TripCommitment, TripMember, User
 from .planning_contracts import PlanningRequest, PlanningRunView, StarterRunRequest
 from .starter_contracts import ApproveDraftVisit, ApprovedVisit, StarterBrief, StarterBriefUpdate, StarterBriefView
-from . import account_export, commitments, group_planning, intercity, itinerary_import, itinerary_versions
-from . import city_index, journey_drafts, place_reference, prompt_model, starter, travel_management, trip_prompt, walking_routes, weather
+from . import account_export, assistant, commitments, itinerary_edits, group_planning, intercity, itinerary_import, itinerary_versions
+from . import city_index, journey_drafts, place_reference, place_search, provider_budget, prompt_model, starter, travel_management, trip_prompt, walking_routes, weather
 from .provider_http import ProviderUnavailable
 
 log = logging.getLogger("uvicorn.error")
@@ -101,7 +103,7 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
             response = JSONResponse({"detail": "Request origin is not allowed."}, status_code=403)
         else:
             response = await call_next(request)
-        if request.url.path.startswith("/api/"):
+        if request.url.path.startswith("/api/") and request.url.path != "/api/v1/places/photo":
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Request-ID"] = request_id
         route = request.scope.get("route")
@@ -330,11 +332,18 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         db.commit()
 
     @app.get("/api/v1/trips")
-    def list_trips(user: Actor, db: DB) -> list[schemas.TripSummary]:
+    def list_trips(user: Actor, db: DB) -> list[schemas.TripCard]:
         rows = db.execute(select(Trip, TripMember.role).join(TripMember, TripMember.trip_id == Trip.id)
                           .where(TripMember.user_id == user.id, Trip.start_date.is_not(None))
-                          .order_by(Trip.archived, Trip.start_date.desc(), Trip.id))
-        return [trips.summary(db, trip, role) for trip, role in rows]
+                          .order_by(Trip.archived, Trip.start_date.desc(), Trip.id)).all()
+        ids = [trip.id for trip, _ in rows]
+        counts = dict(db.execute(select(Activity.trip_id, func.count()).where(Activity.trip_id.in_(ids))
+                                 .group_by(Activity.trip_id)).all()) if ids else {}
+        changed = dict(db.execute(select(AuditEvent.trip_id, func.max(AuditEvent.recorded_at)).where(AuditEvent.trip_id.in_(ids))
+                                  .group_by(AuditEvent.trip_id)).all()) if ids else {}
+        return [schemas.TripCard(**trips.summary(db, trip, role).model_dump(), place_count=counts.get(trip.id, 0),
+                                 updated_at=changed[trip.id].replace(tzinfo=UTC).isoformat() if changed.get(trip.id) else None)
+                for trip, role in rows]
 
     @app.get("/api/v1/journey-drafts")
     def list_journey_drafts(user: Actor, db: DB) -> list[journey_drafts.DraftView]:
@@ -400,6 +409,142 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
             return walking_routes.preview(data.stops)
         except ProviderUnavailable as exc:
             raise HTTPException(503, "A walking route is unavailable for these stops.") from exc
+
+    @app.post("/api/v1/trips/{trip_id}/places/search")
+    def search_trip_places(trip_id: str, data: place_search.PlaceSearch, user: Actor, db: DB) -> place_search.SearchResult:
+        trip, _ = trips.trip_access(db, trip_id, user.id, allow_draft=True)
+        destinations = trips.summary(db, trip, "viewer").destinations
+        actor = user.id
+        db.rollback()
+        provider = place_search.configured()
+        if provider is None:
+            return place_search.SearchResult(available=False, message="Live place search is not set up on this server yet.")
+        operations.rate_limit(redis, "place_search", actor)
+        center = None
+        if data.near is None and destinations:
+            city = next(iter(city_index.search(destinations[0])), None)
+            center = place_search.Point(latitude=city.latitude, longitude=city.longitude) if city else None
+            if center is None:
+                data = data.model_copy(update={"query": f"{data.query} in {destinations[0]}"[:160]})
+        try:
+            places = place_search.search(provider, data, center, lambda key: provider_budget.reserve(engine, key))
+        except ProviderUnavailable as exc:
+            raise HTTPException(503, "Place search is temporarily unavailable. Try again in a moment.") from exc
+        return place_search.SearchResult(available=True, source=provider.name, places=places)
+
+    @app.get("/api/v1/places/photo-info")
+    def place_photo_info(place: Annotated[str, Query(min_length=1, max_length=300)], user: Actor, db: DB) -> place_search.PlacePhoto:
+        saved = db.scalar(select(Place.id).join(TripMember, TripMember.trip_id == Place.trip_id)
+                          .where(Place.provider_place_id == place, TripMember.user_id == user.id).limit(1))
+        actor = user.id
+        db.rollback()
+        provider = place_search.configured()
+        if provider is None or saved is None:
+            raise HTTPException(404, "No photo is available for this place.")
+        operations.rate_limit(redis, "place_photo", actor)
+        try:
+            found = place_search.place_photo(provider, place, lambda key: provider_budget.reserve(engine, key))
+        except ProviderUnavailable as exc:
+            raise HTTPException(503, "This photo is temporarily unavailable.") from exc
+        if found is None:
+            raise HTTPException(404, "No photo is available for this place.")
+        return found
+
+    @app.get("/api/v1/places/photo")
+    def place_photo(name: Annotated[str, Query(min_length=10, max_length=1200)], user: Actor, db: DB,
+                    width: Annotated[int, Query(ge=80, le=1600)] = 640):
+        actor = user.id
+        db.rollback()
+        provider = place_search.configured()
+        if provider is None:
+            raise HTTPException(404, "Place photos are not available.")
+        operations.rate_limit(redis, "place_photo", actor)
+        try:
+            url = place_search.photo(provider, name, width, lambda key: provider_budget.reserve(engine, key))
+        except ProviderUnavailable as exc:
+            raise HTTPException(503, "This photo is temporarily unavailable.") from exc
+        return RedirectResponse(url, status_code=302, headers={"Cache-Control": "private, max-age=300"})
+
+    class AssistantAsk(schemas.Payload):
+        text: Annotated[str, Field(min_length=1, max_length=2000)]
+
+    class AssistantState(BaseModel):
+        available: bool
+        live_places: bool
+        messages: list[assistant.MessageView]
+
+    @app.get("/api/v1/assistant/capabilities")
+    def assistant_capabilities() -> dict[str, bool]:
+        return {"available": assistant.configured() is not None, "live_places": place_search.configured() is not None}
+
+    @app.get("/api/v1/trips/{trip_id}/assistant")
+    def assistant_state(trip_id: str, user: Actor, db: DB) -> AssistantState:
+        trips.trip_access(db, trip_id, user.id, allow_draft=True)
+        return AssistantState(available=assistant.configured() is not None,
+                              live_places=place_search.configured() is not None,
+                              messages=assistant.history(db, trip_id))
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/messages")
+    def ask_assistant(trip_id: str, data: AssistantAsk, user: Actor, db: DB):
+        trips.trip_access(db, trip_id, user.id, write=True, allow_draft=True)
+        actor = user.id
+        db.rollback()
+        model = assistant.configured()
+        if model is None:
+            raise HTTPException(503, "The AI assistant is not set up on this server yet.")
+        operations.rate_limit(redis, "assistant", actor)
+        events = assistant.run_turn(engine, trip_id, actor, data.text.strip(), model, place_search.configured())
+
+        def lines():
+            for event in events:
+                yield json.dumps(event, default=lambda value: value.model_dump(mode="json")) + "\n"
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/undo")
+    def undo_assistant_edit(trip_id: str, message_id: str, data: schemas.Revision, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        row = db.get(AssistantMessage, message_id)
+        if row is None or row.trip_id != trip_id or row.base_revision is None:
+            raise HTTPException(404, "This assistant change was not found.")
+        if row.state != "applied" or row.applied_revision != trip.revision:
+            raise HTTPException(409, "The trip changed after this edit. Use version history to go back.")
+        itinerary_versions.restore(db, trip, row.base_revision, data.revision, user.id)
+        row.state = "undone"
+        return finish(db, trip, role)
+
+    class AddFoundPlace(schemas.Revision):
+        day: date
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/places/{ref}/add")
+    def add_found_place(trip_id: str, ref: str, data: AddFoundPlace, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        card = assistant.find_card(db, trip_id, ref.upper())
+        if card is None:
+            raise HTTPException(404, "This place is no longer in the conversation.")
+        if trip.revision != data.revision:
+            raise HTTPException(409, "Trip changed or is archived. The latest version will be loaded.")
+        days = itinerary_edits.trip_days(db, trip)
+        if data.day not in days:
+            raise HTTPException(422, "Choose a day within the trip dates.")
+        operation = {"action": "add", "day": days.index(data.day) + 1, "place_ref": "add", "activity_id": None,
+                     "position": None, "start_time": None, "duration_minutes": None, "notes": None}
+        try:
+            itinerary_edits.apply(db, trip, user.id, [operation], {"add": assistant._ref_from_card(card)})
+        except itinerary_edits.EditError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return finish(db, trip, role)
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/keep")
+    def keep_assistant_edit(trip_id: str, message_id: str, user: Actor, db: DB) -> assistant.MessageView:
+        trips.trip_access(db, trip_id, user.id, write=True, allow_draft=True)
+        row = db.get(AssistantMessage, message_id)
+        if row is None or row.trip_id != trip_id or row.state not in ("applied", "kept"):
+            raise HTTPException(404, "This assistant change was not found.")
+        row.state = "kept"
+        db.commit()
+        return assistant.view(row)
 
     @app.post("/api/v1/trip-briefs/model-interpret")
     def interpret_with_model(data: trip_prompt.AssistedPrompt, user: Actor, db: DB) -> trip_prompt.PromptBrief:
