@@ -1,28 +1,29 @@
 "use client";
 
-import { Crosshair, MapPin, Minus, Navigation, Plus } from "lucide-react";
-import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
+import { Crosshair, Layers, MapPin, Minus, Navigation, Plus } from "lucide-react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { AtlasBasemap, belemBounds, loadBasemap, mapRegions, type Basemap } from "./atlas-basemap";
 import { StreetMap } from "./street-map";
 import type { Activity } from "./types";
 
-type Props = { activities: Activity[]; selected: string | null; onSelect: (id: string) => void; previewIds?: string[]; referenceIds?: string[]; route?: [number, number][] };
+type Props = { activities: Activity[]; selected: string | null; onSelect: (id: string) => void; previewIds?: string[]; referenceIds?: string[]; route?: [number, number][];
+  dayColors?: Record<string, string> };
 
-export function CoordinateMap({ activities, selected, onSelect, previewIds = [], referenceIds = [], route }: Props) {
+export function CoordinateMap({ activities, selected, onSelect, previewIds = [], referenceIds = [], route, dayColors }: Props) {
   const heading = useId();
   const canvasRef = useRef<HTMLDivElement>(null);
   const selectedPin = useRef<HTMLButtonElement>(null);
   const [basemaps, setBasemaps] = useState<Record<string, Basemap>>({});
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [street, setStreet] = useState(false);
+  const [street, setStreet] = useState(true);
   const [streetUnavailable, setStreetUnavailable] = useState(false);
   const showStreet = !streetUnavailable && (street || Boolean(route));
   const [aspectRatio, setAspectRatio] = useState(1);
   const drag = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null);
-  const points = activities.flatMap(({ place, id, position }) =>
+  const points = activities.flatMap(({ place, id, position, day }) =>
     place.latitude === null || place.longitude === null ? [] :
-      [{ place, id, position, y: place.latitude, x: place.longitude }]);
+      [{ place, id, position, day, y: place.latitude, x: place.longitude }]);
   const xMin = points.length ? Math.min(...points.map(point => point.x)) : 0;
   const xMax = points.length ? Math.max(...points.map(point => point.x)) : 0;
   const yMin = points.length ? Math.min(...points.map(point => point.y)) : 0;
@@ -101,14 +102,15 @@ export function CoordinateMap({ activities, selected, onSelect, previewIds = [],
   }
 
   return <section className="map-panel" aria-labelledby={heading}>
-    <div className="panel-heading map-heading">
-      <div><h2 id={heading}>Places map</h2><p>{points.length} mapped · {activities.length - points.length} without coordinates</p></div>
-      {points.length > 0 && !route ? <button className="button quiet" type="button" aria-pressed={street} onClick={() => {
+    <div className="panel-heading map-heading tp-map-heading">
+      <div className="sr-only"><h2 id={heading}>Places map</h2><p>{points.length} mapped · {activities.length - points.length} without coordinates</p></div>
+      {points.length > 0 && !route && <button className="tp-icon-button tp-map-layers" type="button" aria-pressed={street}
+        title={street ? "Use local map" : "Open street map"} aria-label={street ? "Use local map" : "Open street map"} onClick={() => {
         setStreetUnavailable(false); setStreet(value => !value);
-      }}>{street ? "Use local map" : "Open street map"}</button> : <Navigation size={19} aria-hidden="true" />}
+      }}><Layers size={17} aria-hidden="true" /></button>}
     </div>
     {streetUnavailable && <p className="studio-map-message" role="status">Street map unavailable. Showing the local map.</p>}
-    {showStreet && points.length > 0 ? <StreetMap activities={activities} selected={selected} previewIds={previewIds} route={route} onSelect={onSelect} onUnavailable={() => {
+    {showStreet && points.length > 0 ? <StreetMap activities={activities} selected={selected} previewIds={previewIds} route={route} dayColors={dayColors} onSelect={onSelect} onUnavailable={() => {
       setStreet(false); setStreetUnavailable(true);
     }} /> : <div className="map-canvas" ref={canvasRef} onPointerDown={startDrag} onPointerMove={moveDrag}
       onLostPointerCapture={() => { drag.current = null; }}>
@@ -126,16 +128,16 @@ export function CoordinateMap({ activities, selected, onSelect, previewIds = [],
         data-preview={previewIds.includes(point.id) || undefined}
         aria-label={previewIds.includes(point.id) ? `Preview ${point.place.name} suggestion` : `Show ${point.place.name} on itinerary, stop ${point.position + 1}`}
         aria-pressed={selected === point.id} onClick={() => onSelect(point.id)}
-        style={{ left: `calc(${50 + (point.x - xMid) / xScale * 56 * zoom}% + ${pan.x}px)`,
+        style={{ ...(dayColors?.[point.day] ? { "--marker": dayColors[point.day] } as CSSProperties : {}), left: `calc(${50 + (point.x - xMid) / xScale * 56 * zoom}% + ${pan.x}px)`,
           top: `calc(${46 - (point.y - yMid) / yScale * 49 * zoom}% + ${pan.y}px)` }}>
         {previewIds.includes(point.id) ? <MapPin size={16} aria-hidden="true" /> : point.position + 1}
       </button>)}
       <div className="map-scale">{maps.length ? <a href="https://www.openstreetmap.org/copyright"
         onPointerDown={event => event.stopPropagation()}>{String.fromCharCode(169)} OpenStreetMap contributors</a> : "Coordinate view"}</div>
     </div>}
-    <div className="map-caption">
+    <div className="map-caption" data-selected={Boolean(active) || undefined}>
       {active ? <><MapPin size={16} /><span><strong>{active.place.name}</strong><small>{active.y.toFixed(4)}, {active.x.toFixed(4)} · {coordinateSource}</small></span></>
-        : <><MapPin size={16} /><span><strong>Select a pin to see its stop</strong><small>{showStreet ? "Street map · Route geometry depends on routing evidence" : maps.length ?
+        : <><MapPin size={16} /><span><strong>Select a pin to see its stop</strong><small>{points.length} mapped · {showStreet ? "Street map · Route geometry depends on routing evidence" : maps.length ?
           `Local basemap: ${maps.map(region => region.label).join(", ")}. Route geometry is unavailable.` :
           "Street and routing data unavailable"}</small></span></>}
     </div>

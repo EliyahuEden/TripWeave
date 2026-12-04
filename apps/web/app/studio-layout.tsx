@@ -1,6 +1,6 @@
 "use client";
 
-import { Columns3, Expand, Minimize, PanelLeft } from "lucide-react";
+import { Columns3, Maximize2, Minimize2, PanelLeft, Scan, ScanLine, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 export type StudioView = "all" | "assistant" | "list" | "map";
@@ -8,8 +8,14 @@ type Pane = Exclude<StudioView, "all">;
 const names: Record<Pane, string> = { assistant: "Assistant", list: "Itinerary", map: "Map" };
 const panes: Pane[] = ["assistant", "list", "map"];
 
-export function StudioLayout({ view, onView, assistant, itinerary, map }: {
-  view: StudioView; onView: (view: StudioView) => void; assistant?: ReactNode; itinerary: ReactNode; map: ReactNode;
+export function StudioLayout({ view, onView, title, actions, assistant, assistantHead, itinerary, itineraryHead, map }: {
+  view: StudioView; onView: (view: StudioView) => void;
+  /** Left side of the studio title bar: brand, menu, trip name and dates. */
+  title?: ReactNode;
+  /** Right side of the studio title bar: trip actions. */
+  actions?: ReactNode;
+  assistant?: ReactNode; assistantHead?: ReactNode;
+  itinerary: ReactNode; itineraryHead?: ReactNode; map: ReactNode;
 }) {
   const [split, setSplit] = useState({ assistant: 26, list: 27 });
   const [hidden, setHidden] = useState<Pane[]>([]);
@@ -76,41 +82,68 @@ export function StudioLayout({ view, onView, assistant, itinerary, map }: {
       }} />;
   }
 
-  return <div ref={root} className="signature-studio" data-view={active} data-full-map={full || undefined}
+  function focusButton(pane: Pane) {
+    const focused = active === pane;
+    return <button type="button" className="tp-icon-button tp-focus-toggle" aria-label={focused ? "Workspace" : `${names[pane]} focus`}
+      title={focused ? "Back to all panels" : `Show only the ${names[pane].toLowerCase()}`} onClick={() => onView(focused ? "all" : pane)}>
+      {focused ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
+    </button>;
+  }
+
+  return <div ref={root} className="signature-studio tp-studio" data-view={active} data-full-map={full || undefined}
     role={full ? "dialog" : undefined} aria-modal={full || undefined} aria-label={full ? "Full-screen itinerary map" : undefined}>
-    <div className="signature-toolbar">
-      <div className="signature-modes" role="group" aria-label="Workspace layout">
-        <button className="button quiet" type="button" aria-pressed={active === "all"} onClick={() => onView("all")}><Columns3 size={15} aria-hidden="true" /> Workspace</button>
-        {available.map(pane => <button className="button quiet" type="button" aria-pressed={active === pane} key={pane}
-          onClick={() => onView(pane)}>{names[pane]} focus</button>)}
+    {(title || actions) && <header className="tp-titlebar">
+      <div className="tp-titlebar-main">{title}</div>
+      <div className="tp-titlebar-actions">
+        {actions}
+        <details className="signature-panels tp-panels">
+          <summary aria-label="Panels" title="Choose panels"><PanelLeft size={17} aria-hidden="true" /></summary>
+          <div>
+            <p>Panels</p>
+            {available.map(pane => <label key={pane}><input type="checkbox" checked={!hidden.includes(pane)}
+              disabled={visible.length === 1 && !hidden.includes(pane)} onChange={event => {
+                onView("all");
+                setHidden(current => event.target.checked ? current.filter(item => item !== pane) : [...current, pane]);
+              }} />{names[pane]}</label>)}
+            {active !== "all" && <button type="button" className="tp-menu-item" onClick={() => onView("all")}>
+              <Columns3 size={15} aria-hidden="true" /> Show all panels</button>}
+          </div>
+        </details>
       </div>
-      <div className="studio-view-switch" role="group" aria-label="Studio view">
-        <button type="button" aria-pressed={active === "all" || active === "list"} onClick={() => onView("all")}>List</button>
-        {assistant && <button type="button" aria-pressed={active === "assistant"} onClick={() => onView("assistant")}>AI</button>}
-        <button type="button" aria-pressed={active === "map"} onClick={() => onView("map")}>Map</button>
-      </div>
-      <details className="signature-panels">
-        <summary><PanelLeft size={15} aria-hidden="true" /> Panels</summary>
-        <div>{available.map(pane => <label key={pane}><input type="checkbox" checked={!hidden.includes(pane)}
-          disabled={visible.length === 1 && !hidden.includes(pane)} onChange={event => {
-            onView("all");
-            setHidden(current => event.target.checked ? current.filter(item => item !== pane) : [...current, pane]);
-          }} />{names[pane]}</label>)}</div>
-      </details>
-      <button ref={fullButton} className="button quiet signature-full" type="button" onClick={() => setFull(value => !value)}>
-        {full ? <Minimize size={16} aria-hidden="true" /> : <Expand size={16} aria-hidden="true" />}
-        {full ? "Exit full-screen map" : "Full-screen map"}
-      </button>
+    </header>}
+    <div className="studio-view-switch tp-view-switch" role="group" aria-label="Studio view">
+      <button type="button" aria-pressed={active === "all" || active === "list"} onClick={() => onView("all")}>List</button>
+      {assistant && <button type="button" aria-pressed={active === "assistant"} onClick={() => onView("assistant")}>AI</button>}
+      <button type="button" aria-pressed={active === "map"} onClick={() => onView("map")}>Map</button>
     </div>
-    <div ref={container} className="studio-columns signature-columns" data-columns={desktopPanes.length}
+    <div ref={container} className="studio-columns signature-columns tp-columns" data-columns={desktopPanes.length}
       data-resizable={canResize || undefined} style={{
         "--assistant-width": split.assistant + "%", "--itinerary-width": split.list + "%",
       } as CSSProperties}>
-      {assistant && <aside className="signature-pane signature-assistant" aria-label="AI travel assistant" data-desktop-hidden={!desktopPanes.includes("assistant") || undefined}>{assistant}</aside>}
+      {assistant && <aside className="signature-pane signature-assistant tp-pane" aria-label="AI travel assistant" data-desktop-hidden={!desktopPanes.includes("assistant") || undefined}>
+        <div className="tp-pane-head tp-assistant-head">
+          {assistantHead ?? <h2><Sparkles size={18} aria-hidden="true" /> AI Assistant</h2>}
+          {focusButton("assistant")}
+        </div>
+        <div className="tp-pane-body">{assistant}</div>
+      </aside>}
       {separator("assistant")}
-      <section className="signature-pane signature-itinerary" aria-label="Itinerary editor" data-desktop-hidden={!desktopPanes.includes("list") || undefined}>{itinerary}</section>
+      <section className="signature-pane signature-itinerary tp-pane" aria-label="Itinerary editor" data-desktop-hidden={!desktopPanes.includes("list") || undefined}>
+        <div className="tp-pane-head tp-itinerary-head">
+          {itineraryHead ?? <h2>Itinerary</h2>}
+          {focusButton("list")}
+        </div>
+        <div className="tp-pane-body">{itinerary}</div>
+      </section>
       {separator("list")}
-      <section className="signature-pane signature-map" aria-label="Interactive map" data-desktop-hidden={!desktopPanes.includes("map") || undefined}>
+      <section className="signature-pane signature-map tp-pane tp-map-pane" aria-label="Interactive map" data-desktop-hidden={!desktopPanes.includes("map") || undefined}>
+        <div className="tp-map-corner">
+          {!full && focusButton("map")}
+          <button ref={fullButton} className="tp-icon-button signature-full" type="button" title={full ? "Exit full-screen map" : "Full-screen map"}
+            aria-label={full ? "Exit full-screen map" : "Full-screen map"} onClick={() => setFull(value => !value)}>
+            {full ? <ScanLine size={16} aria-hidden="true" /> : <Scan size={16} aria-hidden="true" />}
+          </button>
+        </div>
         {map}
       </section>
     </div>

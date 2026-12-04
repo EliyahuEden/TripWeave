@@ -17,13 +17,15 @@ export function DestinationMap({ points, label }: { points: WorldPoint[]; label:
     const timeout = window.setTimeout(() => { if (active) setUnavailable(true); }, 9000);
     void import("maplibre-gl").then(module => {
       if (!active || !element.current) return;
-      const instance = new module.Map({ container: element.current, style: "https://tiles.openfreemap.org/styles/positron",
+      const instance = new module.Map({ container: element.current, style: "https://tiles.openfreemap.org/styles/liberty",
         center: [13, 32], zoom: 1, scrollZoom: false, dragRotate: false, touchPitch: false, renderWorldCopies: false,
         attributionControl: false });
       library.current = module;
       map.current = instance;
-      instance.addControl(new module.NavigationControl({ showCompass: false }), "top-right");
+      instance.addControl(new module.NavigationControl({ showCompass: false }), "bottom-right");
       instance.addControl(new module.AttributionControl({ compact: true }), "bottom-right");
+      // The style arriving proves the tile server is reachable; a slow first paint (a background tab) is not a failure.
+      instance.once("styledata", () => window.clearTimeout(timeout));
       instance.once("load", () => {
         window.clearTimeout(timeout);
         if (active) { setUnavailable(false); setReady(true); }
@@ -43,13 +45,16 @@ export function DestinationMap({ points, label }: { points: WorldPoint[]; label:
     for (const [index, place] of places.entries()) {
       const pin = document.createElement("span");
       pin.className = "destination-map-pin";
-      pin.textContent = String(index + 1);
-      pin.title = place.name;
+      const number = document.createElement("b");
+      number.textContent = String(index + 1);
+      const name = document.createElement("span");
+      name.textContent = place.name;
+      pin.append(number, name);
       markers.push(new module.Marker({ element: pin }).setLngLat([place.lon, place.lat]).addTo(instance));
       bounds.extend([place.lon, place.lat]);
     }
     if (places.length === 1) instance.easeTo({ center: [places[0].lon, places[0].lat], zoom: 6, duration });
-    else if (places.length > 1) instance.fitBounds(bounds, { maxZoom: 6, padding: 40, duration });
+    else if (places.length > 1) instance.fitBounds(bounds, { maxZoom: 6, padding: { top: 70, bottom: 70, left: 90, right: 90 }, duration });
     else instance.easeTo({ center: [13, 32], zoom: 1, duration });
     return () => { for (const marker of markers) marker.remove(); };
   }, [markerKey, ready]);

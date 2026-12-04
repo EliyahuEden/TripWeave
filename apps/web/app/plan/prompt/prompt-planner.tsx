@@ -1,6 +1,7 @@
 "use client";
 
-import { ArrowRight, Camera, CalendarDays, Compass, Landmark, MapPin, ShoppingBag, Sparkles, Trees, Utensils } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Camera, CalendarDays, ChevronDown, Compass, Heart, Landmark, MapPin, Minus, Plus, ShoppingBag, Sparkles, Trash2, Trees,
+  Utensils, X } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -9,6 +10,8 @@ import { DraftPlaces } from "../../draft-places";
 import { DestinationMap } from "../../destination-map";
 import { destinationPresets, type WorldPoint } from "../../destination-presets";
 import { PhotoCredit } from "../../public-shell";
+import { PlannerShell } from "../../planner-shell";
+import { TripShelf } from "../../trips/trip-library";
 import { blankTripPreferences, TripDateFields, TripPreferenceFields } from "../../trip-preferences";
 import { researchTerms, travelThemes, type TravelTheme } from "../../travel-interests";
 import { ApiError, dateLabel, request, type DraftPlace, type JourneyDraft, type SamplePlace, type StarterBrief, type Trip } from "../../types";
@@ -127,10 +130,17 @@ export function PromptPlanner({ structured = false, initialDestination }: {
   const [prompt, setPrompt] = useState("");
   const [brief, setBrief] = useState<Brief | undefined>(structured ? emptyBrief : undefined);
   const [preferences, setPreferences] = useState(blankTripPreferences);
-  const [route, setRoute] = useState<RouteStop[]>(structured ? [{
-    id: "first", name: initialDestination ? initialDestination.name + ", " + initialDestination.country : "",
-    timezone: initialDestination?.zone ?? "", arrival_day: false, point: initialDestination,
+  const [route, setRoute] = useState<RouteStop[]>(structured && initialDestination ? [{
+    id: "first", name: initialDestination.name + ", " + initialDestination.country,
+    timezone: initialDestination.zone, arrival_day: false,
+    point: { name: initialDestination.name, lat: initialDestination.lat, lon: initialDestination.lon },
   }] : []);
+  const [panel, setPanel] = useState<"origin" | "where" | "when" | "prefs" | null>(null);
+  const [query, setQuery] = useState("");
+  const [lookup, setLookup] = useState<{ query: string; status: "busy" | "done" | "failed"; matches: CityMatch[] }>();
+  const card = useRef<HTMLFormElement>(null);
+  const suggestionList = useRef<HTMLUListElement>(null);
+  const triggers = useRef<Record<string, HTMLElement | null>>({});
   const [places, setPlaces] = useState<DraftPlace[]>([]);
   const [undated, setUndated] = useState(structured);
   const [manual, setManual] = useState(false);
@@ -209,6 +219,64 @@ export function PromptPlanner({ structured = false, initialDestination }: {
     setBrief(current => current && { ...current, ...values });
     setError("");
   }
+
+  function closePanel(name: NonNullable<typeof panel>) {
+    setPanel(current => current === name ? null : current);
+    requestAnimationFrame(() => triggers.current[name]?.focus());
+  }
+
+  function addDestination(name: string, timezone: string, cityId?: string, point?: WorldPoint) {
+    setRoute(current => {
+      const kept = current.filter(stop => stop.name.trim());
+      if (kept.length >= 10 || kept.some(stop => stop.name.trim().toLowerCase() === name.trim().toLowerCase())) return kept;
+      return [...kept, { id: crypto.randomUUID(), name, timezone, arrival_day: false, cityId, point }];
+    });
+    setQuery("");
+    setError("");
+    requestAnimationFrame(() => triggers.current.where?.focus());
+  }
+
+  function removeDestination(id: string) {
+    const removed = route.find(stop => stop.id === id);
+    setRoute(current => current.filter(stop => stop.id !== id));
+    if (removed) setPlaces(current => current.filter(place => place.destination !== removed.name.trim()));
+  }
+
+  useEffect(() => {
+    const text = query.trim();
+    if (!structured || text.length < 2) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setLookup({ query: text, status: "busy", matches: [] });
+      request<CityMatch[]>(`/destinations/search?q=${encodeURIComponent(text)}`, "GET", undefined, controller.signal)
+        .then(matches => { if (!controller.signal.aborted) setLookup({ query: text, status: "done", matches }); },
+          () => { if (!controller.signal.aborted) setLookup({ query: text, status: "failed", matches: [] }); });
+    }, 290);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [query, structured]);
+
+  useEffect(() => {
+    if (!panel) return;
+    const anchor = () => card.current?.querySelector(`[data-panel="${panel}"]`);
+    // Dismiss on click, not pointerdown: on phones the panels sit in the page flow, so closing one early
+    // would move the button under the finger. Another panel's trigger toggles panels itself, and a control
+    // that removed itself (a chip's remove button) no longer counts as outside.
+    const onClick = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node) || !target.isConnected || anchor()?.contains(target)) return;
+      if (Object.values(triggers.current).some(trigger => trigger?.contains(target))) return;
+      setPanel(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const open = panel;
+      setPanel(null);
+      triggers.current[open]?.focus();
+    };
+    document.addEventListener("click", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("click", onClick); document.removeEventListener("keydown", onKey); };
+  }, [panel]);
 
   function moveDestination(index: number, offset: number) {
     setRoute(current => {
@@ -344,6 +412,248 @@ export function PromptPlanner({ structured = false, initialDestination }: {
   const cityPlaces = catalog.filter(place => names.some(name => place.id.startsWith("lisbon-") ?
     /^(?:lisbon|lisboa)(?:, portugal)?$/i.test(name) : /^chengdu(?:, china)?$/i.test(name)));
   const photoCity = !reviewing || (names.length === 1 && names[0].toLowerCase() === cover.title.toLowerCase());
+  if (structured && brief) {
+    const named = route.filter(stop => stop.name.trim());
+    const text = query.trim();
+    const found = lookup?.query === text ? lookup : undefined;
+    const searching = text.length >= 2 && (!found || found.status === "busy");
+    const monthName = (value: string) => new Intl.DateTimeFormat("en", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2027, Number(value) - 1, 1)));
+    const thisMonth = new Date().getMonth();
+    const months = Array.from({ length: 12 }, (_, index) => String((thisMonth + index) % 12 + 1).padStart(2, "0"));
+    const whenSummary = undated ? `Any dates${travelMonth ? " in " + monthName(travelMonth) : ""} · ${draftLength || "?"} ${draftLength === 1 ? "day" : "days"}` :
+      brief.start_date && brief.end_date && lengthValid ? `${dateLabel(brief.start_date, { month: "short", day: "numeric" })} – ${dateLabel(brief.end_date, { month: "short", day: "numeric", year: "numeric" })} · ${length} ${length === 1 ? "day" : "days"}` :
+      "Select dates";
+    const preferenceCount = [preferences.companions, preferences.accommodation, preferences.rhythm, preferences.budget, preferences.instructions].filter(Boolean).length +
+      brief.interests.length + (preferences.themes?.length ?? 0) + (brief.protect_arrival ? 1 : 0) + brief.must_visit.length;
+    const blocker = !named.length ? "Add a destination to continue." : !lengthValid ? undated ? "Choose how many days you’ll travel." : "Choose a start and end date, up to 60 days." :
+      !confirmations.every(stop => stop.timezone) ? "Add a time zone for each destination under Heading to." :
+      !uniqueNames ? "Each destination can appear once." : !canCreate ? "Assign every trip day to a destination under Heading to." : "";
+    const suggestions = destinationPresets.filter(city => city.continent !== "Antarctica" && !named.some(stop => stop.name.split(",")[0].trim().toLowerCase() === city.name.toLowerCase())).slice(0, 8);
+    const choiceSet = <T extends string>(legend: string, options: readonly T[], value: T | "", onChange: (value: T | "") => void, clearable = true) =>
+      <fieldset className="tp-choice"><legend>{legend}</legend><div className="tp-chips">
+        {options.map(option => <button key={option} type="button" className="tp-chip" aria-pressed={value === option}
+          onClick={() => onChange(clearable && value === option ? "" : option)}>{option}</button>)}
+      </div></fieldset>;
+    const toggle = (name: NonNullable<typeof panel>) => setPanel(current => current === name ? null : name);
+
+    const wherePanel = <div className="tp-pop tp-pop-where" id="plan-where-panel" role="dialog" aria-label="Destinations">
+      {text.length >= 2 ? <>
+        <p className="tp-pop-title">{searching ? "Finding places…" : "Matching places"}</p>
+        <ul className="tp-suggest" ref={suggestionList}>
+          {found?.matches.map(option => {
+            const label = Array.from(new Set([option.name, option.region, option.country].filter(Boolean))).join(", ");
+            return <li key={option.id}><button type="button" onClick={() => {
+              const simple = /^(Lisbon|Chengdu)$/i.test(option.name) ? `${option.name}, ${option.country}` : label;
+              addDestination(simple.length <= 120 ? simple : option.name.slice(0, 120), option.timezone, option.id,
+                option.latitude !== undefined && option.longitude !== undefined ? { name: option.name, lat: option.latitude, lon: option.longitude } : undefined);
+            }}><MapPin size={16} aria-hidden="true" /><span><strong>{label}</strong><small>{option.timezone}</small></span></button></li>;
+          })}
+          {!searching && <li><button type="button" onClick={() => addDestination(text.slice(0, 120), timezoneFor(text))}>
+            <Plus size={16} aria-hidden="true" /><span><strong>Use “{text.slice(0, 60)}”</strong><small>You can add its time zone below</small></span></button></li>}
+        </ul>
+        {found?.status === "failed" && <p role="status" className="tp-pop-note">City lookup is unavailable. You can enter the destination and time zone.</p>}
+        {found?.status === "done" && !found.matches.length && <p role="status" className="tp-pop-note">No matching city. You can enter the destination and time zone.</p>}
+      </> : <>
+        <p className="tp-pop-title">You might enjoy these places</p>
+        <ul className="tp-suggest tp-suggest-photos" ref={suggestionList}>{suggestions.map(city => <li key={city.slug}>
+          <button type="button" onClick={() => addDestination(city.name + ", " + city.country, city.zone, undefined, { name: city.name, lat: city.lat, lon: city.lon })}>
+            <Image src={`/destinations/${city.slug}.webp`} alt="" width={44} height={44} /><span><strong>{city.name}</strong><small>{city.country}</small></span>
+          </button></li>)}</ul>
+        <Link className="tp-pop-credit" href="/photography">Photo credits</Link>
+      </>}
+      {named.length > 0 && <section className="tp-route-edit" aria-label="Route details">
+        <h3>Your route</h3>
+        <ol>{route.map((stop, index) => stop.name.trim() ? <li key={stop.id}>
+          <span className="tp-route-index" aria-hidden="true">{index + 1}</span>
+          <div className="tp-route-fields">
+            <strong>{stop.name}</strong>
+            <div className="tp-route-inputs">
+              <label>Time zone for destination {index + 1}<input value={stop.timezone} maxLength={80} placeholder="e.g. Asia/Tokyo"
+                onChange={event => setRoute(current => current.map(item => item.id === stop.id ? { ...item, timezone: event.target.value } : item))} /></label>
+              {route.length > 1 && <label>Days at destination {index + 1}<input type="number" min={1} max={60} value={confirmations[index].days || ""}
+                onChange={event => setRoute(current => current.map(item => item.id === stop.id ? { ...item, days: event.target.valueAsNumber || 0 } : item))} /></label>}
+            </div>
+            <label className="tp-check"><input type="checkbox" checked={stop.arrival_day} onChange={event => setRoute(current =>
+              current.map(item => item.id === stop.id ? { ...item, arrival_day: event.target.checked } : item))} /> First day is a travel day</label>
+          </div>
+          <div className="tp-route-order">
+            {route.length > 1 && <>
+              <button type="button" className="tp-icon-button" aria-label={`Move destination ${index + 1} earlier`} disabled={index === 0} onClick={() => moveDestination(index, -1)}><ArrowUp size={15} aria-hidden="true" /></button>
+              <button type="button" className="tp-icon-button" aria-label={`Move destination ${index + 1} later`} disabled={index === route.length - 1} onClick={() => moveDestination(index, 1)}><ArrowDown size={15} aria-hidden="true" /></button>
+            </>}
+            <button type="button" className="tp-icon-button" aria-label={`Remove destination ${index + 1}`} onClick={() => removeDestination(stop.id)}><Trash2 size={15} aria-hidden="true" /></button>
+          </div>
+        </li> : null)}</ol>
+        {lengthValid && route.length > 1 && <p role="status" className="tp-pop-note">{confirmations.reduce((total, stop) => total + stop.days, 0)} of {length} trip days assigned.</p>}
+      </section>}
+      {!undated && named.length > 0 && <DraftPlaces destinations={names} places={places.filter(place => names.includes(place.destination))} onChange={setPlaces}
+        cityIds={Object.fromEntries(route.flatMap(stop => stop.cityId ? [[stop.name.trim(), stop.cityId]] : []))} open={cityPlaces.length === 0} />}
+      <div className="tp-pop-foot"><span className="tp-spacer" /><button type="button" className="button primary" onClick={() => closePanel("where")}>Done</button></div>
+    </div>;
+
+    const whenPanel = <div className="tp-pop tp-pop-when" id="plan-when-panel" role="dialog" aria-label="Dates and duration">
+      <div className="tp-seg" role="radiogroup" aria-label="Date type">
+        <label><input type="radio" name="date-mode" checked={!undated} onChange={() => setUndated(false)} /><span>Exact dates</span></label>
+        <label><input type="radio" name="date-mode" checked={undated} onChange={() => setUndated(true)} /><span>I’m flexible</span></label>
+      </div>
+      {undated ? <>
+        <div className="tp-pop-row">
+          <h3 id="plan-days-title">Days</h3>
+          <div className="tp-stepper">
+            <button type="button" className="tp-icon-button" aria-label="Fewer days" disabled={draftLength <= 1} onClick={() => setDraftLength(value => Math.max(1, (value || 1) - 1))}><Minus size={15} aria-hidden="true" /></button>
+            <label className="sr-only" htmlFor="plan-days">Trip duration (days)</label>
+            <input id="plan-days" type="number" min={1} max={60} value={draftLength || ""} onChange={event => setDraftLength(event.target.valueAsNumber || 0)} />
+            <button type="button" className="tp-icon-button" aria-label="More days" disabled={draftLength >= 60} onClick={() => setDraftLength(value => Math.min(60, (value || 0) + 1))}><Plus size={15} aria-hidden="true" /></button>
+          </div>
+        </div>
+        <div className="tp-chip-grid" role="group" aria-labelledby="plan-days-title">
+          {[1, 2, 3, 4, 5, 6, 7].map(days => <button key={days} type="button" className="tp-chip" aria-pressed={draftLength === days} onClick={() => setDraftLength(days)}>
+            {days} {days === 1 ? "day" : "days"}</button>)}
+        </div>
+        <h3 id="plan-month-title">Month <small>optional</small></h3>
+        <div className="tp-chip-grid" role="group" aria-label="Preferred travel month (optional)">
+          <button type="button" className="tp-chip" aria-pressed={!travelMonth} onClick={() => setTravelMonth("")}>Any month</button>
+          {months.map(value => <button key={value} type="button" className="tp-chip" aria-pressed={travelMonth === value} onClick={() => setTravelMonth(value)}>{monthName(value)}</button>)}
+        </div>
+      </> : <>
+        <div className="tp-date-pair">
+          <label>Start date<input type="date" value={brief.start_date ?? ""} onChange={event => update({ start_date: event.target.value || null })} /></label>
+          <label>End date<input type="date" min={brief.start_date ?? undefined} value={brief.end_date ?? ""} onChange={event => update({ end_date: event.target.value || null })} /></label>
+        </div>
+        <p className="tp-pop-note">{lengthValid ? `${length} ${length === 1 ? "day" : "days"} on the calendar.` : "Choose dates up to 60 days apart."}</p>
+      </>}
+      <div className="tp-pop-foot"><span className="tp-spacer" /><button type="button" className="button primary" onClick={() => closePanel("when")}>Confirm</button></div>
+    </div>;
+
+    const prefsPanel = <div className="tp-pop tp-pop-prefs" id="plan-prefs-panel" role="dialog" aria-label="Travel preferences">
+      {choiceSet("Travel companions", ["Solo", "Couple", "Family", "Friends"] as const, preferences.companions, companions => setPreferences({ ...preferences, companions }))}
+      <div className="tp-pop-row">
+        <h3>Travelers</h3>
+        <div className="tp-stepper">
+          <button type="button" className="tp-icon-button" aria-label="Fewer travelers" disabled={(brief.travelers ?? 1) <= 1} onClick={() => update({ travelers: Math.max(1, (brief.travelers ?? 1) - 1) })}><Minus size={15} aria-hidden="true" /></button>
+          <label className="sr-only" htmlFor="plan-travelers">Travelers</label>
+          <input id="plan-travelers" type="number" min={1} max={20} value={brief.travelers ?? ""} onChange={event => update({ travelers: event.target.valueAsNumber || null })} />
+          <button type="button" className="tp-icon-button" aria-label="More travelers" disabled={(brief.travelers ?? 1) >= 20} onClick={() => update({ travelers: Math.min(20, (brief.travelers ?? 0) + 1) })}><Plus size={15} aria-hidden="true" /></button>
+        </div>
+      </div>
+      <fieldset className="tp-choice"><legend>Travel style</legend><div className="tp-chips">
+        {visualInterests.map(({ value, label, icon: Icon }) => <label key={value} className="tp-chip"><input type="checkbox" checked={brief.interests.includes(value)}
+          onChange={event => update({ interests: event.target.checked ? [...brief.interests, value] : brief.interests.filter(item => item !== value) })} />
+          <Icon size={15} aria-hidden="true" />{label}</label>)}
+        {(Object.keys(travelThemes) as TravelTheme[]).map(theme => <label key={theme} className="tp-chip">
+          <input type="checkbox" checked={preferences.themes?.includes(theme) ?? false} onChange={event => {
+            const selected = preferences.themes ?? [];
+            setPreferences({ ...preferences, themes: event.target.checked ? [...selected, theme] : selected.filter(item => item !== theme) });
+          }} />{theme}</label>)}
+      </div></fieldset>
+      <fieldset className="tp-choice"><legend>Travel pace</legend><div className="tp-chips">
+        {([["relaxed", "Relaxed"], ["balanced", "Balanced"], ["active", "Active"]] as const).map(([value, label]) =>
+          <button key={value} type="button" className="tp-chip" aria-pressed={(brief.pace ?? "balanced") === value} onClick={() => update({ pace: value })}>{label}</button>)}
+      </div></fieldset>
+      {choiceSet("Accommodation", ["Hotel", "Apartment", "Hostel"] as const, preferences.accommodation, accommodation => setPreferences({ ...preferences, accommodation }))}
+      {choiceSet("Day’s rhythm", ["Early starts", "Later starts", "Flexible"] as const, preferences.rhythm, rhythm => setPreferences({ ...preferences, rhythm }))}
+      <label className="tp-check"><input type="checkbox" checked={brief.protect_arrival} onChange={event => update({ protect_arrival: event.target.checked })} /> Leave arrival day open</label>
+      {!!cityPlaces.length && <fieldset className="tp-choice"><legend>Must-visit places <small>up to 3</small></legend><div className="tp-chips">
+        {cityPlaces.map(place => <label key={place.id} className="tp-chip"><input type="checkbox" checked={brief.must_visit.includes(place.id)}
+          disabled={brief.must_visit.length >= 3 && !brief.must_visit.includes(place.id)}
+          onChange={event => update({ must_visit: event.target.checked ? [...brief.must_visit, place.id] : brief.must_visit.filter(id => id !== place.id) })} />{place.name}</label>)}
+      </div></fieldset>}
+      <label className="tp-field-stack">Budget range and currency<input value={preferences.budget} maxLength={120} placeholder="e.g. 900–1,200 EUR"
+        onChange={event => setPreferences({ ...preferences, budget: event.target.value })} /></label>
+      <label className="tp-field-stack">Other needs<textarea value={preferences.instructions} maxLength={600} rows={3} placeholder="Accessibility, dietary needs, anything else"
+        onChange={event => setPreferences({ ...preferences, instructions: event.target.value })} />
+        <small className="tp-count">{preferences.instructions.length}/600</small></label>
+      <div className="tp-pop-foot">
+        <button type="button" className="tp-link-button" onClick={() => {
+          setPreferences(current => ({ ...blankTripPreferences, origin: current.origin, themes: [] }));
+          update({ interests: [], pace: preferredPace.current ?? "balanced", protect_arrival: false, must_visit: [] });
+        }}>Clear</button>
+        <span className="tp-spacer" />
+        <button type="button" className="button primary" onClick={() => closePanel("prefs")}>Confirm</button>
+      </div>
+    </div>;
+
+    return <PlannerShell active="plan" map={<DestinationMap label="Trip destination map" points={named.flatMap(stop => stop.point ? [stop.point] : [])} />}>
+      <form className="tp-plan-card" ref={card} onSubmit={event => { event.preventDefault(); setPanel(null); void create(true); }}>
+        <div className="tp-plan-top">
+          <h1>Plan a trip</h1>
+          <Link className="tp-link-button" href="/plan/prompt"><Sparkles size={15} aria-hidden="true" /> Start from a prompt</Link>
+        </div>
+        <div className="tp-anchor tp-origin" data-panel="origin">
+          <button type="button" className="tp-origin-button" ref={element => { triggers.current.origin = element; }} aria-expanded={panel === "origin"}
+            aria-controls={panel === "origin" ? "plan-origin-panel" : undefined} onClick={() => toggle("origin")}>
+            Starting from <strong>{preferences.origin || "Any"}</strong><ChevronDown size={15} aria-hidden="true" /></button>
+          {preferences.origin && <button type="button" className="tp-icon-button tp-origin-clear" aria-label="Clear starting location"
+            onClick={() => setPreferences({ ...preferences, origin: "" })}><X size={14} aria-hidden="true" /></button>}
+          {panel === "origin" && <div className="tp-pop tp-pop-origin" id="plan-origin-panel" role="dialog" aria-label="Starting location">
+            <label className="tp-field-stack">Starting location<input value={preferences.origin} maxLength={120} list="plan-origins" autoComplete="off"
+              placeholder="City you’re leaving from" autoFocus onChange={event => setPreferences({ ...preferences, origin: event.target.value })}
+              onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); closePanel("origin"); } }} /></label>
+            <datalist id="plan-origins">{destinationPresets.filter(city => city.continent !== "Antarctica").map(city => <option key={city.slug} value={city.name} />)}</datalist>
+            <p className="tp-pop-note">Saved as a planning note; travel to your first stop isn’t booked or timed.</p>
+            <div className="tp-pop-foot"><span className="tp-spacer" /><button type="button" className="button primary" onClick={() => closePanel("origin")}>Confirm</button></div>
+          </div>}
+        </div>
+        <div className="tp-plan-fields">
+          <div className="tp-anchor tp-field tp-field-where" data-panel="where" data-open={panel === "where" || undefined}>
+            <label className="tp-field-label" htmlFor="plan-destination"><MapPin size={17} aria-hidden="true" /> Heading to</label>
+            <div className="tp-field-value">
+              {named.map(stop => <span key={stop.id} className="tp-dest-chip">{stop.name.split(",")[0]}
+                <button type="button" aria-label={`Remove ${stop.name}`} onClick={() => removeDestination(stop.id)}><X size={13} aria-hidden="true" /></button></span>)}
+              <input id="plan-destination" ref={element => { triggers.current.where = element; }} value={query} autoComplete="off" maxLength={120}
+                placeholder={named.length ? "Add another stop" : "Country / City / Landmark"} role="combobox" aria-expanded={panel === "where"}
+                aria-controls={panel === "where" ? "plan-where-panel" : undefined} aria-autocomplete="list" disabled={named.length >= 10}
+                onFocus={() => setPanel("where")} onClick={() => setPanel("where")}
+                onChange={event => { setQuery(event.target.value); setPanel("where"); }}
+                onKeyDown={event => {
+                  if (event.key === "ArrowDown") { event.preventDefault(); setPanel("where"); requestAnimationFrame(() => suggestionList.current?.querySelector("button")?.focus()); }
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    const first = found?.matches[0];
+                    if (first) suggestionList.current?.querySelector("button")?.click();
+                    else if (text.length >= 2 && !searching) addDestination(text.slice(0, 120), timezoneFor(text));
+                  }
+                  if (event.key === "Backspace" && !query && named.length) removeDestination(named[named.length - 1].id);
+                }} />
+            </div>
+            {panel === "where" && wherePanel}
+          </div>
+          <div className="tp-anchor tp-field tp-field-when" data-panel="when" data-open={panel === "when" || undefined}>
+            <button type="button" className="tp-field-button" ref={element => { triggers.current.when = element; }} aria-expanded={panel === "when"}
+              aria-controls={panel === "when" ? "plan-when-panel" : undefined} onClick={() => toggle("when")}>
+              <span className="tp-field-label"><CalendarDays size={17} aria-hidden="true" /> Date/Duration</span>
+              <span className="tp-field-summary">{whenSummary}</span>
+            </button>
+            {panel === "when" && whenPanel}
+          </div>
+        </div>
+        <div className="tp-plan-actions">
+          <div className="tp-anchor tp-prefs" data-panel="prefs">
+            <button type="button" className="tp-prefs-button" ref={element => { triggers.current.prefs = element; }} aria-expanded={panel === "prefs"}
+              aria-controls={panel === "prefs" ? "plan-prefs-panel" : undefined} onClick={() => toggle("prefs")}>
+              <Heart size={17} aria-hidden="true" /> Preferences{preferenceCount > 0 && <small>{preferenceCount} set</small>}
+              <ChevronDown size={15} aria-hidden="true" className="tp-chevron" /></button>
+            {panel === "prefs" && prefsPanel}
+          </div>
+          <span className="tp-spacer" />
+          <button type="button" className="button secondary" disabled={Boolean(busy) || !canCreate} onClick={() => { setPanel(null); void create(false, false); }}>Create it myself</button>
+          <button type="submit" className="button primary tp-ai-button" disabled={Boolean(busy) || !canCreate}><Sparkles size={16} aria-hidden="true" /> Plan with AI</button>
+        </div>
+        <p className="tp-plan-hint" role="status">{busy ? busy === "researching" ? "Finding places for your trip…" : "Saving your trip brief…" :
+          blocker || "Plan with AI suggests places to visit, lunch and dinner for each stay day. You review the draft before saving it."}</p>
+        {error && <p role="alert" className="message error">{error}</p>}
+        {needsAccount && <p className="tp-plan-hint">Sign in to save your trip. <Link href="/sign-in?next=%2Fplan" onClick={() => {
+          try { sessionStorage.setItem(resumeKey, JSON.stringify({ brief, preferences, route, places, undated, manual, draftLength, travelMonth })); } catch { /* Sign-in remains available. */ }
+        }}>Sign in</Link></p>}
+      </form>
+      <nav className="tp-plan-links" aria-label="Other ways to start">
+        <Link href="/studio?start=manual">Advanced trip setup</Link><Link href="/studio?start=import">Import visits</Link>
+        <Link href="/samples/lisbon">Lisbon sample</Link><Link href="/samples/chengdu">Chengdu sample</Link>
+      </nav>
+      <TripShelf />
+    </PlannerShell>;
+  }
+
   let offset = 0;
   return <div className={structured ? "prompt-planner travel-create atlas-start-options" : "prompt-planner"}>
     <div className="prompt-editor">

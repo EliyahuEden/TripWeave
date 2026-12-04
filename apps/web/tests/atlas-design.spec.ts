@@ -57,7 +57,7 @@ test("reviews all atlas screens using a private sample journey", async ({ page, 
   await visit("/trips", ".library-trip", "03-library");
   await page.getByRole("button", { name: "List view" }).click();
   await expect(page.locator(".library-list")).toHaveAttribute("data-layout", "list");
-  await visit("/plan", ".atlas-start-options", "04-create");
+  await visit("/plan", ".tp-plan-card", "04-create");
   await visit("/plan/prompt", ".prompt-intake textarea", "05-prompt-intake");
   await page.getByRole("button", { name: "Try Chengdu" }).click();
   await page.getByRole("button", { name: "Review trip brief" }).click();

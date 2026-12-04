@@ -1,0 +1,26 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "tripweave-api-local",
+      "runtimeExecutable": "C:/Users/edene/OneDrive/שולחן העבודה/Projects/TripWeave/.venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "uvicorn", "tripweave.main:app", "--app-dir", "apps/api", "--port", "8150"],
+      "port": 8150,
+      "autoPort": false,
+      "env": {
+        "DATABASE_URL": "sqlite:///C:/Users/edene/AppData/Local/Temp/claude/s/688174626997/scratchpad/tripweave-design.sqlite3",
+        "TRIPWEAVE_ORIGINS": "http://localhost:3101,http://127.0.0.1:3101",
+        "TRIPWEAVE_PLANNER_MODE": "embedded",
+        "REDIS_URL": ""
+      }
+    },
+    {
+      "name": "tripweave-web-dev",
+      "runtimeExecutable": "npm.cmd",
+      "runtimeArgs": ["--prefix", "apps/web", "run", "dev", "--", "--port", "3101"],
+      "port": 3101,
+      "autoPort": false,
+      "env": { "TRIPWEAVE_API_URL": "http://127.0.0.1:8150" }
+    }
+  ]
+}

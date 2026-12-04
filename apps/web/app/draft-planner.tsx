@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { Check, ExternalLink, LoaderCircle, MapPin, Sparkles } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
-import { AtlasRail } from "./atlas-shell";
+import { ArrowDown, ArrowUp, CalendarDays, Check, ExternalLink, Footprints, LoaderCircle, MapPin, Pencil, Plus, Redo2, RefreshCw, Route, Search, Share2,
+  Sparkles, Trash2, Undo2 } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { CollaborationPanel } from "./collaboration";
 import { CoordinateMap } from "./coordinate-map";
 import { DraftPlaces } from "./draft-places";
@@ -11,6 +11,8 @@ import { Dialog } from "./forms";
 import { planDestination } from "./full-itinerary";
 import { ItineraryChat, type ItineraryChange } from "./itinerary-chat";
 import { StudioLayout, type StudioView } from "./studio-layout";
+import { StudioMenu } from "./studio-menu";
+import { categoryIcons, dayColor } from "./planner-theme";
 import { researchTerms, travelThemes } from "./travel-interests";
 import { ApiError, categories, dateLabel, request, type Activity, type DraftPlace, type DraftStop, type JourneyDraft } from "./types";
 
@@ -301,22 +303,38 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
     void act(async () => setCalendar(await request<Calendar>(root + "/draft/preview", "POST", { start_date: start, revision: draft.revision })));
   }
 
-  return <div className="atlas-frame studio-frame" data-view="studio">
-    <AtlasRail active="studio" />
-    <main className="atlas-body atlas-page">
-      <header className="atlas-page-heading draft-heading"><div>
-        <p className="library-role">Draft · {days.length} days · {draft.travelers} {draft.travelers === 1 ? "traveler" : "travelers"}</p><h1>{draft.name}</h1>
-        <p>{draft.destinations.map(city => city.name).join(" · ")}{draft.travel_month && ` · ${new Intl.DateTimeFormat("en", {month:"long",timeZone:"UTC"}).format(new Date(Date.UTC(2027, Number(draft.travel_month) - 1, 1)))}`}</p>
-      </div><div className="journey-actions">
-        <button className="button quiet" type="button" disabled={busy} onClick={() => void act(async () => { await refresh(); setUndo([]); setRedo([]); setProposed(undefined); })}>Refresh draft</button>
-        {draft.role === "owner" && <button className="button secondary" type="button" onClick={() => setModal("sharing")}>Share draft</button>}
-        {editable && <button className="button primary" type="button" disabled={busy || Boolean(proposed?.length)} onClick={() => { setCalendar(undefined); setModal("dates"); }}>Choose dates</button>}
-      </div></header>
-      {error && !modal && <p className="message error" role="alert">{error}</p>}
-      <StudioLayout view={layout} onView={setLayout} assistant={editable ? <div className="draft-pane-content">
-        <ItineraryChat days={days} current={day} stops={[...draft.stops, ...(proposed ?? [])]} editable={editable} busy={busy}
-          revision={draft.revision} onApply={applyChat} />
-        <h2>Find more places</h2>
+  const month = draft.travel_month && new Intl.DateTimeFormat("en", { month: "long", timeZone: "UTC" })
+    .format(new Date(Date.UTC(2027, Number(draft.travel_month) - 1, 1)));
+  const color = dayColor(day - 1);
+  const isProposed = (stop: DraftStop) => proposed?.includes(stop) ?? false;
+  const findFood = (stop: DraftStop, city: string) => stop.category === "Food" && stop.latitude === null ?
+    `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${stop.name} ${city}`)}` : null;
+
+  const title = <>
+    <Link className="tp-brand-mark" href="/" aria-label="TripWeave home"><Route size={20} aria-hidden="true" /></Link>
+    <StudioMenu />
+    <div className="tp-trip-title">
+      <h1>{draft.name}</h1>
+      <span className="tp-trip-dates"><CalendarDays size={15} aria-hidden="true" />
+        {days.length} {days.length === 1 ? "day" : "days"} · {draft.travelers} {draft.travelers === 1 ? "traveler" : "travelers"}{month && ` · ${month}`}</span>
+      <span className="tp-save-state" role="status"><span className="status-dot" data-draft /> Draft · {draft.destinations.map(city => city.name).join(" · ")}</span>
+    </div>
+  </>;
+
+  const actions = <>
+    <button className="tp-icon-button" type="button" disabled={busy} aria-label="Refresh draft" title="Refresh draft"
+      onClick={() => void act(async () => { await refresh(); setUndo([]); setRedo([]); setProposed(undefined); })}><RefreshCw size={17} aria-hidden="true" /></button>
+    {draft.role === "owner" && <button className="tp-icon-button" type="button" aria-label="Share draft" title="Share draft"
+      onClick={() => setModal("sharing")}><Share2 size={17} aria-hidden="true" /></button>}
+    {editable && <button className="button primary tp-new-trip" type="button" disabled={busy || Boolean(proposed?.length)}
+      onClick={() => { setCalendar(undefined); setModal("dates"); }}><CalendarDays size={16} aria-hidden="true" /> <span className="tp-new-trip-label">Choose dates</span></button>}
+  </>;
+
+  const assistant = editable ? <ItineraryChat days={days} current={day} stops={[...draft.stops, ...(proposed ?? [])]} editable={editable} busy={busy}
+    revision={draft.revision} onApply={applyChat}>
+    <div className="tp-assistant-tools">
+      <section className="tp-draft-research" aria-labelledby="draft-research-title">
+        <h2 id="draft-research-title"><Search size={17} aria-hidden="true" /> Find more places</h2>
         <p>Search Wikipedia near your destination and review places you’d like to add.</p>
         <label className="atlas-form draft-research-topic">Search category
           <select value={topic} disabled={busy} onChange={event => { setTopic(event.target.value); setProgress([]); }}>
@@ -358,12 +376,11 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
                 {referencePattern.test(stop.notes) &&
                   <a className="button quiet" href={stop.notes.match(referencePattern)?.[1]} target="_blank" rel="noreferrer"
                     aria-label={`Wikipedia source for ${stop.name}`}><ExternalLink size={14} aria-hidden="true" /></a>}
-                {stop.category === "Food" && stop.latitude === null && <a className="button quiet" target="_blank" rel="noreferrer"
-                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${stop.name} ${days[stop.day - 1].name}`)}`}
-                  aria-label={`Find ${stop.name}`}>Find food nearby</a>}
+                {findFood(stop, days[stop.day - 1].name) && <a className="button quiet" target="_blank" rel="noreferrer"
+                  href={findFood(stop, days[stop.day - 1].name)!} aria-label={`Find ${stop.name}`}>Find food nearby</a>}
               </div>
             </li>)}</ul>
-            </> : !progress.length && <p>No visits could be added to the available days.</p>}
+          </> : !progress.length && <p>No visits could be added to the available days.</p>}
         </section>}
         {!researching && <div className="journey-actions">
           <button className="button secondary" disabled={busy} type="button" onClick={() => void researchPlan(researchScope,
@@ -373,46 +390,88 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
           {draft.destinations.length > 1 && researchScope === "day" && <button className="button quiet" disabled={busy} type="button"
             onClick={() => void researchPlan("trip")}>Research whole trip</button>}
         </div>}
+      </section>
+      <section className="tp-draft-research" aria-label="Places to try">
         <DraftPlaces destinations={draft.destinations.map(city => city.name)} places={places} onChange={setPlaces} />
         <button className="button quiet" type="button" disabled={busy || !places.length} onClick={() => {
           const preview = buildPreview(places);
           setProposed(preview);
           if (preview.length) showVisit(preview[0]);
         }}>Suggest a day plan from selected places</button>
-      </div> : undefined} itinerary={<div className="draft-pane-content">
-        <nav aria-label="Trip days" className="studio-filter-row">{days.map((_, index) =>
-          <button key={index} type="button" aria-pressed={day === index + 1} onClick={() => { setDay(index + 1); setSelected(null); }}>Day {index + 1}</button>)}</nav>
-        <h2>Day {day} · {current.name}</h2>
-        {current.protected ? <p>Travel day</p> : !displayed.length && <p>{editable ? "Add places from the planning panel or enter a stop." : "No visits planned yet."}</p>}
-        {editable && <div className="journey-actions">
-          {!current.protected && <button className="button secondary" type="button" disabled={busy} onClick={() => setEditing({ id: crypto.randomUUID(), day,
-            name: "", duration_minutes: 60, category: "Sightseeing", notes: "", latitude: null, longitude: null })}>Add a stop</button>}
-          <button className="button quiet" type="button" disabled={busy || !undo.length || Boolean(proposed?.length)} onClick={() => void act(async () => {
-            await save(undo.at(-1)!); setUndo(undo.slice(0, -1)); setRedo([...redo, draft.stops]);
-          })}>Undo</button>
-          <button className="button quiet" type="button" disabled={busy || !redo.length || Boolean(proposed?.length)} onClick={() => void act(async () => {
-            await save(redo.at(-1)!); setRedo(redo.slice(0, -1)); setUndo([...undo, draft.stops]);
-          })}>Redo</button>
-        </div>}
-        <ol className="draft-stop-list">{displayed.map((stop, index) => <li key={stop.id} data-selected={selected === stop.id}
-          data-proposed={proposed?.includes(stop) ?? false}>
-          <button className="button quiet" type="button" aria-pressed={selected === stop.id} onClick={() => setSelected(stop.id)}>
-            <strong>{stop.name}</strong><span>{stop.duration_minutes} min · {stop.category}{proposed?.includes(stop) && " · Proposed"}</span>
-          </button>
-          {!proposed?.includes(stop) && stop.category === "Food" && stop.latitude === null && <a className="button quiet" target="_blank" rel="noreferrer"
-            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${stop.name} ${current.name}`)}`} aria-label={`Find ${stop.name}`}>Find food nearby</a>}
-          {editable && !proposed?.includes(stop) && <div className="draft-stop-actions">
-            <button className="button quiet" type="button" disabled={busy} onClick={() => setEditing(stop)}>Edit</button>
-            <button className="button quiet" type="button" disabled={busy || index === 0} onClick={() => move(stop, -1)}>Earlier</button>
-            <button className="button quiet" type="button" disabled={busy || !draft.stops.includes(displayed[index + 1])} onClick={() => move(stop, 1)}>Later</button>
-            <button className="button quiet danger" type="button" disabled={busy} aria-label={`Remove ${stop.name}`}
-              onClick={() => update(draft.stops.filter(item => item.id !== stop.id), proposed)}>Remove</button>
-          </div>}
-        </li>)}</ol>
-      </div>} map={<CoordinateMap key={day} activities={pins} selected={selected} onSelect={setSelected}
-        previewIds={proposed?.map(stop => stop.id)}
-        referenceIds={displayed.filter(stop => referencePattern.test(stop.notes)).map(stop => stop.id)} />} />
-      <Link href="/trips">Back to my trips</Link>
+      </section>
+    </div>
+  </ItineraryChat> : undefined;
+
+  const itinerary = <>
+    <div className="tp-day-strip">
+      <nav className="days tp-day-pills" aria-label="Trip days">{days.map((_, index) =>
+        <button key={index} type="button" aria-pressed={day === index + 1} style={{ "--day": dayColor(index) } as CSSProperties}
+          onClick={() => { setDay(index + 1); setSelected(null); }}>Day {index + 1}</button>)}</nav>
+    </div>
+    <section className="timeline-panel tp-day" aria-labelledby="draft-day-title" style={{ "--day": color } as CSSProperties}>
+      <div className="panel-heading tp-day-head">
+        <div><h2 id="draft-day-title">Day {day} · {current.name}{displayed.length > 0 &&
+          <span className="tp-day-names"> · {displayed.map(stop => stop.name).join(" · ")}</span>}</h2>
+          <p>{current.protected ? "Travel day" : `${displayed.length} ${displayed.length === 1 ? "visit" : "visits"}`} · Draft days get dates when you choose them</p></div>
+      </div>
+      {editable && <div className="tp-day-tools">
+        <span className="tp-spacer" />
+        <button type="button" className="tp-icon-button" aria-label="Undo" title="Undo" disabled={busy || !undo.length || Boolean(proposed?.length)}
+          onClick={() => void act(async () => { await save(undo.at(-1)!); setUndo(undo.slice(0, -1)); setRedo([...redo, draft.stops]); })}>
+          <Undo2 size={16} aria-hidden="true" /></button>
+        <button type="button" className="tp-icon-button" aria-label="Redo" title="Redo" disabled={busy || !redo.length || Boolean(proposed?.length)}
+          onClick={() => void act(async () => { await save(redo.at(-1)!); setRedo(redo.slice(0, -1)); setUndo([...undo, draft.stops]); })}>
+          <Redo2 size={16} aria-hidden="true" /></button>
+        {!current.protected && <button className="button secondary tp-add" type="button" disabled={busy} onClick={() => setEditing({ id: crypto.randomUUID(), day,
+          name: "", duration_minutes: 60, category: "Sightseeing", notes: "", latitude: null, longitude: null })}><Plus size={15} aria-hidden="true" /> Add a stop</button>}
+      </div>}
+      {displayed.length ? <ol className="timeline tp-timeline">{displayed.map((stop, index) => {
+        const Icon = categoryIcons[stop.category];
+        const food = !isProposed(stop) && findFood(stop, current.name);
+        const tools = editable && !isProposed(stop);
+        return <li key={stop.id} data-active={selected === stop.id} data-proposed={isProposed(stop) || undefined}>
+          {index > 0 && <div className="studio-transit tp-leg"><Footprints size={14} aria-hidden="true" /><span>Travel time unknown</span></div>}
+          <div className="activity-row tp-stop">
+            <span className="activity-number tp-stop-index" aria-hidden="true">{index + 1}</span>
+            <div className="tp-stop-card" data-tools={tools || food ? "" : undefined}>
+              <button className="activity-select" type="button" aria-pressed={selected === stop.id} onClick={() => setSelected(stop.id)}>
+                <span className="category-icon" data-category={stop.category}><Icon size={22} aria-hidden="true" /></span>
+                <span className="activity-label"><strong>{stop.name}</strong>
+                  <small>{stop.category} <span>·</span> Suggested visit: {stop.duration_minutes} min</small>
+                  {isProposed(stop) && <small className="tp-proposed-tag">Proposed · not saved yet</small>}</span>
+              </button>
+              {(tools || food) && <div className="tp-stop-tools">
+                {food && <a className="tp-text-button" target="_blank" rel="noreferrer" href={food} aria-label={`Find ${stop.name}`}>Find food nearby</a>}
+                <span className="tp-spacer" />
+                {tools && <>
+                  <button className="tp-icon-button" type="button" disabled={busy} aria-label={`Edit ${stop.name}`} title="Edit stop"
+                    onClick={() => setEditing(stop)}><Pencil size={15} aria-hidden="true" /></button>
+                  <button className="tp-icon-button" type="button" disabled={busy || index === 0} aria-label={`Move ${stop.name} earlier`} title="Earlier"
+                    onClick={() => move(stop, -1)}><ArrowUp size={15} aria-hidden="true" /></button>
+                  <button className="tp-icon-button" type="button" disabled={busy || !draft.stops.includes(displayed[index + 1])} aria-label={`Move ${stop.name} later`}
+                    title="Later" onClick={() => move(stop, 1)}><ArrowDown size={15} aria-hidden="true" /></button>
+                  <button className="tp-icon-button danger" type="button" disabled={busy} aria-label={`Remove ${stop.name}`} title="Remove stop"
+                    onClick={() => update(draft.stops.filter(item => item.id !== stop.id), proposed)}><Trash2 size={15} aria-hidden="true" /></button>
+                </>}
+              </div>}
+            </div>
+          </div>
+        </li>;
+      })}</ol> : <div className="empty-day"><CalendarDays size={24} aria-hidden="true" />
+        <strong>{current.protected ? "Travel day" : "No visits yet"}</strong>
+        <span>{current.protected ? "Arrival days stay open for getting there." : editable ? "Add places from the assistant or enter a stop." : "No visits planned yet."}</span></div>}
+    </section>
+  </>;
+
+  return <>
+    <a href="#itinerary" className="skip-link">Skip to itinerary</a>
+    <div className="tp-app">
+    <main className="tp-app-main" id="itinerary">
+      {error && !modal && <p className="message error tp-banner-message" role="alert">{error}</p>}
+      <StudioLayout view={layout} onView={setLayout} title={title} actions={actions} assistant={assistant} itinerary={itinerary}
+        map={<CoordinateMap key={day} activities={pins} selected={selected} onSelect={setSelected} dayColors={{ [String(day)]: color }}
+          previewIds={proposed?.map(stop => stop.id)}
+          referenceIds={displayed.filter(stop => referencePattern.test(stop.notes)).map(stop => stop.id)} />} />
       {modal === "sharing" && <Dialog title="Share draft" busy={busy} onClose={() => setModal(null)}><CollaborationPanel
         trip={{...draft, destinations: draft.destinations.map(city => city.name)}} draft refreshDraft={refresh} busy={busy} onBusy={setBusy} /></Dialog>}
       {modal === "dates" && <Dialog title="Choose travel dates" busy={busy} onClose={() => setModal(null)}>
@@ -450,5 +509,6 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
         </form>
       </Dialog>}
     </main>
-  </div>;
+    </div>
+  </>;
 }

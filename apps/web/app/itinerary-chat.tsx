@@ -1,7 +1,7 @@
 "use client";
 
-import { Send, Sparkles } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
+import { Send } from "lucide-react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { dateLabel, type Category } from "./types";
 
 type Stop = { id: string; day: number; name: string; category: Category; locked?: boolean };
@@ -74,25 +74,30 @@ function answer(prompt: string, days: Day[], current: number, stops: Stop[], edi
   return { text: example };
 }
 
-export function ItineraryChat({ days, current, stops, editable, busy, revision, onApply }: {
+export function ItineraryChat({ days, current, stops, editable, busy, revision, onApply, children }: {
   days: Day[]; current: number; stops: Stop[]; editable: boolean; busy: boolean; revision: number;
-  onApply: (change: ItineraryChange) => Promise<boolean>;
+  onApply: (change: ItineraryChange) => Promise<boolean>; children?: ReactNode;
 }) {
   const [prompt, setPrompt] = useState("");
   const [log, setLog] = useState<{ prompt: string; answer: Answer }[]>([]);
   const [pending, setPending] = useState<{ change: ItineraryChange; revision: number }>();
   const [status, setStatus] = useState("");
   const transcript = useRef<HTMLDivElement>(null);
+  const suggestions = [`What is planned for Day ${current}?`, `Where should we eat on Day ${current}?`, "Give me an overview of the whole trip"];
 
-  function ask(event: FormEvent) {
-    event.preventDefault();
-    if (!prompt.trim()) return;
-    const reply = answer(prompt.trim(), days, current, stops, editable);
-    setLog(previous => [...previous.slice(-9), { prompt: prompt.trim(), answer: reply }]);
+  function send(text: string) {
+    if (!text.trim()) return;
+    const reply = answer(text.trim(), days, current, stops, editable);
+    setLog(previous => [...previous.slice(-9), { prompt: text.trim(), answer: reply }]);
     setPending(reply.change ? { change: reply.change, revision } : undefined);
     setStatus("");
     setPrompt("");
-    requestAnimationFrame(() => { if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight; });
+    requestAnimationFrame(() => transcript.current?.lastElementChild?.scrollIntoView({ block: "nearest" }));
+  }
+
+  function ask(event: FormEvent) {
+    event.preventDefault();
+    send(prompt);
   }
 
   async function apply() {
@@ -103,21 +108,31 @@ export function ItineraryChat({ days, current, stops, editable, busy, revision, 
     setStatus(success ? "Itinerary updated." : "The change couldn’t be saved. Check the itinerary before retrying.");
   }
 
-  return <section className="itinerary-chat" aria-label="Itinerary chat">
-    <h2><Sparkles size={17} aria-hidden="true" /> Ask about your trip</h2>
-    {!log.length && <p>Ask what’s on a day, where to eat, or ask to add, move, or remove a stop.</p>}
-    <div ref={transcript} className="itinerary-chat-log" role="log" aria-label="Conversation">
-      {log.map((entry, index) => <div key={index}><p className="itinerary-chat-prompt">{entry.prompt}</p><p>{entry.answer.text}</p>
-        {entry.answer.source && <a href={entry.answer.source} target="_blank" rel="noreferrer">Find restaurants nearby</a>}</div>)}
+  return <section className="tp-chat" aria-label="Itinerary chat">
+    <div className="tp-chat-scroll">
+      <h2 className="sr-only">Ask about your trip</h2>
+      {!log.length && <p className="tp-chat-intro">Ask what’s on a day, where to eat, or ask to add, move, or remove a stop.</p>}
+      <div ref={transcript} className="itinerary-chat-log" role="log" aria-label="Conversation">
+        {log.map((entry, index) => <div key={index} className="tp-chat-turn">
+          <p className="itinerary-chat-prompt">{entry.prompt}</p>
+          <div className="tp-chat-answer"><p>{entry.answer.text}</p>
+            {entry.answer.source && <a href={entry.answer.source} target="_blank" rel="noreferrer">Find restaurants nearby</a>}</div>
+        </div>)}
+      </div>
+      {pending && <div className="journey-actions tp-chat-pending"><button className="button primary" type="button" disabled={busy || !editable}
+        onClick={() => void apply()}>Apply change</button><button className="button quiet" type="button" disabled={busy}
+        onClick={() => { setPending(undefined); setStatus("Change dismissed."); }}>Dismiss</button></div>}
+      {status && <p role="status" className="tp-chat-status">{status}</p>}
+      <ul className="tp-chat-suggestions" aria-label="Suggested questions">
+        {suggestions.map(text => <li key={text}><button type="button" disabled={busy} onClick={() => send(text)}>
+          <span>{text}</span><Send size={16} aria-hidden="true" /></button></li>)}
+      </ul>
+      {children}
     </div>
-    {pending && <div className="journey-actions"><button className="button primary" type="button" disabled={busy || !editable}
-      onClick={() => void apply()}>Apply change</button><button className="button quiet" type="button" disabled={busy}
-      onClick={() => { setPending(undefined); setStatus("Change dismissed."); }}>Dismiss</button></div>}
-    {status && <p role="status">{status}</p>}
-    <form onSubmit={ask}>
-      <label><span className="sr-only">Ask about the itinerary</span><input placeholder="Ask about the itinerary" required maxLength={500}
+    <form onSubmit={ask} className="tp-chat-composer">
+      <label><span className="sr-only">Ask about the itinerary</span><input placeholder="Ask anything about the trip" required maxLength={500}
         value={prompt} onChange={event => setPrompt(event.target.value)} /></label>
-      <button className="button secondary" type="submit" disabled={busy || !prompt.trim()} aria-label="Send message"><Send size={16} aria-hidden="true" /></button>
+      <button className="tp-send" type="submit" disabled={busy || !prompt.trim()} aria-label="Send message"><Send size={16} aria-hidden="true" /></button>
     </form>
   </section>;
 }

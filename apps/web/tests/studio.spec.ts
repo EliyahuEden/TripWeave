@@ -8,7 +8,7 @@ test("resizes and focuses workspace panels, filters pins, and adds a mapped sugg
   expect(response.ok()).toBeTruthy();
   const trip = await response.json() as Trip;
   await page.goto("/trips/" + trip.id + "/studio");
-  await expect(page.locator(".signature-toolbar")).toBeVisible();
+  await expect(page.locator("#trip-title")).toBeVisible();
   const panel = page.getByRole("region", { name: "Interactive map" });
   const mode = page.getByRole("group", { name: "Studio view" });
   const split = page.getByRole("separator", { name: "Resize Assistant panel" });
@@ -31,7 +31,7 @@ test("resizes and focuses workspace panels, filters pins, and adds a mapped sugg
   await expect(panel.getByText("No food on this day.")).toBeVisible();
   await expect(panel.getByRole("button", { name: /Show Chengdu Panda Base/ })).toHaveCount(0);
   await panel.getByRole("button", { name: "Attractions", exact: true }).click();
-  await expect(panel.getByRole("link", { name: /OpenStreetMap contributors/ })).toBeVisible();
+  await expect(panel.getByRole("link", { name: /OpenStreetMap/ }).first()).toBeVisible();
   await panel.getByRole("button", { name: /Show Chengdu Panda Base/ }).click();
   await expect(panel.getByRole("button", { name: /Show Chengdu Panda Base/ })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Full-screen map", exact: true }).click();
@@ -39,11 +39,12 @@ test("resizes and focuses workspace panels, filters pins, and adds a mapped sugg
   await expect(fullscreen).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(fullscreen).toHaveCount(0);
-  if (await mode.isVisible()) await mode.getByRole("button", { name: "AI", exact: true }).click();
+  if (await mode.isVisible()) await mode.getByRole("button", { name: "List", exact: true }).click();
   else await page.getByRole("button", { name: "Workspace", exact: true }).click();
-  const assistant = page.getByRole("complementary", { name: "AI travel assistant" });
-  await assistant.getByText("Explore places", { exact: true }).click();
-  const cards = assistant.locator(".studio-discovery");
+  const editor = page.getByRole("region", { name: "Itinerary editor" });
+  await editor.getByRole("group", { name: "Itinerary panel" }).getByRole("button", { name: "Ideas", exact: true }).click();
+  await editor.getByText("Explore places", { exact: true }).click();
+  const cards = editor.locator(".studio-discovery");
   await cards.getByRole("button", { name: "Food", exact: true }).click();
   await expect(cards.getByText("Jinli Ancient Street", { exact: true })).toBeVisible();
   await cards.getByRole("button", { name: "Save Jinli Ancient Street for later" }).click();
@@ -102,6 +103,8 @@ test("creates a trip, adds an activity, syncs the map, moves and persists it", a
   await expect(page.getByText("Meet at the entrance.")).toBeVisible();
   if (await map.isVisible()) await map.click();
   await expect(page.getByRole("button", { name: "Show Tea garden on itinerary" })).toHaveAttribute("aria-pressed", "true");
+  const ai = page.getByRole("group", { name: "Studio view" }).getByRole("button", { name: "AI", exact: true });
+  if (await ai.isVisible()) await ai.click();
   await page.getByRole("button", { name: "Check schedule" }).click();
   await expect(page.getByText("Partially verified", { exact: true })).toBeVisible();
   await expect(page.getByText(/Tea garden.*Set a start time/)).toBeVisible();

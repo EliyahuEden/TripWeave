@@ -91,9 +91,11 @@ test("opens a complete Explore itinerary and copies it into Planner", async ({ p
 test("carries exact dates through a complete AI draft even if place lookup fails", async ({ page }) => {
   await page.route("**/api/v1/trip-briefs/place-references", route => route.fulfill({ status: 503 }));
   await page.goto("/plan?destination=rome");
+  await page.getByRole("button", { name: /Date\/Duration/ }).click();
   await page.getByRole("radio", { name: "Exact dates" }).check();
   await page.getByLabel("Start date", { exact: true }).fill("2027-06-09");
   await page.getByLabel("End date", { exact: true }).fill("2027-06-11");
+  await page.getByRole("button", { name: "Confirm" }).click();
   await page.getByRole("button", { name: "Plan with AI", exact: true }).click();
   await expect(page).toHaveURL(/\/trips\/[^/]+\/studio\?plan=full&start=2027-06-09/, { timeout: 15_000 });
   const add = page.getByRole("button", { name: "Add proposed visits" });

@@ -47,7 +47,7 @@ test("plans six flexible Bucharest days and confirms dates inside Planner", asyn
   await expect(share.getByLabel("Invitation link")).toHaveValue(/\/join#/);
   await page.keyboard.press("Escape");
   await page.goto("/trips");
-  await page.getByRole("link", { name: /Draft Bucharest trip/ }).click();
+  await page.getByRole("link", { name: /Bucharest trip.*Draft/ }).click();
   await page.getByRole("button", { name: "Choose dates" }).click();
   const calendar = page.getByRole("dialog", { name: "Choose travel dates" });
   await calendar.getByLabel("Start date").fill("2027-12-06");
@@ -69,6 +69,8 @@ test("plans six flexible Bucharest days and confirms dates inside Planner", asyn
   await page.route("**/api/v1/trip-briefs/place-references", route => route.fulfill({json: { anchor: "Bucharest", places: [
     { name: "Caru cu Bere", latitude: 44.432, longitude: 26.098, category: "Other", article_id: 123456 },
   ] }}));
+  if (await switcher.isVisible()) await switcher.getByRole("button", { name: "List", exact: true }).click();
+  await page.getByRole("group", { name: "Itinerary panel" }).getByRole("button", { name: "Ideas", exact: true }).click();
   await page.getByText("Find nearby places", { exact: true }).click();
   await page.getByLabel("Place type").selectOption("Food");
   await page.getByRole("button", { name: "Find places", exact: true }).click();

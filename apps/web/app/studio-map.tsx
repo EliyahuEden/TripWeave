@@ -1,13 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { MapPin, Search } from "lucide-react";
+import { BedDouble, Heart, Landmark, MapPin, MapPinned, Plane, Search, ShoppingBag, Ticket, TrainFront, Utensils, type LucideIcon } from "lucide-react";
 import { CoordinateMap } from "./coordinate-map";
 import type { MapSuggestion } from "./place-finder";
 import { dateLabel, request, type Activity, type Category, type Commitment, type PlanningEvidence, type SamplePlace } from "./types";
 
 const filters = ["All stops", "Attractions", "Hotels", "Food", "Shopping", "Airports", "Train stations", "Saved", "Reservations"] as const;
 type Filter = typeof filters[number];
+const filterIcons: Record<Filter, LucideIcon> = {
+  "All stops": MapPinned, Attractions: Landmark, Hotels: BedDouble, Food: Utensils, Shopping: ShoppingBag,
+  Airports: Plane, "Train stations": TrainFront, Saved: Heart, Reservations: Ticket,
+};
 const searchable: Partial<Record<Filter, Category>> = {
   Attractions: "Sightseeing", Hotels: "Stay", Food: "Food", Shopping: "Shopping", Airports: "Airport", "Train stations": "Train station",
 };
@@ -29,13 +33,14 @@ function matches(activity: Activity, filter: Filter, savedNames: Set<string>) {
   }
 }
 
-export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, references = [], saved, catalog, commitments, legs, onDay, onSelect, onAdd, onDiscover }: {
+export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, references = [], saved, catalog, commitments, legs, dayColors, onDay, onSelect, onAdd, onDiscover }: {
   activities: Activity[]; day: string; dates: string[]; selected: string | null; suggestion?: MapSuggestion;
   overview: boolean;
   allowRouting: boolean;
   saved: string[]; catalog: SamplePlace[]; commitments: Commitment[]; onDay: (day: string) => void;
   legs: DayTravelLeg[];
   references?: MapSuggestion[];
+  dayColors?: Record<string, string>;
   onDiscover?: (category: Category) => void;
   onSelect: (id: string | null) => void; onAdd?: (place: MapSuggestion) => void;
 }) {
@@ -72,24 +77,30 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   const info = filter === "Reservations" ? commitments.filter(item => item.kind === "reservation") : [];
   const markerLabel = filter === "Reservations" ? "reservation markers" : filter === "Saved" ? "saved places" : filter.toLowerCase();
   return <>
-    <div className="studio-map-toolbar">
-      <label>Map day<select value={overview ? "" : day} onChange={event => onDay(event.target.value)}>
-        <option value="">Trip overview</option>
-        {dates.map((date, index) => <option key={date} value={date}>Day {index + 1} · {dateLabel(date, { month: "short", day: "numeric" })}</option>)}
-      </select></label>
-      <div className="studio-filter-row" role="group" aria-label="Map categories">
-        {filters.map(item => <button key={item} type="button" aria-pressed={item === filter} onClick={() => {
-          if (selected) onSelect(null);
-          setRequested(item);
-        }}>{item}</button>)}
+    <div className="studio-map-toolbar tp-map-toolbar">
+      <div className="studio-filter-row tp-map-chips" role="group" aria-label="Map categories">
+        {filters.map(item => {
+          const Icon = filterIcons[item];
+          return <button key={item} type="button" data-filter={item.toLowerCase().replace(/\s+/g, "-")} aria-pressed={item === filter} onClick={() => {
+            if (selected) onSelect(null);
+            setRequested(item);
+          }}><Icon size={15} aria-hidden="true" />{item}</button>;
+        })}
       </div>
-      {onDiscover && searchCategory && <button className="button quiet" type="button" onClick={() => onDiscover(searchCategory)}>
-        <Search size={15} aria-hidden="true" /> Find {filter.toLowerCase()} nearby</button>}
+      <div className="tp-map-subbar">
+        <label className="tp-map-day">Map day<select value={overview ? "" : day} onChange={event => onDay(event.target.value)}>
+          <option value="">Trip overview</option>
+          {dates.map((date, index) => <option key={date} value={date}>Day {index + 1} · {dateLabel(date, { month: "short", day: "numeric" })}</option>)}
+        </select></label>
+        {onDiscover && searchCategory && <button className="tp-map-pill" type="button" onClick={() => onDiscover(searchCategory)}>
+          <Search size={15} aria-hidden="true" /> Find {filter.toLowerCase()} nearby</button>}
+      </div>
+      {filter !== "All stops" && !visible.length && <p className="studio-map-message" role="status">No {markerLabel} {overview ? "in this trip" : "on this day"}.</p>}
     </div>
-    {filter !== "All stops" && !visible.length && <p className="studio-map-message" role="status">No {markerLabel} {overview ? "in this trip" : "on this day"}.</p>}
-    <CoordinateMap key={overview ? "overview" : day} activities={visible} previewIds={previewIds}
+    <CoordinateMap key={overview ? "overview" : day} activities={visible} previewIds={previewIds} dayColors={dayColors}
       referenceIds={extra.filter(place => place.article_id).map(place => "preview-" + place.id)} selected={selected}
       onSelect={onSelect} route={activeRoute?.coordinates} />
+    <div className="tp-map-dock">
     {readyForRoute && <details className="studio-map-legs" open={activeRoute ? true : undefined}>
       <summary>Walking route preview</summary>
       <p>Preview sends the day’s mapped stop coordinates to the OpenStreetMap routing service. The result is an estimate for this stop order.</p>
@@ -123,5 +134,6 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
     </div>}
     {!!info.length && <div className="studio-map-message"><strong>Recorded reservations without coordinates</strong>
       <ul>{info.map(item => <li key={item.id}>{item.title}</li>)}</ul></div>}
+    </div>
   </>;
 }

@@ -185,7 +185,7 @@ test("saves preferences and reloads a trip budget with actual expense totals", a
 test("draws the local Belém basemap and keeps sample timings unknown", async ({ page }, testInfo) => {
   await page.goto("/samples/lisbon");
   if (testInfo.project.name === "mobile") await page.getByRole("button", { name: "Map", exact: true }).click();
-  await expect(page.getByRole("link", { name: /OpenStreetMap contributors/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Interactive map" }).getByRole("link", { name: /OpenStreetMap/ }).first()).toBeVisible();
   await page.getByRole("button", { name: "Show Belém Tower on itinerary" }).click();
   await expect(page.getByRole("button", { name: "Show Belém Tower on itinerary" })).toHaveAttribute("aria-pressed", "true");
 });
@@ -225,7 +225,8 @@ test("saves a travel day and shows it in the studio and trip mode", async ({ pag
   await expect(page.getByText("Journey stages saved.")).toBeVisible();
   await page.getByRole("link", { name: "Open studio", exact: true }).click();
   await expect(page.getByText(/0 activities \/ Lisbon \/ Travel day/)).toBeVisible();
-  await page.getByRole("link", { name: "Trip mode", exact: true }).click();
+  await page.locator(".tp-menu > summary").click();
+  await page.getByRole("navigation", { name: "Trip tools" }).getByRole("link", { name: "Trip mode", exact: true }).click();
   await expect(page.getByText(/Lisbon \/ Travel day \/ Times shown/)).toBeVisible();
 });
 
@@ -236,7 +237,7 @@ test("opens a shareable sample place detail with provenance", async ({ page }) =
   await expect(page).toHaveURL(/\/explore\/lisbon-tower$/);
   await expect(page.getByRole("heading", { name: "Belém Tower", exact: true })).toBeVisible();
   await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: /OpenStreetMap contributors/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /OpenStreetMap/ }).first()).toBeVisible();
 });
 
 
