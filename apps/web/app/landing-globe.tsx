@@ -36,6 +36,9 @@ export function LandingGlobe() {
               if (!button) continue;
               button.style.left = point.x + "%";
               button.style.top = point.y + "%";
+              button.style.width = point.width + "%";
+              button.style.height = point.height + "%";
+              button.style.setProperty("--marker-depth", String(point.depth));
               button.hidden = !point.visible;
             }
           },
@@ -81,6 +84,7 @@ export function LandingGlobe() {
       <div className="globe-markers" aria-label="Globe destinations" hidden={!ready}>
         {destinationPresets.map(city => <button className="globe-marker" type="button" key={city.slug}
           ref={button => { if (button) controls.current.set(city.slug, button); else controls.current.delete(city.slug); }}
+          data-city={city.slug}
           aria-label={`${city.landmark}, ${city.name}`} aria-pressed={city === destination} onClick={() => choose(city)} hidden>
           <span className="globe-marker-label">{city.landmark}</span>
         </button>)}

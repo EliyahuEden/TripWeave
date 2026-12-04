@@ -12,7 +12,8 @@
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  background: radial-gradient(ellipse at 82% 48%, #143b73 0, #0a254a 42%, #081a36 65%, #07162f 85%);
+  background: radial-gradient(ellipse at 99% 56%, #473c8766, transparent 51%),
+    radial-gradient(ellipse at 78% 52%, #1862a1 0, #0e315f 42%, #081a36 67%, #07162f 89%);
   color: #f8fbff;
 }
 .landing-hero::before {
@@ -62,32 +63,49 @@
   margin-inline: clamp(-64px, -3vw, -16px);
   min-width: 0;
 }
-.globe-stage { min-height: clamp(360px, 45vw, 660px); position: relative; isolation: isolate; }
+.globe-stage {
+  min-height: clamp(360px, 45vw, 660px); position: relative; isolation: isolate;
+}
+.globe-stage::before {
+  position: absolute; z-index: -1; inset: 6% 2%; content: ""; pointer-events: none;
+  background: radial-gradient(ellipse at 42% 40%, #31b9fc57, transparent 61%),
+    radial-gradient(ellipse at 69% 63%, #a578f054, transparent 59%);
+  mask-image: radial-gradient(ellipse closest-side, black 60%, transparent 100%);
+}
+.globe-stage[data-ready="true"] { touch-action: none; user-select: none; }
 .globe-poster, .globe-canvas, .globe-markers { position: absolute; inset: 0; width: 100%; height: 100%; }
 .globe-poster {
-  background: url(/earth-poster.webp) 50% 50% / min(89%, 585px) auto no-repeat;
-  filter: drop-shadow(0 0 32px #447fe15c);
+  background: url(/earth-poster.webp) center / contain no-repeat;
   transition: opacity 240ms;
+  pointer-events: none;
 }
 .globe-stage[data-ready="true"] .globe-poster { opacity: 0; }
 .globe-stage[data-ready="false"] .globe-canvas { visibility: hidden; }
-.globe-canvas { display: block; cursor: grab; touch-action: pan-y; }
-.globe-canvas:active { cursor: grabbing; }
-.globe-markers { pointer-events: none; }
+.globe-canvas { display: block; cursor: grab; }
+.globe-stage[data-dragging="true"] :is(.globe-canvas, .globe-marker) { cursor: grabbing; }
+.globe-markers { z-index: 2; pointer-events: none; }
 .globe-marker {
-  position: absolute; transform: translate(-50%, -50%); min-width: 35px; min-height: 35px;
-  background: transparent; border: 0; cursor: pointer; pointer-events: auto; color: #fff;
+  position: absolute; z-index: var(--marker-depth, 0);
+  min-width: 28px; min-height: 28px; padding: 0;
+  transform: translate(-50%, -50%);
+  background: transparent; border: 0;
+  cursor: grab; pointer-events: auto; color: #fff; -webkit-tap-highlight-color: transparent;
 }
 .globe-marker[hidden], .globe-markers[hidden] { display: none; }
 .globe-marker-label {
-  display: none; position: absolute; z-index: 2; white-space: nowrap; left: 26px; top: 24px;
+  display: none; position: absolute; white-space: nowrap; left: 50%; top: calc(100% + 4px); transform: translateX(-50%);
   background: #0a2347; border: 1px solid #90cced; padding: 5px 8px; border-radius: 6px; font-size: .72rem; font-weight: 700;
+  pointer-events: none;
 }
+.globe-marker:is(:hover, :focus-visible, [aria-pressed="true"]) { z-index: 100; }
 .globe-marker:is(:hover, :focus-visible, [aria-pressed="true"]) .globe-marker-label { display: block; }
+.globe-stage[data-dragging="true"] .globe-marker:hover .globe-marker-label { display: none; }
 .globe-discover {
   position: relative; display: grid; align-items: start; justify-items: center; gap: 12px;
   align-content: center; padding: 0 12px 25px; margin-top: -34px; z-index: 1; min-height: 100px;
+  pointer-events: none;
 }
+.globe-discover :is(button, a) { pointer-events: auto; }
 .globe-caption { display: flex; align-items: center; gap: 8px; margin: 0; color: #c7dcf5; font-size: .81rem; }
 .globe-continents { display: flex; justify-content: center; flex-wrap: wrap; gap: 2px 6px; }
 .globe-continents button { border: 0; background: transparent; color: #c7dcf5; min-height: 34px; padding: 3px 6px; cursor: pointer; font: inherit; font-size: .77rem; }
@@ -121,7 +139,6 @@
   .landing-copy h1 { max-width: 12ch; font-size: clamp(2.72rem, 10vw, 4.65rem); text-wrap: wrap; }
   .landing-copy p { margin-block: 14px; }
   .globe-stage { min-height: min(100vw, 400px); margin-top: -4px; }
-  .globe-poster { background-size: min(94%, 410px); }
   .globe-discover { margin-top: -17px; padding-bottom: 20px; }
   .globe-destinations button { min-height: 42px; }
   .globe-continents button { min-height: 42px; }
