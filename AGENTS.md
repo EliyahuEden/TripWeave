@@ -1,0 +1,54 @@
+# TripWeave: notes for coding agents
+
+TripWeave is a trip planner: a Next.js web app (`apps/web`) and a FastAPI API (`apps/api`). The goal is to match
+Trip.com's Trip.Planner in UI and AI while keeping TripWeave's own brand. **The current task list is in
+[docs/codex-handoff.md](docs/codex-handoff.md). Read it before starting.**
+
+## Layout
+
+- `apps/api/tripweave/`: FastAPI app (`main.py` holds every route), SQLAlchemy models (`models.py`), Alembic migrations.
+  - `assistant.py`: the AI trip assistant (OpenAI Responses API tool loop with the tools `get_itinerary`, `search_places`, `update_itinerary` and `reply`).
+  - `place_search.py`: Google Places API (New). `day_routes.py`: Google Routes API travel times per leg.
+  - `optimizer.py` + `proposals.py`: the existing "Optimize route" day reordering. `feasibility.py`: schedule checks.
+  - `trip_prompt.py`: reads a free-text trip request (dates, group size, pace, interests).
+  - `provider_budget.py`: daily spending cap for paid APIs. `provider_http.py`: outbound HTTP helpers.
+- `apps/web/app/`:
+  - `studio.tsx`: the three-panel trip studio. `studio-map.tsx`, `street-map.tsx`, `coordinate-map.tsx`: the map (MapLibre with OpenStreetMap tiles).
+  - `trip-assistant.tsx`: the AI chat panel. `plan/prompt/prompt-planner.tsx`: the "plan from a prompt" page.
+  - `planner.css`: studio styles (`--tp-*` tokens). `types.ts`: shared types and the `request()` helper.
+
+## Commands
+
+The Python venv is at `.venv` in the repo root. On Windows use `.venv/Scripts/python`; elsewhere use `.venv/bin/python`.
+
+```sh
+# backend tests (from apps/api)
+PYTHONIOENCODING=utf-8 ../../.venv/Scripts/python -m pytest -q
+# web (from apps/web)
+npx tsc --noEmit -p .
+npm run build
+PLAYWRIGHT_CHANNEL=chrome npx playwright test     # main browser suite (no AI, no Google)
+PLAYWRIGHT_CHANNEL=chrome npm run test:e2e:ai     # AI + Google flows against tests/ai/fake-providers.py
+```
+
+All of these must pass before you call a task done. The main browser suite has an occasional flaky test, so re-run
+just the failures with `--last-failed` before treating one as real.
+
+## Rules
+
+- **Additive API changes only.** Don't rename or remove existing routes or response fields; the web app and tests depend on them.
+- **Every external call goes through the existing provider pattern:**
+  - a `configured()` function that returns `None` when the key or cost limits are missing;
+  - a cost charged through `provider_budget.reserve(engine, COST_KEY)` before calling;
+  - a short in-memory cache;
+  - `ProviderUnavailable`, turned into a 503 with a friendly message.
+  - The UI must still work, using fallbacks, when a provider is off or fails.
+- **Fake providers for tests.** New Google/OpenAI calls need a stand-in in `apps/web/tests/ai/fake-providers.py` and a base URL setting (see `provider_http.base_url`). Unit tests use fake provider classes and never touch the network.
+- **Google's rules:**
+  - Google route data must not be drawn as lines on our OpenStreetMap map. Show times as text with "Google Maps" credit, and link out to Google Maps directions.
+  - Keep the map and photo credits visible.
+- **Never print, log or commit API keys.** Local keys live in `apps/api/.env.local`, which is git-ignored. It is loaded only when `TRIPWEAVE_ENV_FILE` points at it.
+- **Brand:** TripWeave blue/white/aqua with DM Sans. Don't copy Trip.com's logos, images, wording or code. Use the existing `--tp-*` CSS tokens.
+- **Writing style for any UI text:** short, plain words. Use real data only and never invent facts about places (opening days, prices).
+- Keep functions small and match the style of the file you're editing. Comments say *why*, not *what*.
+- Don't commit unless asked. One task = one focused change with its tests.
