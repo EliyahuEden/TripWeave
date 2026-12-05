@@ -206,3 +206,63 @@ def test_day_routes_turn_provider_failure_into_503(app, monkeypatch):
     with TestClient(app) as client:
         trip = plan_day(client)
         assert client.get(f"/api/v1/trips/{trip['id']}/day-routes", params={"day": "2027-05-10"}).status_code == 503
+
+
+def test_matrix_estimates_both_directions_when_google_is_off():
+    stops = [stop("a", 0, 0), stop("b", 0.008, 0)]
+    matrix = day_routes.travel_matrix(None, stops, NOW.date(), LISBON, pytest.fail, NOW)
+    assert {pair: fact.value for pair, fact in matrix.items()} == {("a", "b"): 16, ("b", "a"): 16}
+    assert all(fact.confidence == "estimated" for fact in matrix.values())
+
+
+def test_matrix_charges_requested_elements_and_caches_reversed_order(monkeypatch):
+    provider = day_routes.GoogleRoutesProvider("fake-key")
+    requests = []
+
+    def google(url, body, headers, timeout):
+        assert url.endswith("/distanceMatrix/v2:computeRouteMatrix")
+        mode = body["travelMode"]
+        requests.append((mode, len(body["origins"]) * len(body["destinations"])))
+        if mode == "TRANSIT":
+            assert body["departureTime"].endswith("Z")
+            return [{"condition": "ROUTE_NOT_FOUND"}]
+        return [{"originIndex": i, "destinationIndex": j, "condition": "ROUTE_EXISTS",
+                 "duration": "420s" if mode == "WALK" else "1080s"}
+                for i in range(len(body["origins"])) for j in range(len(body["destinations"]))]
+
+    monkeypatch.setattr(day_routes, "post_json", google)
+    charges = []
+    stops = [stop("a", 0, 0), stop("b", 0.008, 0), stop("c", 0.05, 0)]
+    matrix = day_routes.travel_matrix(provider, stops, NOW.date(), LISBON,
+                                     lambda key, units: charges.append((key, units)), NOW)
+    assert matrix["a", "b"].value == matrix["b", "a"].value == 7
+    assert all(matrix[pair].value == 18 for pair in (("a", "c"), ("c", "a"), ("b", "c"), ("c", "b")))
+    assert {mode: sum(units for kind, units in requests if kind == mode) for mode, _ in requests} == {
+        "WALK": 2, "TRANSIT": 4, "DRIVE": 4,
+    }
+    assert charges == [(day_routes.LEG_COST, units) for _, units in requests]
+    assert day_routes.travel_matrix(provider, stops[::-1], NOW.date(), LISBON, pytest.fail, NOW) == matrix
+
+
+def test_route_proposal_previews_and_applies_to_mapped_unscheduled_stops(app, monkeypatch):
+    monkeypatch.setattr(day_routes, "configured", lambda: None)
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        day = "2027-05-10"
+        trip = client.post("/api/v1/trips", json=dict(name="Lisbon", destinations=["Lisbon"], start_date=day,
+                                                       end_date=day, timezone="Europe/Lisbon")).json()
+        path = f"/api/v1/trips/{trip['id']}"
+        for name, lat, start in (("Castle", 38.71, "09:00"), ("Tower", 38.74, None), ("Museum", 38.711, None)):
+            added = client.post(path + "/activities", json={"revision": trip["revision"], "day": day,
+                "duration_minutes": 60, "start_time": start,
+                "place": {"name": name, "category": "Sightseeing", "latitude": lat, "longitude": -9.14}})
+            assert added.status_code == 201, added.text
+            trip = added.json()
+        preview = client.post(path + "/schedule-proposals", json={"revision": trip["revision"], "route_day": day}).json()
+        assert preview["route"]["before_minutes"] - preview["route"]["after_minutes"] >= 10
+        assert client.get(path).json() == trip
+        applied = client.post(path + f"/schedule-proposals/{preview['id']}/apply", json={"revision": trip["revision"]})
+        assert applied.status_code == 200, applied.text
+        assert [(row["place"]["name"], row["start_time"]) for row in applied.json()["activities"]] == [
+            ("Castle", "09:00:00"), ("Museum", "10:05:00"), ("Tower", "12:05:00"),
+        ]

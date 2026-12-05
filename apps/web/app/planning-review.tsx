@@ -22,8 +22,8 @@ const unavailable = {
   protected_day: "This day is reserved for travel or rest. Choose a stay day to schedule these visits.",
   missing_travel: "Add a current travel estimate for each leg of the existing route to compare it.",
   missing_starts: "Set distinct start times and order the day by start time before comparing routes.",
-  route_too_large: "Route comparisons support up to 10 activities per day.",
-  no_improvement: "No shorter route fits the available travel data and existing time slots.",
+  route_too_large: "Route comparisons support up to 12 activities per day.",
+  no_improvement: "No route saves 10 minutes while keeping the day's commitments.",
 };
 
 export function ScheduleResult({ result, activities }: { result: Feasibility; activities: Activity[] }) {
@@ -58,8 +58,10 @@ export function ScheduleProposalDetails({ proposal, activities, onInspect }: {
     <p>{proposal.result.status === "partially_verified" ?
       "The proposal has no known hard conflicts. Some travel facts remain unverified." : "The proposed schedule passed its checks."}</p>
     {pendingText}
-    {proposal.route && <p className="route-comparison"><strong>{proposal.route.estimated ? "Estimated transit" : "Transit"}{" "}
-      {proposal.route.before_minutes} min → {proposal.route.after_minutes} min</strong> · {dateLabel(proposal.route.day, dayLong)} · Uses the existing start times</p>}
+    {proposal.route && <p className="route-comparison"><strong>
+      {proposal.route_source ? "Estimated travel" : proposal.route.estimated ? "Estimated transit" : "Transit"}{" "}
+      {proposal.route.before_minutes} min → {proposal.route.after_minutes} min</strong> · {dateLabel(proposal.route.day, dayLong)}
+      {" · "}{proposal.route_source || "Uses the existing start times"}</p>}
     {onInspect ? <ul className="studio-proposal-list" aria-label="Proposed itinerary changes">
       {proposal.changes.map(change => <li key={change.activity_id}>
         <strong>{names.get(change.activity_id) ?? "Activity from an earlier revision"}</strong>

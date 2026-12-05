@@ -131,7 +131,7 @@ test("creates a trip from a prompt and reviews its map before approval", async (
   await page.getByRole("button", { name: "Try Chengdu" }).click();
   await page.getByRole("button", { name: "Review trip brief" }).click();
   await expect(page.getByRole("heading", { name: "Confirm your trip brief" })).toBeFocused();
-  await expect(page.getByLabel("Destination 1", { exact: true })).toHaveValue("Chengdu");
+  await expect(page.getByRole("button", { name: /^Remove Chengdu, .*China/ })).toBeVisible();
   await expect(page.getByLabel("End date")).toHaveValue("2027-05-15");
   await expect(page.getByLabel("Chengdu Panda Base")).toBeChecked();
   await page.getByLabel("Leave arrival day open").check();
@@ -186,7 +186,7 @@ test("plans a trip across two cities outside the sample catalogs", async ({ page
   await page.getByLabel("Your trip idea").fill("Plan six days in Paris then Kyoto from 2027-05-10 to 2027-05-15. I like gardens.");
   await page.getByRole("button", { name: "Review trip brief" }).click();
   await expect(page.getByLabel("Destination 1", { exact: true })).toHaveValue("Paris");
-  await expect(page.getByLabel("Destination 2", { exact: true })).toHaveValue("Kyoto");
+  await expect(page.getByRole("button", { name: /^Remove Kyoto, .*Japan/ })).toBeVisible();
   await page.getByRole("button", { name: "Find matching cities" }).first().click();
   await page.getByRole("button", { name: /Paris, .*France.*Europe\/Paris/ }).click();
   await page.getByLabel("Time zone for destination 2").fill("Asia/Tokyo");

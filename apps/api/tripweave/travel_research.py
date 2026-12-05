@@ -93,31 +93,36 @@ class GoogleTravelProvider:
              "X-Goog-FieldMask": "originIndex,destinationIndex,status,condition,duration,fallbackInfo"},
             timeout,
         )
-        if not isinstance(body, list):
-            raise ProviderUnavailable()
-        results = {}
-        seen = set()
-        for cell in body:
-            if not isinstance(cell, dict):
-                continue
-            origin, dest = cell.get("originIndex", 0), cell.get("destinationIndex", 0)
-            if (type(origin) is not int or type(dest) is not int or origin == dest
-                    or not (0 <= origin < len(matches) and 0 <= dest < len(matches))):
-                continue
-            pair = (origin, dest)
-            if pair in seen:
-                results.pop(pair, None)
-                continue
-            seen.add(pair)
-            status = cell.get("status", {})
-            duration = cell.get("duration")
-            if (isinstance(status, dict) and status.get("code", 0) == 0 and not cell.get("fallbackInfo")
-                    and cell.get("condition") == "ROUTE_EXISTS" and isinstance(duration, str)
-                    and re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,9})?s", duration)):
-                minutes = int((Decimal(duration[:-1]) / 60).to_integral_value(rounding=ROUND_CEILING))
-                if 0 < minutes <= 1440:
-                    results[pair] = minutes
-        return results
+        return {pair: minutes for pair, minutes in parse_matrix(body, len(matches), len(matches)).items()
+                if pair[0] != pair[1]}
+
+
+def parse_matrix(body: object, origins: int, destinations: int) -> dict[tuple[int, int], int]:
+    if not isinstance(body, list):
+        raise ProviderUnavailable()
+    results = {}
+    seen = set()
+    for cell in body:
+        if not isinstance(cell, dict):
+            continue
+        origin, dest = cell.get("originIndex", 0), cell.get("destinationIndex", 0)
+        if (type(origin) is not int or type(dest) is not int
+                or not (0 <= origin < origins and 0 <= dest < destinations)):
+            continue
+        pair = (origin, dest)
+        if pair in seen:
+            results.pop(pair, None)
+            continue
+        seen.add(pair)
+        status = cell.get("status", {})
+        duration = cell.get("duration")
+        if (isinstance(status, dict) and status.get("code", 0) == 0 and not cell.get("fallbackInfo")
+                and cell.get("condition") == "ROUTE_EXISTS" and isinstance(duration, str)
+                and re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,9})?s", duration)):
+            minutes = int((Decimal(duration[:-1]) / 60).to_integral_value(rounding=ROUND_CEILING))
+            if 0 < minutes <= 1440:
+                results[pair] = minutes
+    return results
 
 
 def opening_fact(match: Match, day: date, zone: ZoneInfo) -> Fact[tuple[OpeningWindow, ...]] | None:

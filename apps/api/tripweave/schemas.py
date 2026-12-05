@@ -299,6 +299,7 @@ class ScheduleProposal(BaseModel):
     changes: list[ScheduleChange]
     unscheduled_ids: list[str] = Field(default_factory=list)
     route: RouteComparison | None = None
+    route_source: str | None = None
     unavailable: Literal["missing_travel", "missing_starts", "route_too_large", "no_improvement", "protected_day"] | None = None
 
 

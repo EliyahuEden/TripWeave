@@ -8,7 +8,7 @@ Results are read-only, kept in memory for a few minutes, and charged per leg act
 
 import math
 import os
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from threading import Lock
 from time import monotonic
@@ -17,12 +17,18 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
 
+from .feasibility import Fact
 from .provider_http import ProviderUnavailable, base_url, post_json
+from .travel_research import parse_matrix
 
 SOURCE = "Google Maps"
 LEG_COST = "TRIPWEAVE_ROUTE_ELEMENT_MAX_MICROS"
 WALK_METERS = 1500
 MAX_LEGS = 12
+MAX_MATRIX_STOPS = 12
+MATRIX_TRANSIT_LIMIT = 100
+WALK_DETOUR = 1.3
+WALK_METERS_PER_MINUTE = 75
 TIMEOUT = 5.0
 CACHE_SECONDS = 600
 CACHE_SIZE = 512
@@ -82,12 +88,19 @@ class RoutesProvider(Protocol):
     def route(self, origin: Stop, destination: Stop, mode: Mode, departs: datetime | None,
               timeout: float) -> Found | None: ...
 
+    def matrix(self, origins: list[Stop], destinations: list[Stop], mode: Mode, departs: datetime | None,
+               timeout: float) -> dict[tuple[int, int], int]: ...
+
+
+def _waypoint(stop: Stop) -> dict:
+    return {"location": {"latLng": {"latitude": stop.latitude, "longitude": stop.longitude}}}
+
 
 def meters_between(a: Stop, b: Stop) -> float:
     radians = math.radians
     d_lat, d_lng = radians(b.latitude - a.latitude), radians(b.longitude - a.longitude)
     h = math.sin(d_lat / 2) ** 2 + math.cos(radians(a.latitude)) * math.cos(radians(b.latitude)) * math.sin(d_lng / 2) ** 2
-    return 2 * 6371000 * math.asin(math.sqrt(h))
+    return 2 * 6371000 * math.asin(math.sqrt(min(1, h)))
 
 
 def _seconds(value: object) -> float | None:
@@ -144,14 +157,26 @@ class GoogleRoutesProvider:
         self._base = base_url("TRIPWEAVE_GOOGLE_ROUTES_URL", "https://routes.googleapis.com")
 
     def route(self, origin: Stop, destination: Stop, mode: Mode, departs: datetime | None, timeout: float) -> Found | None:
-        point = lambda stop: {"location": {"latLng": {"latitude": stop.latitude, "longitude": stop.longitude}}}
-        body: dict = {"origin": point(origin), "destination": point(destination), "travelMode": API_MODES[mode],
+        body: dict = {"origin": _waypoint(origin), "destination": _waypoint(destination), "travelMode": API_MODES[mode],
                       "languageCode": "en", "units": "METRIC"}
         if mode == "transit" and departs is not None:
             body["departureTime"] = departs.astimezone(UTC).isoformat().replace("+00:00", "Z")
         reply = post_json(f"{self._base}/directions/v2:computeRoutes", body,
                           {"X-Goog-Api-Key": self._key, "X-Goog-FieldMask": FIELDS}, timeout, limit=524288)
         return parse_route(reply)
+
+    def matrix(self, origins: list[Stop], destinations: list[Stop], mode: Mode, departs: datetime | None,
+               timeout: float) -> dict[tuple[int, int], int]:
+        body: dict = {"origins": [{"waypoint": _waypoint(stop)} for stop in origins],
+                      "destinations": [{"waypoint": _waypoint(stop)} for stop in destinations],
+                      "travelMode": API_MODES[mode]}
+        if departs is not None:
+            body["departureTime"] = departs.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        reply = post_json(f"{self._base}/distanceMatrix/v2:computeRouteMatrix", body,
+                          {"X-Goog-Api-Key": self._key,
+                           "X-Goog-FieldMask": "originIndex,destinationIndex,status,condition,duration,fallbackInfo"},
+                          timeout)
+        return parse_matrix(reply, len(origins), len(destinations))
 
 
 class _Cache:
@@ -242,3 +267,62 @@ def day_routes(provider: RoutesProvider, stops: list[Stop], day: date, zone: Zon
                                      directions_url=directions_url(a, b, mode)))
                 break
     return legs
+
+
+def _coordinates(stop: Stop) -> tuple[float, float]:
+    return stop.latitude, stop.longitude
+
+
+def _matrix_mode(provider: RoutesProvider, stops: list[Stop], pairs: set[tuple[int, int]], mode: Mode,
+                 departs: datetime | None, charge, found: dict[tuple[int, int], int], deadline: float):
+    # Group origins with the same destinations to avoid paying for diagonal or wrong-mode cells.
+    groups = defaultdict(list)
+    for origin in range(len(stops)):
+        destinations = tuple(dest for dest in range(len(stops)) if (origin, dest) in pairs)
+        if destinations:
+            groups[destinations].append(origin)
+    for destinations, origins in groups.items():
+        limit = MATRIX_TRANSIT_LIMIT // len(destinations) if mode == "transit" else len(origins)
+        for offset in range(0, len(origins), limit):
+            batch = origins[offset:offset + limit]
+            start = [stops[i] for i in batch]
+            end = [stops[i] for i in destinations]
+            slot = (departs.weekday(), departs.utcoffset()) if departs else None
+            key = ("matrix", provider.name, mode, tuple(map(_coordinates, start)), tuple(map(_coordinates, end)), slot)
+            cells = cache.get(key)
+            if cells is None:
+                timeout = deadline - monotonic()
+                if timeout <= 0:
+                    raise ProviderUnavailable()
+                charge(LEG_COST, len(start) * len(end))
+                cells = provider.matrix(start, end, mode, departs, timeout)
+                cache.put(key, cells)
+            found.update({(batch[i], destinations[j]): minutes for (i, j), minutes in cells.items()})
+
+
+def travel_matrix(provider: RoutesProvider | None, stops: list[Stop], day: date, zone: ZoneInfo, charge,
+                  now: datetime | None = None) -> dict[tuple[str, str], Fact[int]]:
+    """Compare directional travel at a common local time so candidate orders share the same costs."""
+    if not 2 <= len(stops) <= MAX_MATRIX_STOPS:
+        return {}
+    ordered = sorted(stops, key=_coordinates)
+    distances = {(i, j): meters_between(a, b) for i, a in enumerate(ordered) for j, b in enumerate(ordered) if i != j}
+    short = {pair for pair, meters in distances.items() if 0 < meters <= WALK_METERS}
+    long = {pair for pair, meters in distances.items() if meters > WALK_METERS}
+    found: dict[tuple[int, int], int] = {}
+    if provider is not None:
+        departs, _ = departure(day, time(12), zone, now or datetime.now(UTC))
+        deadline = monotonic() + TIMEOUT
+        try:
+            _matrix_mode(provider, ordered, short, "walk", None, charge, found, deadline)
+            _matrix_mode(provider, ordered, long, "transit", departs, charge, found, deadline)
+            _matrix_mode(provider, ordered, long - found.keys(), "drive", None, charge, found, deadline)
+        except ProviderUnavailable:
+            pass
+    return {
+        (ordered[i].id, ordered[j].id): (
+            Fact(found[i, j], "estimated", provider.name) if (i, j) in found
+            else Fact(math.ceil(meters * WALK_DETOUR / WALK_METERS_PER_MINUTE), "estimated", "straight-line walking")
+        )
+        for (i, j), meters in distances.items()
+    }

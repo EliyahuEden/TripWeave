@@ -5,11 +5,10 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import evidence, itinerary_import, starter, trips
+from . import evidence, itinerary_import, route_planning, starter, trips
 from .feasibility import Stop, validate
 from .generator import Pace, build_schedule
 from .models import Place, PlanProposal, Trip
-from .optimizer import optimize_day
 from .repair import propose_schedule
 from .schemas import AppliedSchedule, CompareSavedDay, DayFocus, RouteComparison, SavedDayOption, ScheduleChange, ScheduleProposal
 
@@ -28,6 +27,7 @@ def draft(
 ) -> ScheduleDraft:
     plan = plan if plan is not None else evidence.snapshot(db, trip)
     route = None
+    route_source = None
     unavailable = None
     remaining = []
     if build_pace is not None:
@@ -46,19 +46,20 @@ def draft(
     else:
         if route_day not in plan.rules.allowed_dates:
             raise HTTPException(422, "Choose a day within the trip dates.")
-        optimized = optimize_day(tuple(stop for stop in plan.stops if stop.day == route_day),
-                                 plan.locks, plan.zone_for(route_day), at=plan.at, openings=plan.openings, travel=plan.travel,
-                                 commitments=plan.rules.commitments)
+        stops = tuple(stop for stop in plan.stops if stop.day == route_day)
+        matrix, places = route_planning.day_matrix(db, plan, stops)
+        optimized = route_planning.reorder(plan, stops, route_day, matrix, places)
         candidate = tuple(stop for stop in plan.stops if stop.day < route_day) + optimized.stops + tuple(
             stop for stop in plan.stops if stop.day > route_day)
         unavailable = optimized.unavailable
         if optimized.before_minutes is not None and optimized.after_minutes is not None:
             route = RouteComparison(day=route_day, before_minutes=optimized.before_minutes, after_minutes=optimized.after_minutes,
                                     estimated=optimized.estimated)
+            route_source = route_planning.source_label(optimized.sources)
     result = validate(candidate, plan.zone, **plan.options())
     changes = schedule_changes(plan, candidate)
     view = ScheduleProposal(revision=trip.revision, result=result, changes=changes, route=route, unavailable=unavailable,
-                            unscheduled_ids=remaining)
+                            route_source=route_source, unscheduled_ids=remaining)
     if not changes or result.status == "infeasible" or (build_pace is not None and not any(
         change.old_start_time is None and change.start_time is not None for change in changes
     )):

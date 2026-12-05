@@ -19,7 +19,8 @@ import { ApiError, dateLabel, request, type DraftPlace, type JourneyDraft, type 
 type City = "lisbon" | "chengdu";
 type Destination = { name: string; timezone: string | null; days?: number | null };
 type CityMatch = { id: string; name: string; region: string; country: string; timezone: string; latitude?: number; longitude?: number };
-type RouteStop = { id: string; name: string; timezone: string; days?: number; arrival_day: boolean; cityId?: string; point?: WorldPoint };
+type RouteStop = { id: string; name: string; timezone: string; days?: number; arrival_day: boolean; cityId?: string;
+  cityLabel?: string; cityMatches?: CityMatch[]; point?: WorldPoint };
 type Brief = {
   destination: City | null;
   destinations: Destination[];
@@ -64,10 +65,42 @@ function routeStops(values: Destination[]) {
     timezone: value.timezone ?? timezoneFor(value.name), days: value.days ?? undefined, arrival_day: false }));
 }
 
-function DestinationField({ number, value, automatic, onChange, onChoose }: {
-  number: number; value: string; automatic?: boolean; onChange: (name: string) => void; onChoose: (name: string, option: CityMatch) => void;
+function cityName(value: string) {
+  return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().trim();
+}
+
+function cityLabel(option: CityMatch) {
+  return Array.from(new Set([option.name, option.region, option.country].filter(Boolean))).join(", ");
+}
+
+function chooseCity(stop: RouteStop, option: CityMatch, onlyMatch: boolean): RouteStop {
+  const label = cityLabel(option);
+  const name = onlyMatch && cityName(stop.name) === cityName(option.name) ? option.name
+    : /^(Lisbon|Chengdu)$/i.test(option.name) ? `${option.name}, ${option.country}` : label;
+  const point = option.latitude !== undefined && option.longitude !== undefined
+    ? { name: option.name, lat: option.latitude, lon: option.longitude } : undefined;
+  return { ...stop, name: name.length <= 120 ? name : option.name.slice(0, 120), timezone: option.timezone,
+    cityId: option.id, cityLabel: label, cityMatches: undefined, point };
+}
+
+async function resolvePromptStop(stop: RouteStop): Promise<RouteStop> {
+  if (stop.name.trim().length < 2) return stop;
+  try {
+    const matches = await request<CityMatch[]>(`/destinations/search?q=${encodeURIComponent(stop.name.trim())}`);
+    const queryName = cityName(stop.name.split(",")[0]);
+    const exact = matches.filter(option => cityName(option.name) === queryName);
+    const choice = matches.length === 1 ? matches[0] : exact.length === 1 ? exact[0] : undefined;
+    return choice ? chooseCity(stop, choice, matches.length === 1) : { ...stop, cityMatches: matches };
+  } catch {
+    return stop;
+  }
+}
+
+function DestinationField({ number, value, automatic, initialMatches, onChange, onChoose }: {
+  number: number; value: string; automatic?: boolean; initialMatches?: CityMatch[];
+  onChange: (name: string) => void; onChoose: (option: CityMatch, onlyMatch: boolean) => void;
 }) {
-  const [matches, setMatches] = useState<CityMatch[]>();
+  const [matches, setMatches] = useState(initialMatches);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [edited, setEdited] = useState(false);
@@ -112,13 +145,11 @@ function DestinationField({ number, value, automatic, onChange, onChoose }: {
       {busy ? "Looking up cities…" : "Find matching cities"}</button>}
     {automatic && busy && <small role="status">Finding cities…</small>}
     {failed && <p role="status">City lookup is unavailable. You can enter the destination and time zone.</p>}
-    {matches && (matches.length ? <ul ref={results} aria-label={`City matches for destination ${number}`}>{matches.map(option => {
-      const label = Array.from(new Set([option.name, option.region, option.country].filter(Boolean))).join(", ");
-      const simple = /^(Lisbon|Chengdu)$/i.test(option.name) ? `${option.name}, ${option.country}` : label;
-      return <li key={option.id}><button type="button" className="button quiet" onClick={() => {
-        onChoose(simple.length <= 120 ? simple : option.name.slice(0, 120), option); setEdited(false); setMatches(undefined);
-      }}><strong>{label}</strong><small>{option.timezone}</small></button></li>;
-    })}</ul> : <p role="status">No matching city. You can enter the destination and time zone.</p>)}
+    {matches && (matches.length ? <ul ref={results} aria-label={`City matches for destination ${number}`}>{matches.map(option =>
+      <li key={option.id}><button type="button" className="button quiet" onClick={() => {
+        onChoose(option, matches.length === 1); setEdited(false); setMatches(undefined);
+      }}><strong>{cityLabel(option)}</strong><small>{option.timezone}</small></button></li>
+    )}</ul> : <p role="status">No matching city. You can enter the destination and time zone.</p>)}
   </div>;
 }
 
@@ -307,8 +338,9 @@ export function PromptPlanner({ structured = false, initialDestination }: {
       } else {
         interpreted = await readLocally();
       }
+      const resolved = await Promise.all(routeStops(interpreted.destinations ?? []).map(resolvePromptStop));
       setBrief({ ...interpreted, pace: interpreted.pace ?? preferredPace.current ?? "balanced" });
-      setRoute(routeStops(interpreted.destinations ?? []));
+      setRoute(resolved);
       setPlaces([]);
       setUndated(!interpreted.start_date && !interpreted.end_date);
       setDraftLength(interpreted.duration_days ?? 6);
@@ -448,7 +480,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
         <p className="tp-pop-title">{searching ? "Finding places…" : "Matching places"}</p>
         <ul className="tp-suggest" ref={suggestionList}>
           {found?.matches.map(option => {
-            const label = Array.from(new Set([option.name, option.region, option.country].filter(Boolean))).join(", ");
+            const label = cityLabel(option);
             return <li key={option.id}><button type="button" onClick={() => {
               const simple = /^(Lisbon|Chengdu)$/i.test(option.name) ? `${option.name}, ${option.country}` : label;
               addDestination(simple.length <= 120 ? simple : option.name.slice(0, 120), option.timezone, option.id,
@@ -696,14 +728,19 @@ export function PromptPlanner({ structured = false, initialDestination }: {
         <fieldset className="prompt-route"><legend>Destinations in travel order</legend>
           {route.map((stop, index) => <div key={stop.id} className="prompt-stop">
             <div className="form-pair atlas-fields">
-              <DestinationField number={index + 1} value={stop.name} automatic={structured}
+              {stop.cityLabel ? <div>
+                <span className="tp-dest-chip">{stop.cityLabel}
+                  <button type="button" aria-label={`Remove ${stop.cityLabel}`} onClick={() => removeDestination(stop.id)}>
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </span>
+              </div> : <DestinationField number={index + 1} value={stop.name} automatic={structured} initialMatches={stop.cityMatches}
                 onChange={name => {
-                  setRoute(current => current.map(item => item.id === stop.id ? { ...item, name, timezone: timezoneFor(name), cityId: undefined, point: undefined } : item));
-                }} onChoose={(name, option) => {
-                  const point = option.latitude !== undefined && option.longitude !== undefined ?
-                    { name: option.name, lat: option.latitude, lon: option.longitude } : undefined;
-                  setRoute(current => current.map(item => item.id === stop.id ? { ...item, name, timezone: option.timezone, cityId: option.id, point } : item));
-                }} />
+                  setRoute(current => current.map(item => item.id === stop.id ? { ...item, name, timezone: timezoneFor(name),
+                    cityId: undefined, cityMatches: undefined, point: undefined } : item));
+                }} onChoose={(option, onlyMatch) => {
+                  setRoute(current => current.map(item => item.id === stop.id ? chooseCity(item, option, onlyMatch) : item));
+                }} />}
               <label>Time zone for destination {index + 1}<input value={stop.timezone} required maxLength={80} placeholder="e.g. Asia/Tokyo"
                 onChange={event => setRoute(current => current.map(item => item.id === stop.id ? { ...item, timezone: event.target.value } : item))} /></label>
             </div>
@@ -716,10 +753,8 @@ export function PromptPlanner({ structured = false, initialDestination }: {
                 <button type="button" className="button quiet" aria-label={`Move destination ${index + 1} earlier`} disabled={index === 0} onClick={() => moveDestination(index, -1)}>Earlier</button>
                 <button type="button" className="button quiet" aria-label={`Move destination ${index + 1} later`} disabled={index === route.length - 1} onClick={() => moveDestination(index, 1)}>Later</button>
               </div>}
-              {(!structured || route.length > 1) && <button type="button" className="button quiet" aria-label={`Remove destination ${index + 1}`} onClick={() => {
-                setRoute(current => current.filter(item => item.id !== stop.id));
-                setPlaces(current => current.filter(place => place.destination !== stop.name.trim()));
-              }}>Remove</button>}
+              {!stop.cityLabel && (!structured || route.length > 1) && <button type="button" className="button quiet"
+                aria-label={`Remove destination ${index + 1}`} onClick={() => removeDestination(stop.id)}>Remove</button>}
             </div>
           </div>)}
           <button type="button" className="button secondary" disabled={route.length >= 10} onClick={() => setRoute(current => [...current, { id: crypto.randomUUID(), name: "", timezone: "", arrival_day: false }])}>Add destination</button>

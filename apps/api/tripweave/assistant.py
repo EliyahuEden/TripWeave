@@ -51,6 +51,7 @@ How to work:
     fewer on a relaxed pace, every evening on a packed one.
   * Group each day around one or two neighbourhoods so walks stay short. Order stops as one line or loop through the area,
     keeping places that are next to each other back to back; never leave an area and come back later the same day.
+  * Check long_travel from update_itinerary and consider swapping stops with legs over 25 minutes for nearby alternatives.
   * Mix landmark sights with local favourites, parks or viewpoints, markets and food that fit the preferences.
   * Give each stop a start_time (HH:MM, local) and a realistic duration, leave travel gaps of 10-30 minutes, start days around 09:00-10:00 and end by about 22:00.
   * Respect opening hours you were given; don't place a museum after it closes. get_itinerary gives each day's weekday:
@@ -345,8 +346,9 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
         if role not in ("owner", "editor") or trip.archived:
             return {"error": "The traveller cannot edit this trip."}
         before = trip.revision
+        long_travel: list[str] = []
         try:
-            changes, warnings = itinerary_edits.apply(db, trip, turn.actor_id, operations, turn.refs)
+            changes, warnings = itinerary_edits.apply(db, trip, turn.actor_id, operations, turn.refs, long_travel=long_travel)
         except itinerary_edits.EditError as exc:
             db.rollback()
             return {"error": str(exc), "applied": False}
@@ -370,6 +372,8 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
         result["free_time_over_an_hour"] = gaps
         result["note"] = ("When building or filling days, fill these with nearby stops. Leave them when the traveller asked "
                           "for free time or a lighter day.")
+    if long_travel:
+        result["long_travel"] = long_travel
     return result
 
 

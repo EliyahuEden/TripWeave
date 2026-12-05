@@ -1,7 +1,8 @@
 import os
+from contextlib import nullcontext
 from datetime import UTC, datetime
 
-from sqlalchemy import Engine, update
+from sqlalchemy import Connection, Engine, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -16,7 +17,7 @@ def configured_micros(key: str) -> int:
     return int(value)
 
 
-def reserve(engine: Engine, cost_key: str, units: int = 1):
+def reserve(engine: Engine | Connection, cost_key: str, units: int = 1):
     cost = configured_micros(cost_key) * units
     maximum = configured_micros("TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS")
     if cost > maximum:
@@ -24,7 +25,7 @@ def reserve(engine: Engine, cost_key: str, units: int = 1):
     day = datetime.now(UTC).date()
     table = ProviderDailyBudget.__table__
     insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
-    with engine.begin() as connection:
+    with (nullcontext(engine) if isinstance(engine, Connection) else engine.begin()) as connection:
         connection.execute(insert(table).values(date=day, reserved_micros=0).on_conflict_do_nothing())
         result = connection.execute(update(table).where(table.c.date == day, table.c.reserved_micros <= maximum - cost)
                                     .values(reserved_micros=table.c.reserved_micros + cost))

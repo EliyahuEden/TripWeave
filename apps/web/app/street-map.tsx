@@ -145,6 +145,8 @@ export function StreetMap({ activities, selected, previewIds, route, dayColors, 
       label.className = "street-leg";
       // Past a comfortable walk the minutes mislead (people take transit), so show the distance instead.
       label.textContent = estimate.meters > 3000 ? distanceLabel(estimate.meters) : `~${estimate.minutes} min walk`;
+      label.setAttribute("role", "img");
+      label.setAttribute("aria-label", label.textContent);
       label.title = "Estimate from straight-line distance";
       return [new module.Marker({ element: label }).setLngLat([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]).addTo(instance)];
     });

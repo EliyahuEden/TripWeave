@@ -63,6 +63,33 @@ test("plans the trip from the prompt page hand-off and keeps the new version", a
   expect(await stops(page, trip.id)).toHaveLength(3);
 });
 
+test("selects a unique exact city from the prompt and starts planning with AI", async ({ page }) => {
+  await page.goto("/plan/prompt");
+  await page.getByLabel("Your trip idea").fill("Plan 4 days in RÓME, Italy from 2027-05-10 to 2027-05-13.");
+  await page.getByRole("button", { name: "Review trip brief" }).click();
+  await expect(page.getByRole("button", { name: "Remove Rome, Lazio, Italy" })).toBeVisible();
+  await expect(page.getByLabel("Time zone for destination 1")).toHaveValue("Europe/Rome");
+  await page.getByRole("button", { name: "Plan with AI", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toContainText("3 changes", { timeout: 20_000 });
+  await expect(page).toHaveURL(/\/trips\/[^/]+\/studio/);
+});
+
+test("leaves ambiguous cities for the traveller to choose", async ({ page }) => {
+  await page.goto("/plan/prompt");
+  await page.getByLabel("Your trip idea").fill("Plan 4 days in Valencia from 2027-05-10 to 2027-05-13.");
+  await page.getByRole("button", { name: "Review trip brief" }).click();
+  const matches = page.getByRole("list", { name: "City matches for destination 1" });
+  const spain = matches.getByRole("button", { name: /^Valencia, .*Spain/ });
+  await expect(spain).toBeVisible();
+  await expect(matches.getByRole("button", { name: /^Valencia, .*Venezuela/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Plan with AI", exact: true })).toBeDisabled();
+  await spain.click();
+  const remove = page.getByRole("button", { name: /^Remove Valencia, .*Spain/ });
+  await expect(remove).toBeVisible();
+  await remove.click();
+  await expect(page.getByRole("button", { name: "Plan with AI", exact: true })).toBeDisabled();
+});
+
 test("clears a day on request and returns to the previous version", async ({ page }) => {
   const trip = await newTrip(page);
   const added = await page.request.post(`/api/v1/trips/${trip.id}/activities`, { data: {
@@ -78,6 +105,22 @@ test("clears a day on request and returns to the previous version", async ({ pag
   await expect.poll(() => stops(page, trip.id)).toEqual(["2027-05-10 Tram 28 ride"]);
   await expect(page.getByText("Previous version restored", { exact: true })).toBeVisible();
   await expect(page.getByText("1 change undone: previous version restored")).toBeVisible();
+});
+
+test("reorders an AI-planned day using Google travel times and restores it in one undo", async ({ page }) => {
+  const trip = await newTrip(page);
+  await page.goto(`/trips/${trip.id}/studio`);
+  const panel = await ask(page, "Plan a zigzag day");
+  await expect(panel.getByText("Reordered day 1 to cut travel from 1 h 14 min to 39 min (Google Maps)")).toBeVisible();
+  await expect.poll(async () => {
+    const saved = await (await page.request.get(`/api/v1/trips/${trip.id}`)).json() as Trip;
+    return saved.activities.map(stop => [stop.place.name, stop.start_time]);
+  }).toEqual([["Castle Viewpoint", "09:00:00"], ["Riverside Garden", "10:40:00"], ["Old Tram Museum", "12:45:00"]]);
+
+  const decision = page.getByRole("region", { name: "Itinerary updated by AI" });
+  await decision.getByRole("button", { name: "Return to previous version" }).click();
+  await expect(decision).toHaveCount(0);
+  await expect.poll(() => stops(page, trip.id)).toEqual([]);
 });
 
 test("shows real walking and transit times between stops, with directions", async ({ page }) => {

@@ -12,7 +12,7 @@ from datetime import date, time
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import evidence, trips
+from . import evidence, route_planning, trips
 from .feasibility import validate
 from .models import Activity, Place, Trip, TripDay
 
@@ -74,7 +74,8 @@ def trip_days(db: Session, trip: Trip) -> list[date]:
     return list(db.scalars(select(TripDay.date).where(TripDay.trip_id == trip.id).order_by(TripDay.date)))
 
 
-def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: dict[str, PlaceRef]) -> tuple[list[str], list[str]]:
+def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: dict[str, PlaceRef], *,
+          long_travel: list[str] | None = None) -> tuple[list[str], list[str]]:
     """Apply `operations` in order. Returns (what changed, schedule warnings). Raises EditError on a bad edit."""
     if not operations:
         raise EditError("No changes were given.")
@@ -113,6 +114,8 @@ def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: 
 
     trips.bump(db, trip, trip.revision, actor_id, "activity.assistant")
     changes: list[str] = []
+    touched: set[date] = set()
+    added_ids: set[str] = set()
     for op in operations:
         action = op.get("action")
         if action not in ACTIONS:
@@ -142,12 +145,15 @@ def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: 
             db.flush()
             ordered.insert(position, row)
             renumber(day, ordered)
+            touched.add(day)
+            added_ids.add(row.id)
             changes.append(f"Added {ref.name} to day {op['day']}")
         elif action == "remove":
             row = activity(op.get("activity_id"))
             if row.locked:
                 raise EditError(f"{place_name(row)} is locked by the traveller and cannot be removed.")
             day, name = row.day, place_name(row)
+            touched.add(day)
             drop(row)
             renumber(day)
             changes.append(f"Removed {name}")
@@ -157,6 +163,7 @@ def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: 
             if row.locked and row.day != day:
                 raise EditError(f"{place_name(row)} is locked to its day.")
             old_day = row.day
+            touched.update((old_day, day))
             target = [item for item in trips.activity_rows(db, trip.id, day) if item.id != row.id]
             position = op.get("position")
             position = len(target) if position is None else position
@@ -176,6 +183,7 @@ def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: 
             row = activity(op.get("activity_id"))
             if row.locked:
                 raise EditError(f"{place_name(row)} is locked; its time cannot change.")
+            touched.add(row.day)
             row.start_time = _clock(op.get("start_time"))
             if op.get("duration_minutes") is not None:
                 row.duration_minutes = _minutes(op.get("duration_minutes"), row.duration_minutes)
@@ -184,6 +192,7 @@ def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: 
             changes.append(f"Retimed {place_name(row)}")
         else:
             day = day_of(op.get("day"))
+            touched.add(day)
             removed = [row for row in trips.activity_rows(db, trip.id, day) if not row.locked]
             for row in removed:
                 drop(row)
@@ -191,6 +200,46 @@ def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: 
             changes.append(f"Cleared {len(removed)} stops from day {op['day']}")
     db.flush()
     plan = evidence.snapshot(db, trip)
+    if long_travel is not None:
+        route_changes = _review_routes(db, plan, days, touched, added_ids, long_travel)
+        if route_changes:
+            changes = route_changes + changes
+            plan = evidence.snapshot(db, trip)
     result = validate(plan.stops, plan.zone, **plan.options())
     warnings = sorted({item.code for item in result.diagnostics if item.severity in ("conflict", "preference")})
     return changes, warnings
+
+
+def _travel_time(minutes: int) -> str:
+    hours, rest = divmod(minutes, 60)
+    return f"{hours} h {rest:02d} min" if hours else f"{rest} min"
+
+
+def _review_routes(db, plan, days, touched, added_ids, long_travel):
+    rows = {row.id: row for row in plan.rows}
+    route_changes = []
+    for number, day in enumerate(days, 1):
+        if day not in touched:
+            continue
+        stops = tuple(stop for stop in plan.stops if stop.day == day)
+        matrix, places = route_planning.day_matrix(db, plan, stops, editing=True)
+        if not matrix:
+            continue
+        new_stops = frozenset(stop.id for stop in stops if stop.id in added_ids)
+        if len(new_stops) >= 3 and day not in plan.protected_days and len(matrix) == len(stops) * (len(stops) - 1):
+            route = route_planning.reorder(plan, stops, day, matrix, places, flexible_ids=new_stops)
+            options = plan.options() | {"locks": tuple(lock for lock in plan.locks if lock.day == day)}
+            if route.after_minutes is not None and validate(route.stops, plan.zone, **options).status != "infeasible":
+                stops = route.stops
+                for position, stop in enumerate(stops):
+                    rows[stop.id].position = position
+                    rows[stop.id].start_time = stop.start
+                credit = route_planning.source_label(route.sources)
+                route_changes.append(f"Reordered day {number} to cut travel from {_travel_time(route.before_minutes)} "
+                                     f"to {_travel_time(route.after_minutes)} ({credit or 'estimates'})")
+        for first, second in zip(stops, stops[1:]):
+            fact = matrix.get((first.id, second.id))
+            if fact is not None and fact.value > 25:
+                long_travel.append(f"Day {number}: {places[first.place_id].name} to {places[second.place_id].name}: "
+                                   f"{_travel_time(fact.value)} ({fact.source})")
+    return route_changes

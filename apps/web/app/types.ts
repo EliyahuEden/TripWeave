@@ -109,6 +109,7 @@ export type ScheduleProposal = {
   revision: number;
   result: Feasibility;
   route: { day: string; before_minutes: number; after_minutes: number; estimated: boolean } | null;
+  route_source?: string | null;
   unscheduled_ids?: string[];
   unavailable: "missing_travel" | "missing_starts" | "route_too_large" | "no_improvement" | "protected_day" | null;
   changes: { activity_id: string; old_start_time: string | null; start_time: string | null;

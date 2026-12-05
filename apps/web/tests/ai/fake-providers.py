@@ -53,6 +53,11 @@ def script(request: str, round_number: int):
                  tool("update_itinerary", {"operations": [op("add", 1, "P1", "10:00"), op("add", 1, "P2", "14:00"),
                                                           op("add", 2, "P3", "10:00")]}, 2),
                  answer("Your days are planned.")]
+    elif text.startswith("plan a zigzag day"):
+        steps = [tool("search_places", {"query": "top sights", "kind": "attraction", "destination": None}, 1),
+                 tool("update_itinerary", {"operations": [op("add", 1, "P1", "09:00"), op("add", 1, "P2", "12:00"),
+                                                          op("add", 1, "P3", "15:00")]}, 2),
+                 answer("Your day is planned.")]
     elif "clear day 1" in text:
         steps = [tool("get_itinerary", {}, 1), tool("update_itinerary", {"operations": [op("clear_day", 1)]}, 2),
                  answer("Day 1 is free now.")]
@@ -92,6 +97,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"routes": [{"duration": "1080s", "distanceMeters": 4200, "legs": [{"steps": [
                     {"travelMode": "WALK"}, {"travelMode": "TRANSIT", "transitDetails": {"transitLine": line}}]}]}]})
             return self.send(200, {"routes": [{"duration": "380s", "distanceMeters": 520}]})
+        if self.path == "/routes/distanceMatrix/v2:computeRouteMatrix":
+            def index(point):
+                latitude = point["waypoint"]["location"]["latLng"]["latitude"]
+                return round((latitude - LISBON[0]) / 0.004)
+
+            times = {(0, 1): 42, (1, 2): 32, (0, 2): 7}
+            return self.send(200, [
+                {"originIndex": i, "destinationIndex": j, "status": {}, "condition": "ROUTE_EXISTS",
+                 "duration": f"{60 * times.get(tuple(sorted((index(origin), index(dest)))), 18)}s"}
+                for i, origin in enumerate(body["origins"]) for j, dest in enumerate(body["destinations"])
+            ])
         if self.path == "/openai/responses":
             items = body.get("input") or []
             last_user = max((i for i, item in enumerate(items) if item.get("role") == "user"), default=0)

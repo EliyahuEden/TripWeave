@@ -7,11 +7,11 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 
-from tripweave import assistant, place_search
+from tripweave import assistant, day_routes, place_search
 from tripweave.main import create_app
 from tripweave.provider_http import ProviderUnavailable
 
-from test_place_search import FakeProvider
+from test_place_search import FakeProvider, RAW
 
 
 def call(name, args, call_id=None):
@@ -371,6 +371,51 @@ def test_long_free_stretches_are_reported_back_to_the_model(app, monkeypatch):
         [gap] = result["free_time_over_an_hour"]
         assert gap == "Day 1 (Monday): 2 h 45 min free between Time Out Market and Time Out Market"
         assert "free time" in result["note"]
+
+
+def test_ai_plan_reorders_and_reports_long_travel_then_undoes_the_whole_plan(app, monkeypatch):
+    class Sights(FakeProvider):
+        def search(self, *args):
+            return [place_search.parse_place(RAW | {
+                "id": f"sight{index}", "displayName": {"text": name}, "primaryType": "tourist_attraction",
+                "location": {"latitude": lat, "longitude": -9.14},
+            }) for index, (name, lat) in enumerate((("Tower", 38.74), ("Museum", 38.711), ("Garden", 38.75)))]
+
+    class Routes:
+        name = day_routes.SOURCE
+
+        def matrix(self, origins, destinations, mode, departs, timeout):
+            return {(i, j): 7 if mode == "walk" else 32
+                    for i in range(len(origins)) for j in range(len(destinations))}
+
+    model = FakeModel([call("search_places", {"query": "sights", "kind": "attraction", "destination": None})],
+                      [call("update_itinerary", {"operations": [add("P1", start="11:00"), add("P2", start="14:00"),
+                                                               add("P3", start="17:00")]})], [reply()])
+    use(monkeypatch, model, Sights())
+    monkeypatch.setattr(day_routes, "configured", lambda: Routes())
+    monkeypatch.setenv(day_routes.LEG_COST, "100")
+    day_routes.cache.clear()
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        path = f"/api/v1/trips/{trip['id']}"
+        previous = client.post(path + "/activities", json={"revision": trip["revision"], "day": trip["start_date"],
+            "duration_minutes": 60, "start_time": "09:00", "locked": True,
+            "place": {"name": "Castle", "category": "Sightseeing", "latitude": 38.71, "longitude": -9.14}}).json()
+
+        message = ask(client, trip["id"], "Plan day 1")[-1]["message"]
+        assert "Reordered day 1 to cut travel from 1 h 36 min to 46 min" in message["content"]["changes"][0]
+        saved = client.get(path).json()
+        assert saved["revision"] == previous["revision"] + 1
+        assert [(row["place"]["name"], row["start_time"]) for row in saved["activities"]] == [
+            ("Castle", "09:00:00"), ("Museum", "10:10:00"), ("Tower", "12:15:00"), ("Garden", "13:55:00"),
+        ]
+        result = next(json.loads(item["output"]) for item in reversed(model.seen[-1])
+                      if item.get("type") == "function_call_output")
+        assert len(result["long_travel"]) == 1 and "Museum to Tower: 32 min" in result["long_travel"][0]
+
+        undo = client.post(path + f"/assistant/messages/{message['id']}/undo", json={"revision": saved["revision"]})
+        assert undo.status_code == 200, undo.text
+        assert undo.json()["activities"] == previous["activities"]
 
 
 def test_only_one_hotel_can_be_added_in_a_request(app, monkeypatch):
