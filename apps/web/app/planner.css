@@ -470,7 +470,8 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
   .tp-save-state:not([data-notice]) { display: none; }
 }
 @media (min-width: 1180px) {
-  .tp-app { height: 100dvh; overflow: hidden; }
+  /* clip, not hidden: a hidden box can still be scrolled by focus or anchors, which once pushed the whole studio off screen. */
+  .tp-app { height: 100dvh; overflow: clip; }
 }
 @media (max-width: 1179px) {
   .tp-titlebar { position: sticky; top: 0; flex-wrap: wrap; row-gap: 0; padding-block: 6px; }
@@ -773,6 +774,8 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .ta-changes { padding: 10px 12px; border-radius: 10px; background: #e9f8f7; color: #155e5b; font-size: 13px; }
 .ta-changes p { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 680; }
 .ta-changes ul { margin: 6px 0 0; padding-inline-start: 20px; line-height: 1.5; }
+.ta-changes[data-undone] { background: #f1f4f9; color: var(--tp-muted); }
+.ta-changes[data-undone] li { text-decoration: line-through; text-decoration-color: #64748b80; }
 .ta-section { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--tp-line); }
 .ta-section h3 { margin: 0; color: var(--tp-ink); font: 720 14.5px/1.3 var(--title); letter-spacing: -0.005em; }
 .ta-section > p { margin: 0; color: var(--tp-ink-2); font-size: 14px; line-height: 1.6; max-width: 68ch; }

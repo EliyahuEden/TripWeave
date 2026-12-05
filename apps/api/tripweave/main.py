@@ -30,7 +30,7 @@ from .models import Activity, AssistantMessage, AuditEvent, HoursEstimate, Login
 from .planning_contracts import PlanningRequest, PlanningRunView, StarterRunRequest
 from .starter_contracts import ApproveDraftVisit, ApprovedVisit, StarterBrief, StarterBriefUpdate, StarterBriefView
 from . import account_export, assistant, commitments, itinerary_edits, group_planning, intercity, itinerary_import, itinerary_versions
-from . import city_index, journey_drafts, place_reference, place_search, provider_budget, prompt_model, starter, travel_management, trip_prompt, walking_routes, weather
+from . import city_index, journey_drafts, local_env, place_reference, place_search, provider_budget, prompt_model, starter, travel_management, trip_prompt, walking_routes, weather
 from .provider_http import ProviderUnavailable
 
 log = logging.getLogger("uvicorn.error")
@@ -1088,4 +1088,8 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     return app
 
 
+# Developer machines can opt in to a local key file (see local_env); it must be read before the app reads settings.
+_local_settings = local_env.load_from_setting()
+if _local_settings:
+    logging.getLogger("tripweave").info("Loaded %d settings from TRIPWEAVE_ENV_FILE", len(_local_settings))
 app = create_app()

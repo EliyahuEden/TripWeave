@@ -38,16 +38,29 @@ How to work:
 - Call get_itinerary first in every turn so you know the dates, destinations, preferences and current stops.
 - Use search_places to find real places. Only recommend or add places returned by search_places (by their ref). Never invent a place, rating, price or opening time.
 - When asked to plan, build or fill days, plan every requested day completely:
+  * First search for what the destination is known for: its top sights, and its signature local experiences (iconic foods and
+    the places famous for them, markets, sunset viewpoints, evening entertainment). A plan that skips a famous highlight in an
+    area the day already visits is a weak plan. Run several searches in one round when you can.
   * Morning, afternoon and evening, with a lunch and a dinner stop each day.
   * Pace: relaxed = 3-4 activities plus meals, balanced = 4-6 plus meals, packed = 6-8 plus meals. Default to balanced.
-  * Group each day around one or two neighbourhoods so walks stay short; order stops in a sensible walking order.
+  * Turn each interest into concrete stops: food lovers get a signature food stop each day besides lunch and dinner (a market,
+    bakery, café or tasting in that day's area); nature lovers a park or garden; culture lovers a museum or historic site.
+  * Fill the whole day: no gap longer than about 60 minutes between one stop ending and the next starting. Use the late
+    afternoon (about 16:00-19:00) for a café or pastry stop, a market, a stroll or a viewpoint at sunset.
+  * Evenings: on most days add something after dinner or a sunset stop before it (live music, a night viewpoint, a bar),
+    fewer on a relaxed pace, every evening on a packed one.
+  * Group each day around one or two neighbourhoods so walks stay short. Order stops as one line or loop through the area,
+    keeping places that are next to each other back to back; never leave an area and come back later the same day.
   * Mix landmark sights with local favourites, parks or viewpoints, markets and food that fit the preferences.
   * Give each stop a start_time (HH:MM, local) and a realistic duration, leave travel gaps of 10-30 minutes, start days around 09:00-10:00 and end by about 22:00.
-  * Respect opening hours you were given; don't place a museum after it closes.
+  * Respect opening hours you were given; don't place a museum after it closes. get_itinerary gives each day's weekday:
+    check closing days against it. update_itinerary reports added places that are closed that day: move or replace them.
+    Never claim in the reply which weekday a day falls on or that a place is open; the traveller sees the dates.
   * Don't repeat a place across days unless asked.
 - When asked to change the plan ("more relaxed", "swap", "add dinner", "move", "remove"), change only what the request needs, using update_itinerary. Locked stops are the traveller's fixed plans: never remove, move or retime them.
 - Apply changes yourself with update_itinerary; the traveller can keep the new version or go back in one click. Do not ask for permission first. Ask a short question only when the request is truly ambiguous.
-- For hotels, search kind "hotel" and suggest 2-4 options near where the days are spent. You cannot book or see live prices; say the traveller can check prices on a booking site.
+- For hotels, search kind "hotel" and suggest 2-4 options near where the days are spent, in the reply only. Never add a
+  hotel to the itinerary unless the traveller asks to add a specific one. You cannot book or see live prices; say the traveller can check prices on a booking site.
 - If search is unavailable or returns nothing useful, say so plainly instead of guessing.
 
 Always finish by calling reply exactly once:
@@ -159,6 +172,7 @@ class Turn:
         self.next_ref = 1
         self.changes: list[str] = []
         self.warnings: list[str] = []
+        self.hotels_added = 0
         self.base_revision: int | None = None
         self.applied_revision: int | None = None
         self.sample_only = places is None
@@ -281,10 +295,50 @@ def _search_places(turn: Turn, args: dict) -> dict:
     return {"live_search": True, "destination": destination, "places": results}
 
 
+GAP_MINUTES = 60
+
+
+def _gaps(turn: Turn) -> list[str]:
+    """Free stretches over an hour between timed stops, so the model can fill them when it is building a plan."""
+    plan = _get_itinerary(turn)
+    found = []
+    for day in plan["days"]:
+        timed = sorted((stop for stop in day["stops"] if stop["start_time"]), key=lambda stop: stop["start_time"])
+        for before, after in zip(timed, timed[1:]):
+            hours, minutes = map(int, before["start_time"].split(":"))
+            end = hours * 60 + minutes + (before["duration_minutes"] or 0)
+            hours, minutes = map(int, after["start_time"].split(":"))
+            gap = hours * 60 + minutes - end
+            if gap > GAP_MINUTES:
+                found.append(f"Day {day['day']} ({day['weekday']}): {gap // 60} h {gap % 60:02d} min free between "
+                             f"{before['name']} and {after['name']}")
+    return found[:12]
+
+
+def _closures(turn: Turn, operations: list) -> list[str]:
+    """Added places whose Google opening hours say they are closed on the weekday they were put on."""
+    weekdays = {day["day"]: day["weekday"] for day in _get_itinerary(turn)["days"]}
+    found = []
+    for op in operations:
+        if not isinstance(op, dict) or op.get("action") != "add":
+            continue
+        card, weekday = turn.cards.get(str(op.get("place_ref"))), weekdays.get(op.get("day"))
+        for line in (card or {}).get("hours") or []:
+            name, _, hours = str(line).partition(":")
+            if weekday and name.strip() == weekday and "closed" in hours.casefold():
+                found.append(f"{card['name']} is closed on {weekday}s (day {op['day']})")
+    return found
+
+
 def _update_itinerary(turn: Turn, args: dict) -> dict:
     operations = args.get("operations")
     if not isinstance(operations, list):
         return {"error": "operations must be a list."}
+    hotels = sum(1 for op in operations if isinstance(op, dict) and op.get("action") == "add"
+                 and getattr(turn.refs.get(str(op.get("place_ref"))), "kind", None) == "hotel")
+    if hotels and turn.hotels_added + hotels > 1:
+        return {"error": "Add at most one place to stay, and only when the traveller asks to add it. List hotel options in "
+                         "the reply's \"Where to stay\" section instead.", "applied": False}
     with Session(turn.engine, expire_on_commit=False) as db:
         trip = db.get(Trip, turn.trip_id)
         role = db.scalar(select(TripMember.role).where(TripMember.trip_id == trip.id, TripMember.user_id == turn.actor_id))
@@ -306,7 +360,17 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
         turn.applied_revision = trip.revision
         turn.changes.extend(changes)
         turn.warnings = warnings
-        return {"applied": True, "changes": changes, "schedule_warnings": warnings}
+        turn.hotels_added += hotels
+    result = {"applied": True, "changes": changes, "schedule_warnings": warnings}
+    closed = _closures(turn, operations)
+    if closed:
+        result["closed_that_day"] = closed
+    gaps = _gaps(turn)
+    if gaps:
+        result["free_time_over_an_hour"] = gaps
+        result["note"] = ("When building or filling days, fill these with nearby stops. Leave them when the traveller asked "
+                          "for free time or a lighter day.")
+    return result
 
 
 STEP_LABELS = {"get_itinerary": "Reading your itinerary", "update_itinerary": "Updating your itinerary"}
@@ -316,7 +380,10 @@ KIND_LABELS = {"attraction": "sights", "museum": "museums", "park": "parks and v
 
 def _step_label(name: str, args: dict) -> str:
     if name == "search_places":
-        return f"Searching {KIND_LABELS.get(args.get('kind'), 'places')}: {str(args.get('query', ''))[:60]}"
+        query = " ".join(str(args.get("query", "")).split())
+        if len(query) > 60:
+            query = query[:60].rsplit(" ", 1)[0] + "…"
+        return f"Searching {KIND_LABELS.get(args.get('kind'), 'places')}: {query}"
     return STEP_LABELS.get(name, "Thinking")
 
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CircleAlert, ExternalLink, Hotel, Landmark, LoaderCircle, MapPin, Plus, Send, Sparkles, Star, Utensils } from "lucide-react";
+import { Check, CircleAlert, ExternalLink, Hotel, Landmark, LoaderCircle, MapPin, Plus, Send, Sparkles, Star, Undo2, Utensils } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, dateLabel, request, type Trip } from "./types";
 
@@ -103,8 +103,9 @@ function Answer({ message, days, editable, busy, onAdd }: {
   const google = Object.values(places).some(card => card.source === "google-maps-platform");
   return <article className="ta-answer">
     {content.text && <p className="ta-lead">{content.text}</p>}
-    {content.changes && content.changes.length > 0 && <div className="ta-changes">
-      <p><Check size={14} aria-hidden="true" /> {content.changes.length === 1 ? "1 change" : `${content.changes.length} changes`} to your itinerary</p>
+    {content.changes && content.changes.length > 0 && <div className="ta-changes" data-undone={message.state === "undone" || undefined}>
+      <p>{message.state === "undone" ? <Undo2 size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
+        {" "}{content.changes.length === 1 ? "1 change" : `${content.changes.length} changes`}{message.state === "undone" ? " undone: previous version restored" : " to your itinerary"}</p>
       <ul>{content.changes.slice(0, 8).map((line, index) => <li key={index}>{line}</li>)}
         {content.changes.length > 8 && <li>and {content.changes.length - 8} more</li>}</ul>
     </div>}

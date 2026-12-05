@@ -17,7 +17,9 @@ MONTH_NUMBERS = {name: number for number, name in enumerate(MONTHS, start=1)}
 MONTH_NUMBERS.update({name[:3]: number for number, name in enumerate(MONTHS, start=1)})
 MONTH_PATTERN = "|".join(MONTH_NUMBERS)
 EXPLICIT_DATE = re.compile(rf"\b(?:\d{{4}}-\d{{2}}-\d{{2}}|({MONTH_PATTERN})\.? (\d{{1,2}})(?:st|nd|rd|th)?,? (\d{{4}}))\b")
-MONTH_RANGE = re.compile(rf"\b({MONTH_PATTERN})\.? (\d{{1,2}})\s*(?:to|[-–—])\s*(\d{{1,2}}),? (\d{{4}})\b")
+# "May 10-12, 2027", "May 10 to May 12, 2027", "Dec 28 through Jan 3, 2028": the year is written once, at the end.
+MONTH_RANGE = re.compile(rf"\b({MONTH_PATTERN})\.? (\d{{1,2}})(?:st|nd|rd|th)?\s*(?:to|until|through|[-–—])\s*"
+                         rf"(?:({MONTH_PATTERN})\.? )?(\d{{1,2}})(?:st|nd|rd|th)?,? (\d{{4}})\b")
 INTERESTS: dict[Category, str] = {
     "Culture": r"culture|cultural|history|historic|heritage|museums?|temples?|monasteries",
     "Nature": r"nature|parks?|gardens?|outdoors|wildlife|pandas?",
@@ -33,6 +35,12 @@ NUMBERS = {name: value for value, name in enumerate(
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(), start=1
 )}
 NUMBER_PATTERN = r"\d{1,3}|" + "|".join(NUMBERS)
+# Group words with no number, read only when no count like "2 travelers" was given.
+GROUP_SIZES = (
+    (rf"family of ({NUMBER_PATTERN})", None),
+    (r"couple|honeymoon|(?:with|and) (?:my|our) (?:partner|wife|husband|girlfriend|boyfriend|fianc[eé]e?)", 2),
+    (r"solo|on my own|by myself|alone", 1),
+)
 
 
 def _quantities(text: str, units: str) -> set[int]:
@@ -178,7 +186,10 @@ def interpret(data: PromptRequest) -> PromptBrief:
 
     dates = []
     invalid_date = False
+    ranges = list(MONTH_RANGE.finditer(text))
     for found in EXPLICIT_DATE.finditer(text):
+        if len(ranges) == 1 and ranges[0].start() <= found.start() and found.end() <= ranges[0].end():
+            continue  # "May 12, 2027" is the end of the range "May 10 to May 12, 2027"
         try:
             if found.group(1):
                 dates.append(date(int(found.group(3)), MONTH_NUMBERS[found.group(1)], int(found.group(2))))
@@ -186,11 +197,14 @@ def interpret(data: PromptRequest) -> PromptBrief:
                 dates.append(date.fromisoformat(found.group()))
         except ValueError:
             invalid_date = True
-    ranges = list(MONTH_RANGE.finditer(text))
     if not dates and len(ranges) == 1:
-        month, first_day, last_day, year = ranges[0].groups()
+        month, first_day, last_month, last_day, year = ranges[0].groups()
         try:
-            dates = [date(int(year), MONTH_NUMBERS[month], int(day)) for day in (first_day, last_day)]
+            end = date(int(year), MONTH_NUMBERS[last_month or month], int(last_day))
+            start = date(int(year), MONTH_NUMBERS[month], int(first_day))
+            if start > end and last_month:  # the range crosses New Year: the written year is the end's
+                start = start.replace(year=start.year - 1)
+            dates = [start, end]
         except ValueError:
             invalid_date = True
     elif ranges:
@@ -227,6 +241,13 @@ def interpret(data: PromptRequest) -> PromptBrief:
     if len(counts) == 1:
         count = next(iter(counts))
         result.travelers = count if 1 <= count <= 20 else None
+    if not counts:
+        for pattern, size in GROUP_SIZES:
+            found = re.search(rf"\b(?:{pattern})\b", text)
+            if found:
+                value = size or (int(found[1]) if found[1].isdecimal() else NUMBERS[found[1]])
+                result.travelers = value if 1 <= value <= 20 else None
+                break
     if counts and result.travelers is None:
         result.questions.append("Confirm a group size from 1 to 20 travelers.")
     result.interests = [item for item, words in INTERESTS.items() if re.search(rf"\b(?:{words})\b", text)]

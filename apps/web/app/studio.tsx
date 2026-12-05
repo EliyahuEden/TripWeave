@@ -98,7 +98,11 @@ export default function Studio() {
   const [notice, setNotice] = useState("");
   const [aiReady, setAiReady] = useState(false);
   // "Plan with AI" on the Plan page opens the studio with ?ai=plan: the assistant then plans every day.
-  const [autoPlan] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("ai") === "plan");
+  // Read after mount: on a client-side navigation from the Plan page the first render still sees the old address.
+  const [autoPlan, setAutoPlan] = useState(false);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("ai") === "plan") setAutoPlan(true);
+  }, []);
   const clearAutoPlan = useCallback(() => {
     const url = new URL(window.location.href);
     url.searchParams.delete("ai");

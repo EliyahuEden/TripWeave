@@ -342,7 +342,8 @@ export function PromptPlanner({ structured = false, initialDestination }: {
       preferences: { ...preferences, pace: input.brief.pace, interests: input.brief.interests },
       travel_month: travelMonth || null, travelers: input.brief.travelers };
     // With the live AI assistant on the server, a dated trip is created empty and the assistant plans every day in the studio.
-    const aiPlan = aiPlanning && structured && research && !undated && Boolean(brief.start_date);
+    // "Create it myself" passes generate=false; the structured page also asks for research before generating.
+    const aiPlan = aiPlanning && generate && (research || !structured) && !undated && Boolean(brief.start_date);
     const complete = research && structured && !aiPlan;
     const usesDraft = !aiPlan && (undated || complete);
     if (aiPlan) input.generate = false;
@@ -771,6 +772,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
           cityIds={Object.fromEntries(route.flatMap(stop => stop.cityId ? [[stop.name.trim(), stop.cityId]] : []))}
           open={names.length > 0 && cityPlaces.length === 0} />}
         <TripPreferenceFields value={preferences} onChange={setPreferences} />
+        {aiPlanning && !structured && !undated && <p className="prompt-help">The AI assistant plans every day with real places, meals and a place to stay. You can keep its plan or go back.</p>}
         {(structured || (undated && !manual)) && <p className="prompt-help">{structured ? "Get a draft with places to visit, lunch, and dinner for each stay day. Review the draft before saving it." :
           "Plan with AI can search Wikipedia using your destinations and interests. You review suggested visits before they’re added."}</p>}
         <div className="prompt-actions">
@@ -778,7 +780,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
             onClick={event => { if (event.currentTarget.form?.reportValidity()) void create(false, false); }}>Create it myself</button> :
             <button type="button" className="button quiet" disabled={Boolean(busy)} onClick={() => { setBrief(undefined); setError(""); setNeedsAccount(false); }}>Edit prompt</button>}
           {!structured && undated && !manual && <button type="button" className="button secondary" disabled={Boolean(busy) || !canCreate} onClick={() => void create()}>Start with a blank draft</button>}
-          <button type="submit" className="button primary" disabled={Boolean(busy) || !canCreate}>{structured ? "Plan with AI" : undated ? manual ? "Save editable draft" : "Plan with AI" : places.length || cityPlaces.length ? "Generate drafts" : "Save trip brief"} <ArrowRight size={16} aria-hidden="true" /></button>
+          <button type="submit" className="button primary" disabled={Boolean(busy) || !canCreate}>{structured || (aiPlanning && !undated) ? "Plan with AI" : undated ? manual ? "Save editable draft" : "Plan with AI" : places.length || cityPlaces.length ? "Generate drafts" : "Save trip brief"} <ArrowRight size={16} aria-hidden="true" /></button>
         </div>
       </form>}
       {busy && <p role="status">{busy === "reading" ? "Reading your trip idea…" : busy === "researching" ? "Finding places for your trip…" : "Saving your trip brief…"}</p>}

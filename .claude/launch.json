@@ -19,7 +19,8 @@
         "DATABASE_URL": "sqlite:///C:/Users/edene/AppData/Local/Temp/claude/s/688174626997/scratchpad/tripweave-design.sqlite3",
         "TRIPWEAVE_ORIGINS": "http://localhost:3101,http://127.0.0.1:3101",
         "TRIPWEAVE_PLANNER_MODE": "embedded",
-        "REDIS_URL": ""
+        "REDIS_URL": "",
+        "TRIPWEAVE_ENV_FILE": "C:/Users/edene/OneDrive/שולחן העבודה/Projects/TripWeave/apps/api/.env.local"
       }
     },
     {
