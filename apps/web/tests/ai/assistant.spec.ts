@@ -141,3 +141,27 @@ test("shows real walking and transit times between stops, with directions", asyn
   await expect(ride).toContainText("Tram 28");
   await expect(ride.getByRole("link", { name: "Directions" })).toHaveAttribute("href", /google\.com\/maps\/dir\/.*travelmode=transit/);
 });
+
+test("shows a daily limit notice alongside fallback travel estimates", async ({ page }) => {
+  const trip = await newTrip(page);
+  let revision = trip.revision;
+  for (const [name, latitude] of [["Castle", 38.7139], ["Cathedral", 38.7100]] as const) {
+    const added = await page.request.post(`/api/v1/trips/${trip.id}/activities`, { data: {
+      revision, day: trip.start_date, duration_minutes: 60,
+      place: { name, category: "Sightseeing", latitude, longitude: -9.1335 },
+    } });
+    expect(added.status()).toBe(201);
+    revision = (await added.json() as Trip).revision;
+  }
+  let detail = "Live travel times are paused until tomorrow (daily limit reached).";
+  await page.route(`**/api/v1/trips/${trip.id}/day-routes?*`, route => route.fulfill({ status: 503, json: { detail } }));
+  await page.goto(`/trips/${trip.id}/studio`);
+  const note = page.getByText("Live travel times paused until tomorrow. Showing estimates.", { exact: true });
+  await expect(note).toBeVisible();
+  await expect(page.locator(".tp-leg")).toContainText("estimate");
+
+  detail = "Travel times are temporarily unavailable. Try again in a moment.";
+  await Promise.all([page.waitForResponse(response => response.url().includes("/day-routes?")), page.reload()]);
+  await expect(page.locator(".tp-leg")).toContainText("estimate");
+  await expect(note).toHaveCount(0);
+});

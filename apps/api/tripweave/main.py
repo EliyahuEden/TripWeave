@@ -441,6 +441,8 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
                 if len(run) > 1:
                     legs += day_routes.day_routes(provider, run, day, zone, lambda key: provider_budget.reserve(engine, key))
                 run = []
+        except provider_budget.DailyLimitReached as exc:
+            raise HTTPException(503, "Live travel times are paused until tomorrow (daily limit reached).") from exc
         except ProviderUnavailable as exc:
             if legs:
                 return day_routes.DayRoutes(available=True, source=provider.name, legs=legs,

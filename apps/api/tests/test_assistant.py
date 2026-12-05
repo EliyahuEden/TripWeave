@@ -255,6 +255,36 @@ def test_a_found_place_can_be_added_to_a_day_without_a_model_call(app, monkeypat
                            json={"revision": added.json()["revision"], "day": "2027-05-12"}).status_code == 404
 
 
+def test_provider_categories_are_saved_by_ai_edits_and_place_cards(app, monkeypatch):
+    class LocalExperiences(FakeProvider):
+        def search(self, query, kind, center, radius, limit, timeout):
+            items = [
+                {"id": "class1", "primaryType": "educational_institution", "types": ["point_of_interest"],
+                 "displayName": {"text": "Pasta Cooking Class"}},
+                {"id": "market1", "primaryType": "market", "types": ["store"],
+                 "displayName": {"text": "Saturday Market"}},
+            ]
+            return [place_search.parse_place(RAW | item, kind) for item in items]
+
+    model = FakeModel([call("search_places", {"query": "local experiences", "kind": "attraction", "destination": None})],
+                      [call("update_itinerary", {"operations": [add("P1")]})],
+                      [reply("Try these.", [{"title": "More places", "body": "Another nearby stop.", "place_refs": ["P2"]}])])
+    use(monkeypatch, model, LocalExperiences())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        path = f"/api/v1/trips/{trip['id']}"
+        ask(client, trip["id"], "Add a cooking class")
+        planned = client.get(path).json()
+        assert [(stop["place"]["name"], stop["place"]["category"]) for stop in planned["activities"]] == [
+            ("Pasta Cooking Class", "Culture"),
+        ]
+        saved = client.post(path + "/assistant/places/P2/add", json={"revision": planned["revision"], "day": "2027-05-11"})
+        assert saved.status_code == 200, saved.text
+        assert [(stop["place"]["name"], stop["place"]["category"]) for stop in saved.json()["activities"]] == [
+            ("Pasta Cooking Class", "Culture"), ("Saturday Market", "Shopping"),
+        ]
+
+
 def test_capabilities_tell_the_plan_page_whether_ai_planning_is_on(app, monkeypatch):
     with TestClient(app) as client:
         use(monkeypatch, None)
@@ -378,6 +408,7 @@ def test_ai_plan_reorders_and_reports_long_travel_then_undoes_the_whole_plan(app
         def search(self, *args):
             return [place_search.parse_place(RAW | {
                 "id": f"sight{index}", "displayName": {"text": name}, "primaryType": "tourist_attraction",
+                "types": ["tourist_attraction"],
                 "location": {"latitude": lat, "longitude": -9.14},
             }) for index, (name, lat) in enumerate((("Tower", 38.74), ("Museum", 38.711), ("Garden", 38.75)))]
 
@@ -418,13 +449,18 @@ def test_ai_plan_reorders_and_reports_long_travel_then_undoes_the_whole_plan(app
         assert undo.json()["activities"] == previous["activities"]
 
 
-def test_only_one_hotel_can_be_added_in_a_request(app, monkeypatch):
-    model = FakeModel([call("search_places", {"query": "boutique", "kind": "hotel", "destination": None})],
+@pytest.mark.parametrize("kind", ["hotel", "attraction"])
+def test_only_one_hotel_can_be_added_in_a_request(app, monkeypatch, kind):
+    class Hotels(FakeProvider):
+        def search(self, query, kind, center, radius, limit, timeout):
+            return [place_search.parse_place(RAW | {"primaryType": "hotel", "types": ["lodging"]}, kind)]
+
+    model = FakeModel([call("search_places", {"query": "boutique", "kind": kind, "destination": None})],
                       [call("update_itinerary", {"operations": [add("P1", start=None), add("P1", day=2, start=None)]}, "a")],
                       [call("update_itinerary", {"operations": [add("P1", start=None)]}, "b")],
                       [call("update_itinerary", {"operations": [add("P1", day=2, start=None)]}, "c")],
                       [reply()])
-    use(monkeypatch, model, FakeProvider())
+    use(monkeypatch, model, Hotels())
     with TestClient(app) as client:
         trip = start_trip(client)
         ask(client, trip["id"], "Add the boutique hotel to day 1")

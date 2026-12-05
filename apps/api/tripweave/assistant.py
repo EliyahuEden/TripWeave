@@ -285,11 +285,10 @@ def _search_places(turn: Turn, args: dict) -> dict:
     results = []
     for place in places:
         card = place.model_dump(mode="json") | {"source": turn.places_provider.name}
-        ref = turn.remember(card, itinerary_edits.PlaceRef(
-            name=place.name, kind=place.kind, latitude=place.latitude, longitude=place.longitude,
-            provider_place_id=place.provider_id))
+        ref = turn.remember(card, _ref_from_card(card))
         results.append({k: v for k, v in {
-            "ref": ref, "name": place.name, "kind": place.kind, "rating": place.rating, "reviews": place.rating_count,
+            "ref": ref, "name": place.name, "kind": place.kind, "category": place.category, "rating": place.rating,
+            "reviews": place.rating_count,
             "price_level": place.price_level, "address": place.address, "summary": place.summary,
             "hours": place.hours, "lat": round(place.latitude, 5), "lng": round(place.longitude, 5),
         }.items() if v not in (None, [], "")})
@@ -336,7 +335,8 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
     if not isinstance(operations, list):
         return {"error": "operations must be a list."}
     hotels = sum(1 for op in operations if isinstance(op, dict) and op.get("action") == "add"
-                 and getattr(turn.refs.get(str(op.get("place_ref"))), "kind", None) == "hotel")
+                 and (ref := turn.refs.get(str(op.get("place_ref")))) is not None
+                 and (ref.kind == "hotel" or ref.category == "Stay"))
     if hotels and turn.hotels_added + hotels > 1:
         return {"error": "Add at most one place to stay, and only when the traveller asks to add it. List hotel options in "
                          "the reply's \"Where to stay\" section instead.", "applied": False}

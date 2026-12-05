@@ -206,6 +206,7 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .tp-day-tools { display: flex; align-items: center; gap: 4px; margin: 10px 0 14px; }
 .tp-studio .tp-day-tools .tp-add { min-height: 34px; padding: 0 12px; gap: 6px; font-size: 13px; border-radius: 8px; }
 .tp-studio .studio-fixed-items { margin: 0 0 12px; padding: 10px 12px; border: 1px solid #c9d9f6; border-radius: 10px; background: #f3f7fe; }
+.tp-studio .tp-travel-notice { margin: 0 0 10px; color: var(--tp-muted); font-size: 13px; }
 
 .tp-studio .tp-timeline { position: relative; margin: 0; padding: 0; list-style: none; }
 .tp-studio .tp-timeline > li { position: relative; padding-inline-start: 38px; border: 0; background: none; box-shadow: none; }

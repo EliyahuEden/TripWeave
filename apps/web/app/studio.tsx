@@ -39,6 +39,7 @@ import { ApiError, dateLabel, dateRange, request, timezoneForDay, tripDays, type
 
 type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "trip-mode" | "history" | null;
 const icons = categoryIcons;
+const ROUTES_DAILY_LIMIT_DETAIL = "Live travel times are paused until tomorrow (daily limit reached).";
 type Settled<T> = Promise<{ value: T } | { error: unknown }>;
 const settle = <T,>(promise: Promise<T>): Settled<T> => promise.then(value => ({ value }), (error: unknown) => ({ error }));
 
@@ -71,7 +72,7 @@ export default function Studio() {
   const [discovery, setDiscovery] = useState<{ city: string; category: Category; sequence: number }>();
   const [references, setReferences] = useState<{ city: string; places: MapSuggestion[] }>();
   const [dayEvidence, setDayEvidence] = useState<{ key: string; values: PlanningEvidence }>();
-  const [dayRoutes, setDayRoutes] = useState<{ key: string; values: DayRoutes }>();
+  const [dayRoutes, setDayRoutes] = useState<{ key: string; values: DayRoutes | "daily-limit" }>();
   const [fixedItems, setFixedItems] = useState<{ key: string; items: Commitment[] }>();
   const [unavailable, setUnavailable] = useState<"sign-in" | "access" | null>(null);
   const [trip, setTrip] = useState<Trip | null>(null);
@@ -152,7 +153,11 @@ export default function Studio() {
     let live = true;
     request<DayRoutes>("/trips/" + trip.id + "/day-routes?day=" + day).then(values => {
       if (live) setDayRoutes({ key: evidenceKey, values });
-    }, () => {});
+    }, (error: unknown) => {
+      if (!live) return;
+      const dailyLimit = error instanceof ApiError && error.status === 503 && error.message === ROUTES_DAILY_LIMIT_DETAIL;
+      setDayRoutes(dailyLimit ? { key: evidenceKey, values: "daily-limit" } : undefined);
+    });
     return () => { live = false; };
   }, [evidenceKey, trip?.id, day]);
 
@@ -502,7 +507,8 @@ export default function Studio() {
   const catalogCity = stage ? atlasCity([stage.destination]) : photoCity;
   const cityCatalog = catalogCity ? catalog.filter(place => place.id.startsWith("lisbon-") === (catalogCity === "lisbon")) : [];
   const facts = !timelinePreview && dayEvidence?.key === evidenceKey ? dayEvidence.values : undefined;
-  const routed = !timelinePreview && dayRoutes?.key === evidenceKey && dayRoutes.values.available ? dayRoutes.values : undefined;
+  const currentRoutes = !timelinePreview && dayRoutes?.key === evidenceKey ? dayRoutes?.values : undefined;
+  const routed = currentRoutes !== "daily-limit" && currentRoutes?.available ? currentRoutes : undefined;
   const legs: DayTravelLeg[] = activities.slice(1).map((to, index) => {
     const from = activities[index];
     return { from, to, estimate: facts?.transit.find(item => item.from_id === from.id && item.to_id === to.id),
@@ -874,6 +880,7 @@ export default function Studio() {
         <span><strong>{item.title}</strong><small>{item.trip_day === day ?
           item.start.time.slice(0, 5) + " · " + item.start.timezone : "Continues today"} · {item.category ?? item.kind}</small></span></div>)}
     </section>}
+    {currentRoutes === "daily-limit" && <p className="tp-travel-notice" role="status">Live travel times paused until tomorrow. Showing estimates.</p>}
     {activities.length ? <ol className="timeline tp-timeline">
       {activities.map((activity, index) => {
         const Icon = icons[activity.place.category];

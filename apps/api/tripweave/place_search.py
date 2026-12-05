@@ -17,6 +17,7 @@ from urllib.request import Request
 from pydantic import BaseModel, Field
 
 from .provider_http import ProviderUnavailable, base_url, post_json, read_json
+from .schemas import Category
 
 SOURCE = "google-maps-platform"
 SEARCH_COST = "TRIPWEAVE_PLACE_SEARCH_MAX_MICROS"
@@ -32,6 +33,20 @@ INCLUDED_TYPE: dict[str, str] = {
     "cafe": "cafe", "nightlife": "bar", "shopping": "shopping_mall", "hotel": "lodging",
 }
 FOOD_TYPES = {"restaurant", "cafe", "bakery", "bar", "meal_takeaway", "coffee_shop", "food_court"}
+TYPE_CATEGORIES: dict[str, Category] = {
+    "museum": "Culture", "art_museum": "Culture", "history_museum": "Culture", "art_gallery": "Culture",
+    "art_studio": "Culture", "cultural_center": "Culture", "cultural_landmark": "Culture",
+    "cooking_class": "Culture", "cooking_school": "Culture", "craft_workshop": "Culture",
+    "park": "Nature", "city_park": "Nature", "national_park": "Nature", "state_park": "Nature",
+    "garden": "Nature", "botanical_garden": "Nature", "nature_preserve": "Nature", "hiking_area": "Nature",
+    "observation_deck": "Nature", "scenic_spot": "Nature", "viewpoint": "Nature",
+    **dict.fromkeys(FOOD_TYPES, "Food"), "night_club": "Food",
+    "market": "Shopping", "farmers_market": "Shopping", "flea_market": "Shopping", "shopping_mall": "Shopping",
+    "lodging": "Stay", "hotel": "Stay", "hostel": "Stay", "resort_hotel": "Stay", "guest_house": "Stay",
+}
+CLASS_TITLE = re.compile(
+    r"\b(?:cooking|pasta[- ]making|pottery|ceramics?|art|craft)\s+(?:class(?:es)?|schools?|workshops?)\b", re.I,
+)
 PRICE_LEVELS = {"PRICE_LEVEL_FREE": 0, "PRICE_LEVEL_INEXPENSIVE": 1, "PRICE_LEVEL_MODERATE": 2,
                 "PRICE_LEVEL_EXPENSIVE": 3, "PRICE_LEVEL_VERY_EXPENSIVE": 4}
 FIELDS = ",".join("places." + field for field in (
@@ -72,6 +87,7 @@ class PlaceCandidate(BaseModel):
     kind: str
     latitude: float
     longitude: float
+    category: Category | None = None
     address: str | None = None
     rating: float | None = None
     rating_count: int | None = None
@@ -112,14 +128,21 @@ def _https(value: object) -> str | None:
     return value if isinstance(value, str) and value.startswith("https://") and len(value) <= 2000 else None
 
 
-def _kind(item: dict, requested: str | None) -> str:
+def _kind(types: tuple[str, ...], requested: str | None) -> str:
     if requested:
         return requested
-    types = {item.get("primaryType"), *(item.get("types") or [])}
     for kind, google in INCLUDED_TYPE.items():
         if google in types:
             return kind
-    return "restaurant" if types & FOOD_TYPES else "attraction"
+    return "restaurant" if FOOD_TYPES.intersection(types) else "attraction"
+
+
+def _category(types: tuple[str, ...], name: str) -> Category:
+    for place_type in types:
+        if category := TYPE_CATEGORIES.get(place_type):
+            return category
+    # Google can return a broad type for a class. Use an explicit activity name when no specific type matched.
+    return "Culture" if CLASS_TITLE.search(name) else "Sightseeing"
 
 
 def parse_place(item: object, requested: str | None = None) -> PlaceCandidate | None:
@@ -149,8 +172,12 @@ def parse_place(item: object, requested: str | None = None) -> PlaceCandidate | 
     hours = item.get("regularOpeningHours") or {}
     current = item.get("currentOpeningHours") or {}
     descriptions = hours.get("weekdayDescriptions") if isinstance(hours, dict) else None
+    secondary = item.get("types")
+    types = tuple(value for value in (item.get("primaryType"), *(secondary if isinstance(secondary, list) else ()))
+                  if isinstance(value, str))
     return PlaceCandidate(
-        provider_id=provider_id, name=name[:120], kind=_kind(item, requested), latitude=latitude, longitude=longitude,
+        provider_id=provider_id, name=name[:120], kind=_kind(types, requested), latitude=latitude, longitude=longitude,
+        category=_category(types, name),
         address=_text(item.get("formattedAddress")),
         rating=float(rating) if type(rating) in (int, float) and 0 <= rating <= 5 else None,
         rating_count=count if type(count) is int and count >= 0 else None,

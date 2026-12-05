@@ -8,7 +8,8 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 
-from tripweave import day_routes
+from tripweave import day_routes, provider_budget
+from tripweave.database import make_engine
 from tripweave.main import create_app
 from tripweave.provider_http import ProviderUnavailable
 
@@ -205,7 +206,28 @@ def test_day_routes_turn_provider_failure_into_503(app, monkeypatch):
     monkeypatch.setattr(day_routes, "configured", lambda: FakeRoutes(fail=True))
     with TestClient(app) as client:
         trip = plan_day(client)
-        assert client.get(f"/api/v1/trips/{trip['id']}/day-routes", params={"day": "2027-05-10"}).status_code == 503
+        response = client.get(f"/api/v1/trips/{trip['id']}/day-routes", params={"day": "2027-05-10"})
+        assert response.status_code == 503
+        assert response.json() == {"detail": "Travel times are temporarily unavailable. Try again in a moment."}
+
+
+@pytest.mark.parametrize("cap", [1, 15000])
+def test_day_routes_reports_when_the_daily_limit_prevents_live_travel_times(app, monkeypatch, cap):
+    provider = FakeRoutes()
+    monkeypatch.setattr(day_routes, "configured", lambda: provider)
+    monkeypatch.setenv("TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS", str(cap))
+    if cap == 15000:
+        engine = make_engine(os.environ["DATABASE_URL"])
+        try:
+            provider_budget.reserve(engine, day_routes.LEG_COST)
+        finally:
+            engine.dispose()
+    with TestClient(app) as client:
+        trip = plan_day(client)
+        response = client.get(f"/api/v1/trips/{trip['id']}/day-routes", params={"day": "2027-05-10"})
+        assert response.status_code == 503
+        assert response.json() == {"detail": "Live travel times are paused until tomorrow (daily limit reached)."}
+        assert provider.calls == []
 
 
 def test_matrix_estimates_both_directions_when_google_is_off():

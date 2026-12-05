@@ -42,6 +42,25 @@ def test_parse_place_reads_rating_price_hours_and_photo_credit():
     assert place.website is None  # only https links are passed on
 
 
+@pytest.mark.parametrize("primary, types, name, category", [
+    ("educational_institution", ["establishment"], "Pasta Cooking Classes", "Culture"),
+    ("tourist_attraction", ["art_studio"], "The Pottery Workshop", "Culture"),
+    (None, ["point_of_interest"], "Ceramics Workshop", "Culture"),
+    ("market", ["restaurant"], "Market Hall", "Shopping"),
+    ("food_court", ["market"], "Market Hall", "Food"),
+    (None, ["farmers_market"], "Saturday Market", "Shopping"),
+    ("observation_deck", ["tourist_attraction"], "Hill Viewpoint", "Nature"),
+    ("tourist_attraction", ["botanical_garden"], "Botanical Garden", "Nature"),
+    ("unrecognized", ["tourist_attraction", "establishment"], "Unknown Place", "Sightseeing"),
+    ({"unexpected": "type"}, [None, {"unexpected": "type"}], "Unknown Place", "Sightseeing"),
+])
+def test_google_types_set_category_independently_of_the_search_filter(primary, types, name, category):
+    place = place_search.parse_place(RAW | {"primaryType": primary, "types": types, "displayName": {"text": name}},
+                                    requested="attraction")
+    assert place.kind == "attraction"
+    assert place.category == category
+
+
 @pytest.mark.parametrize("broken", [
     {k: v for k, v in RAW.items() if k != "id"},
     RAW | {"id": "bad id/../"},

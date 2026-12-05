@@ -10,6 +10,10 @@ from .models import ProviderDailyBudget
 from .provider_http import ProviderUnavailable
 
 
+class DailyLimitReached(ProviderUnavailable):
+    """The daily allowance cannot cover this reservation."""
+
+
 def configured_micros(key: str) -> int:
     value = os.getenv(key, "")
     if not (value.isascii() and value.isdecimal() and len(value) <= 12 and int(value) > 0):
@@ -21,7 +25,7 @@ def reserve(engine: Engine | Connection, cost_key: str, units: int = 1):
     cost = configured_micros(cost_key) * units
     maximum = configured_micros("TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS")
     if cost > maximum:
-        raise ProviderUnavailable()
+        raise DailyLimitReached()
     day = datetime.now(UTC).date()
     table = ProviderDailyBudget.__table__
     insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
@@ -30,4 +34,4 @@ def reserve(engine: Engine | Connection, cost_key: str, units: int = 1):
         result = connection.execute(update(table).where(table.c.date == day, table.c.reserved_micros <= maximum - cost)
                                     .values(reserved_micros=table.c.reserved_micros + cost))
         if result.rowcount != 1:
-            raise ProviderUnavailable()
+            raise DailyLimitReached()
