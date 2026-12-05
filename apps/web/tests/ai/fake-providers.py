@@ -1,4 +1,4 @@
-"""Local stand-ins for the OpenAI Responses API and Google Places API (New), for the AI browser tests only.
+"""Local stand-ins for the OpenAI Responses API, Google Places API (New) and Google Routes API, for the AI browser tests only.
 
 The real TripWeave API talks to this server through TRIPWEAVE_OPENAI_URL and TRIPWEAVE_GOOGLE_PLACES_URL, so the
 whole path (tool loop, edits, undo, the browser stream) runs for real while the model's choices are scripted by the
@@ -86,6 +86,12 @@ class Handler(BaseHTTPRequestHandler):
             group = "seafood" if "seafood" in body.get("textQuery", "").casefold() else "sights"
             kind = body.get("includedType") or "tourist_attraction"
             return self.send(200, {"places": [place(i, e, kind) for i, e in enumerate(PLACES[group])]})
+        if self.path == "/routes/directions/v2:computeRoutes":
+            if body.get("travelMode") == "TRANSIT":
+                line = {"nameShort": "28", "vehicle": {"type": "TRAM"}}
+                return self.send(200, {"routes": [{"duration": "1080s", "distanceMeters": 4200, "legs": [{"steps": [
+                    {"travelMode": "WALK"}, {"travelMode": "TRANSIT", "transitDetails": {"transitLine": line}}]}]}]})
+            return self.send(200, {"routes": [{"duration": "380s", "distanceMeters": 520}]})
         if self.path == "/openai/responses":
             items = body.get("input") or []
             last_user = max((i for i, item in enumerate(items) if item.get("role") == "user"), default=0)

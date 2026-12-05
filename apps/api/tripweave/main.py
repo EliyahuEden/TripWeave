@@ -30,7 +30,7 @@ from .models import Activity, AssistantMessage, AuditEvent, HoursEstimate, Login
 from .planning_contracts import PlanningRequest, PlanningRunView, StarterRunRequest
 from .starter_contracts import ApproveDraftVisit, ApprovedVisit, StarterBrief, StarterBriefUpdate, StarterBriefView
 from . import account_export, assistant, commitments, itinerary_edits, group_planning, intercity, itinerary_import, itinerary_versions
-from . import city_index, journey_drafts, local_env, place_reference, place_search, provider_budget, prompt_model, starter, travel_management, trip_prompt, walking_routes, weather
+from . import city_index, day_routes, journey_drafts, local_env, place_reference, place_search, provider_budget, prompt_model, starter, travel_management, trip_prompt, walking_routes, weather
 from .provider_http import ProviderUnavailable
 
 log = logging.getLogger("uvicorn.error")
@@ -409,6 +409,44 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
             return walking_routes.preview(data.stops)
         except ProviderUnavailable as exc:
             raise HTTPException(503, "A walking route is unavailable for these stops.") from exc
+
+    @app.get("/api/v1/trips/{trip_id}/day-routes")
+    def trip_day_routes(trip_id: str, day: date, user: Actor, db: DB) -> day_routes.DayRoutes:
+        trip, _ = trips.trip_access(db, trip_id, user.id)
+        provider = day_routes.configured()
+        if provider is None:
+            return day_routes.DayRoutes(available=False, message="Live travel times are not set up on this server yet.")
+        zone = ZoneInfo(trips.stage_zones(trip.stages).get(day, trip.timezone))
+        rows = db.execute(select(Activity, Place).join(Place, (Place.trip_id == Activity.trip_id) & (Place.id == Activity.place_id))
+                          .where(Activity.trip_id == trip.id, Activity.day == day).order_by(Activity.position)).all()
+        stops = []
+        for activity, place in rows:
+            if place.latitude is None or place.longitude is None:
+                stops.append(None)
+                continue
+            start = unique_instant(day, activity.start_time, zone) if activity.start_time else None
+            stops.append(day_routes.Stop(id=activity.id, latitude=place.latitude, longitude=place.longitude,
+                                         departs=start + timedelta(minutes=activity.duration_minutes) if start else None))
+        actor = user.id
+        db.rollback()
+        operations.rate_limit(redis, "day_routes", actor)
+        legs = []
+        try:
+            # A stop without coordinates breaks the chain: route each mapped run on its own.
+            run: list[day_routes.Stop] = []
+            for stop in stops + [None]:
+                if stop is not None:
+                    run.append(stop)
+                    continue
+                if len(run) > 1:
+                    legs += day_routes.day_routes(provider, run, day, zone, lambda key: provider_budget.reserve(engine, key))
+                run = []
+        except ProviderUnavailable as exc:
+            if legs:
+                return day_routes.DayRoutes(available=True, source=provider.name, legs=legs,
+                                            message="Some travel times are unavailable right now.")
+            raise HTTPException(503, "Travel times are temporarily unavailable. Try again in a moment.") from exc
+        return day_routes.DayRoutes(available=True, source=provider.name, legs=legs)
 
     @app.post("/api/v1/trips/{trip_id}/places/search")
     def search_trip_places(trip_id: str, data: place_search.PlaceSearch, user: Actor, db: DB) -> place_search.SearchResult:

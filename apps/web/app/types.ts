@@ -98,6 +98,12 @@ export type PlanningEvidence = {
   transit: (Estimate & { from_id: string; to_id: string; minutes: number })[];
 };
 
+export type RouteLeg = {
+  from_id: string; to_id: string; mode: "walk" | "transit" | "drive"; minutes: number; meters: number;
+  lines: string[]; typical: boolean; directions_url: string;
+};
+export type DayRoutes = { available: boolean; source: string | null; legs: RouteLeg[]; message: string | null };
+
 export type ScheduleProposal = {
   id: string | null;
   revision: number;

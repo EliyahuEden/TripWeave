@@ -13,7 +13,7 @@ from .models import AuditEvent, PlanningRun, ProviderDailyBudget, TripInvitation
 
 LIMITS = {"signup": (40, 3600), "login": (100, 60), "mail": (40, 600), "complete": (60, 60), "guest": (150, 600),
           "brief": (60, 60), "place_reference": (30, 60), "walking_route": (1, 1),
-          "place_search": (120, 60), "place_photo": (900, 60),
+          "place_search": (120, 60), "place_photo": (900, 60), "day_routes": (300, 60),
           "assistant": (60, 60)}
 
 
@@ -36,6 +36,8 @@ def rate_limit(redis: Redis | None, operation: str, email: str | None = None, *,
         keys.append((f"tripweave:places:v1:search:{fingerprint(email)}", 20, 60))
     if email is not None and operation == "assistant":
         keys.append((f"tripweave:assistant:v1:{fingerprint(email)}", 6, 60))
+    if email is not None and operation == "day_routes":
+        keys.append((f"tripweave:routes:v1:day:{fingerprint(email)}", 30, 60))
     if email is not None and operation == "place_photo":
         keys.append((f"tripweave:places:v1:photo:{fingerprint(email)}", 150, 60))
     try:

@@ -76,5 +76,25 @@ test("clears a day on request and returns to the previous version", async ({ pag
   await decision.getByRole("button", { name: "Return to previous version" }).click();
   await expect(decision).toHaveCount(0);
   await expect.poll(() => stops(page, trip.id)).toEqual(["2027-05-10 Tram 28 ride"]);
-  await expect(page.getByText("Previous version restored")).toBeVisible();
+  await expect(page.getByText("Previous version restored", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 change undone: previous version restored")).toBeVisible();
+});
+
+test("shows real walking and transit times between stops, with directions", async ({ page }) => {
+  const trip = await newTrip(page);
+  let revision = trip.revision;
+  for (const [name, latitude, longitude] of [["Castle", 38.7139, -9.1335], ["Cathedral", 38.7100, -9.1360], ["Belem Tower", 38.6916, -9.2160]] as const) {
+    const added = await page.request.post(`/api/v1/trips/${trip.id}/activities`, { data: {
+      revision, day: "2027-05-10", place: { name, category: "Sightseeing", latitude, longitude }, duration_minutes: 60 } });
+    expect(added.status()).toBe(201);
+    revision = (await added.json() as Trip).revision;
+  }
+  await page.goto(`/trips/${trip.id}/studio`);
+  const walk = page.locator(".tp-leg[data-mode=walk]");
+  await expect(walk).toContainText("7 min walk");
+  await expect(walk).toContainText("Google Maps");
+  const ride = page.locator(".tp-leg[data-mode=transit]");
+  await expect(ride).toContainText("18 min by transit");
+  await expect(ride).toContainText("Tram 28");
+  await expect(ride.getByRole("link", { name: "Directions" })).toHaveAttribute("href", /google\.com\/maps\/dir\/.*travelmode=transit/);
 });

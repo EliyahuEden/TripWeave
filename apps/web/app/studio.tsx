@@ -1,9 +1,9 @@
 "use client";
 
 import {
-  ArrowDown, ArrowDownUp, ArrowRight, ArrowUp, BedDouble, CalendarDays, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Footprints, GripVertical,
+  ArrowDown, ArrowDownUp, ArrowRight, ArrowUp, BedDouble, CalendarDays, Car, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Footprints, GripVertical,
   Copy, History, Lightbulb, ListChecks, ListPlus, LockKeyhole, LogOut, MapPin, MoreHorizontal, Pencil, Plus, Redo2, Route, Share2,
-  Ticket, Trash2, Undo2, UserRound, Waypoints,
+  Ticket, TrainFront, Trash2, Undo2, UserRound, Waypoints,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -35,7 +35,7 @@ import { StopPhoto, StopPhotoCredit } from "./stop-photo";
 import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
 import { categoryIcons, dayColor } from "./planner-theme";
 import { ApiError, dateLabel, dateRange, request, timezoneForDay, tripDays, type Activity, type ActivityDetails,
-  type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type PlanningEvidence, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
+  type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type DayRoutes, type PlanningEvidence, type RouteLeg, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
 type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "trip-mode" | "history" | null;
 const icons = categoryIcons;
@@ -71,6 +71,7 @@ export default function Studio() {
   const [discovery, setDiscovery] = useState<{ city: string; category: Category; sequence: number }>();
   const [references, setReferences] = useState<{ city: string; places: MapSuggestion[] }>();
   const [dayEvidence, setDayEvidence] = useState<{ key: string; values: PlanningEvidence }>();
+  const [dayRoutes, setDayRoutes] = useState<{ key: string; values: DayRoutes }>();
   const [fixedItems, setFixedItems] = useState<{ key: string; items: Commitment[] }>();
   const [unavailable, setUnavailable] = useState<"sign-in" | "access" | null>(null);
   const [trip, setTrip] = useState<Trip | null>(null);
@@ -141,6 +142,16 @@ export default function Studio() {
     let live = true;
     request<PlanningEvidence>("/trips/" + trip.id + "/evidence/" + day).then(values => {
       if (live) setDayEvidence({ key: evidenceKey, values });
+    }, () => {});
+    return () => { live = false; };
+  }, [evidenceKey, trip?.id, day]);
+
+  // Real walking, transit or driving times for each leg of the shown day, when the server has Google routing.
+  useEffect(() => {
+    if (!evidenceKey || !trip) return;
+    let live = true;
+    request<DayRoutes>("/trips/" + trip.id + "/day-routes?day=" + day).then(values => {
+      if (live) setDayRoutes({ key: evidenceKey, values });
     }, () => {});
     return () => { live = false; };
   }, [evidenceKey, trip?.id, day]);
@@ -491,9 +502,11 @@ export default function Studio() {
   const catalogCity = stage ? atlasCity([stage.destination]) : photoCity;
   const cityCatalog = catalogCity ? catalog.filter(place => place.id.startsWith("lisbon-") === (catalogCity === "lisbon")) : [];
   const facts = !timelinePreview && dayEvidence?.key === evidenceKey ? dayEvidence.values : undefined;
+  const routed = !timelinePreview && dayRoutes?.key === evidenceKey && dayRoutes.values.available ? dayRoutes.values : undefined;
   const legs: DayTravelLeg[] = activities.slice(1).map((to, index) => {
     const from = activities[index];
-    return { from, to, estimate: facts?.transit.find(item => item.from_id === from.id && item.to_id === to.id) };
+    return { from, to, estimate: facts?.transit.find(item => item.from_id === from.id && item.to_id === to.id),
+      routed: routed?.legs.find(leg => leg.from_id === from.id && leg.to_id === to.id) };
   });
   const commitments = fixedItems?.key === tripKey ? fixedItems.items.filter(item => item.active_days.includes(day)) : [];
   const mapSelected = suggestion ? "preview-" + suggestion.id : focused?.id ?? null;
@@ -866,15 +879,17 @@ export default function Studio() {
         const Icon = icons[activity.place.category];
         const active = selected === activity.id;
         const transit = legs[index - 1]?.estimate;
+        const real = legs[index - 1]?.routed;
         const rough = index > 0 && !transit ? walkEstimate(activities[index - 1].place, activity.place) : null;
         const hours = facts?.hours.find(item => item.activity_id === activity.id);
         return <li key={activity.id} data-active={active}
           onDragOver={event => { if (canEdit && dragId.current) event.preventDefault(); }}
           onDrop={event => { if (canEdit) drop(event, day, activity.position); }}>
-          {index > 0 && <div className="studio-transit tp-leg"><Footprints size={14} aria-hidden="true" />
+          {index > 0 && (real ? <RoutedLeg leg={real} source={routed?.source ?? "Google Maps"} /> :
+            <div className="studio-transit tp-leg"><Footprints size={14} aria-hidden="true" />
             <span>{transit ? <>{transit.minutes} min · {transit.status === "stale" ? "Stale estimate" : "Estimated from previous stop"}<small>{transit.source}</small></> :
               rough ? <>About {rough.minutes} min walk · {distanceLabel(rough.meters)}<small title="Straight-line distance with a detour allowance">estimate</small></> : "Travel time unknown"}</span>
-          </div>}
+          </div>)}
           <div className="activity-row tp-stop">
             <span className="activity-number tp-stop-index" aria-hidden="true">{activity.position + 1}</span>
             <div className="tp-stop-card">
@@ -1020,4 +1035,22 @@ export default function Studio() {
     </div>
     {dialog}
   </>;
+}
+
+const legModes = {
+  walk: { Icon: Footprints, label: "walk" },
+  transit: { Icon: TrainFront, label: "by transit" },
+  drive: { Icon: Car, label: "drive" },
+} as const;
+
+/** One leg between stops with a routed travel time, its lines, and a link to step-by-step directions. */
+function RoutedLeg({ leg, source }: { leg: RouteLeg; source: string }) {
+  const { Icon, label } = legModes[leg.mode];
+  return <div className="studio-transit tp-leg" data-mode={leg.mode}><Icon size={14} aria-hidden="true" />
+    <span><span className="tp-leg-main"><strong>{durationLabel(leg.minutes)}</strong> {label} · {distanceLabel(leg.meters)}</span>
+      {leg.lines.length > 0 && <span className="tp-leg-lines">{leg.lines.join(", ")}</span>}
+      <small title={leg.typical ? "Timetables for this date are not published yet, so this uses the same weekday and time in a week with timetables." : undefined}>
+        {source}{leg.typical ? " · typical timetable" : ""}</small></span>
+    <a className="tp-leg-directions" href={leg.directions_url} target="_blank" rel="noreferrer">Directions</a>
+  </div>;
 }

@@ -4,7 +4,8 @@ import { useState } from "react";
 import { BedDouble, Heart, Landmark, MapPin, MapPinned, Plane, Search, ShoppingBag, Ticket, TrainFront, Utensils, type LucideIcon } from "lucide-react";
 import { CoordinateMap } from "./coordinate-map";
 import type { MapSuggestion } from "./place-finder";
-import { dateLabel, request, type Activity, type Category, type Commitment, type PlanningEvidence, type SamplePlace } from "./types";
+import { dateLabel, request, type Activity, type Category, type Commitment, type PlanningEvidence, type RouteLeg, type SamplePlace } from "./types";
+import { distanceLabel, durationLabel } from "./walk-estimate";
 
 const filters = ["All stops", "Attractions", "Hotels", "Food", "Shopping", "Airports", "Train stations", "Saved", "Reservations"] as const;
 type Filter = typeof filters[number];
@@ -16,7 +17,8 @@ const searchable: Partial<Record<Filter, Category>> = {
   Attractions: "Sightseeing", Hotels: "Stay", Food: "Food", Shopping: "Shopping", Airports: "Airport", "Train stations": "Train station",
 };
 
-export type DayTravelLeg = { from: Activity; to: Activity; estimate?: PlanningEvidence["transit"][number] };
+export type DayTravelLeg = { from: Activity; to: Activity; estimate?: PlanningEvidence["transit"][number]; routed?: RouteLeg };
+const modeWords = { walk: "walk", transit: "by transit", drive: "drive" } as const;
 type WalkingRoute = { coordinates: [number, number][]; duration_seconds: number; distance_meters: number };
 
 function matches(activity: Activity, filter: Filter, savedNames: Set<string>) {
@@ -99,7 +101,8 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
     </div>
     <CoordinateMap key={overview ? "overview" : day} activities={visible} previewIds={previewIds} dayColors={dayColors}
       referenceIds={extra.filter(place => place.article_id).map(place => "preview-" + place.id)} selected={selected}
-      onSelect={onSelect} route={activeRoute?.coordinates} path={!overview} />
+      onSelect={onSelect} route={activeRoute?.coordinates} path={!overview}
+      routedLegs={!overview && legs.length > 0 && legs.every(leg => leg.routed)} />
     <div className="tp-map-dock">
     {readyForRoute && <details className="studio-map-legs" open={activeRoute ? true : undefined}>
       <summary>Walking route preview</summary>
@@ -117,12 +120,12 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
       }}>{routing ? "Finding a route…" : "Preview walking route"}</button>}
     </details>}
     {!overview && legs.length > 0 && <details className="studio-map-legs">
-      <summary>Travel between stops ({legs.filter(leg => leg.estimate?.status === "estimated").length} current estimates)</summary>
+      <summary>Travel between stops ({legs.some(leg => leg.routed) ? `${legs.filter(leg => leg.routed).length} live times` : `${legs.filter(leg => leg.estimate?.status === "estimated").length} current estimates`})</summary>
       <ol>{legs.map(leg => <li key={leg.to.id}>
         <button type="button" className="button quiet" onClick={() => onSelect(leg.to.id)}>
           {leg.from.place.name} → {leg.to.place.name}
         </button>
-        <small>{leg.estimate ? `${leg.estimate.minutes} min · ${leg.estimate.status === "stale" ? "Stale estimate" : "Estimated"} · ${leg.estimate.source}` : "Travel time unknown"}</small>
+        <small>{leg.routed ? `${durationLabel(leg.routed.minutes)} ${modeWords[leg.routed.mode]} · ${distanceLabel(leg.routed.meters)}${leg.routed.lines.length ? " · " + leg.routed.lines.join(", ") : ""} · Google Maps` : leg.estimate ? `${leg.estimate.minutes} min · ${leg.estimate.status === "stale" ? "Stale estimate" : "Estimated"} · ${leg.estimate.source}` : "Travel time unknown"}</small>
       </li>)}</ol>
     </details>}
     {pinnedPlace && <div className="map-idea-card">

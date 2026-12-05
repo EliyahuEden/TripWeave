@@ -20,11 +20,13 @@ function fitOptions(box: HTMLElement): FitBoundsOptions {
   return { maxZoom: 15, duration: 0, padding: { top: top * fit, bottom: bottom * fit, left: 56, right: 64 } };
 }
 
-export function StreetMap({ activities, selected, previewIds, route, dayColors, path = false, onSelect, onUnavailable }: {
+export function StreetMap({ activities, selected, previewIds, route, dayColors, path = false, legLabels = true, onSelect, onUnavailable }: {
   activities: Activity[]; selected: string | null; previewIds: string[]; onSelect: (id: string) => void; onUnavailable: () => void;
   route?: [number, number][]; dayColors?: Record<string, string>;
   /** Join one day's stops in visiting order with a dashed line and rough walking minutes per leg. */
   path?: boolean;
+  /** Label each straight leg with a rough walk; off when real travel times are shown elsewhere. */
+  legLabels?: boolean;
 }) {
   const element = useRef<HTMLDivElement>(null);
   const map = useRef<StreetCanvas | null>(null);
@@ -135,7 +137,7 @@ export function StreetMap({ activities, selected, previewIds, route, dayColors, 
       instance.addLayer({ id: "tripweave-path", type: "line", source: "tripweave-path", layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": "#245fd8", "line-opacity": 0.85, "line-width": 3, "line-dasharray": [1.2, 1.6] } });
     }
-    const labels = stops.slice(1).flatMap((to, index) => {
+    const labels = !legLabels ? [] : stops.slice(1).flatMap((to, index) => {
       const from = stops[index];
       const estimate = walkEstimate({ latitude: from[1], longitude: from[0] }, { latitude: to[1], longitude: to[0] });
       if (!estimate) return [];
@@ -147,7 +149,7 @@ export function StreetMap({ activities, selected, previewIds, route, dayColors, 
       return [new module.Marker({ element: label }).setLngLat([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]).addTo(instance)];
     });
     return () => { for (const label of labels) label.remove(); };
-  }, [ready, pathKey]);
+  }, [ready, pathKey, legLabels]);
 
   useEffect(() => {
     const instance = map.current;

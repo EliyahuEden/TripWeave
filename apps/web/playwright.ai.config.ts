@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import path from "node:path";
 
-// The AI assistant flows, end to end, against local stand-ins for OpenAI and Google Places (tests/ai/fake-providers.py).
+// The AI assistant flows and live travel times, end to end, against local stand-ins for OpenAI and Google (tests/ai/fake-providers.py).
 // A separate API and web server keep the AI switched off for the main suite, which tests the no-AI paths.
 const root = path.resolve(__dirname, "../..");
 const python = process.platform === "win32" ? path.join(root, ".venv/Scripts/python.exe") : path.join(root, ".venv/bin/python");
@@ -38,6 +38,8 @@ export default defineConfig({
         TRIPWEAVE_OPENAI_URL: fakeUrl + "/openai",
         TRIPWEAVE_GOOGLE_MAPS_KEY: "e2e-not-a-key",
         TRIPWEAVE_GOOGLE_PLACES_URL: fakeUrl + "/places",
+        TRIPWEAVE_GOOGLE_ROUTES_URL: fakeUrl + "/routes",
+        TRIPWEAVE_ROUTE_ELEMENT_MAX_MICROS: "15000",
         TRIPWEAVE_ASSISTANT_CALL_MAX_MICROS: "20000",
         TRIPWEAVE_PLACE_SEARCH_MAX_MICROS: "32000",
         TRIPWEAVE_PLACE_PHOTO_MAX_MICROS: "7000",
