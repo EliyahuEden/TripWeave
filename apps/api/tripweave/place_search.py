@@ -16,7 +16,7 @@ from urllib.request import Request
 
 from pydantic import BaseModel, Field
 
-from .provider_http import ProviderUnavailable, post_json, read_json
+from .provider_http import ProviderUnavailable, base_url, post_json, read_json
 
 SOURCE = "google-maps-platform"
 SEARCH_COST = "TRIPWEAVE_PLACE_SEARCH_MAX_MICROS"
@@ -167,6 +167,7 @@ class GooglePlacesProvider:
 
     def __init__(self, key: str):
         self._key = key
+        self._base = base_url("TRIPWEAVE_GOOGLE_PLACES_URL", "https://places.googleapis.com/v1")
 
     def search(self, query: str, kind: str | None, center: Point | None, radius: int, limit: int,
                timeout: float) -> list[PlaceCandidate]:
@@ -175,7 +176,7 @@ class GooglePlacesProvider:
             body["includedType"] = INCLUDED_TYPE[kind]
         if center:
             body["locationBias"] = {"circle": {"center": center.model_dump(), "radius": float(radius)}}
-        reply = post_json("https://places.googleapis.com/v1/places:searchText", body,
+        reply = post_json(f"{self._base}/places:searchText", body,
                           {"X-Goog-Api-Key": self._key, "X-Goog-FieldMask": FIELDS}, timeout)
         if not isinstance(reply, dict) or not isinstance(reply.get("places", []), list):
             raise ProviderUnavailable()
@@ -191,7 +192,7 @@ class GooglePlacesProvider:
         if not PHOTO_NAME.fullmatch(photo_name):
             raise ProviderUnavailable()
         query = urlencode({"maxWidthPx": max_width, "skipHttpRedirect": "true"})
-        request = Request(f"https://places.googleapis.com/v1/{quote(photo_name)}/media?{query}",
+        request = Request(f"{self._base}/{quote(photo_name)}/media?{query}",
                           headers={"X-Goog-Api-Key": self._key})
         reply = read_json(request, timeout)
         url = _https(reply.get("photoUri")) if isinstance(reply, dict) else None
@@ -203,7 +204,7 @@ class GooglePlacesProvider:
         """The first photo (and its required credit) of one saved place, from Place Details."""
         if not PLACE_ID.fullmatch(place_id):
             raise ProviderUnavailable()
-        request = Request(f"https://places.googleapis.com/v1/places/{place_id}",
+        request = Request(f"{self._base}/places/{place_id}",
                           headers={"X-Goog-Api-Key": self._key, "X-Goog-FieldMask": "id,photos"})
         reply = read_json(request, timeout)
         if not isinstance(reply, dict):

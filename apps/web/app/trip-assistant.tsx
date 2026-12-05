@@ -32,7 +32,7 @@ const KIND_LABEL: Record<string, string> = {
 };
 const KIND_ICON: Record<string, typeof MapPin> = { restaurant: Utensils, cafe: Utensils, nightlife: Utensils, hotel: Hotel, museum: Landmark, attraction: Landmark };
 
-function photoUrl(card: PlaceCard, width = 480) {
+function photoUrl(card: PlaceCard, width = 192) {
   return card.photo ? `/api/v1/places/photo?name=${encodeURIComponent(card.photo.name)}&width=${width}` : null;
 }
 
@@ -66,7 +66,7 @@ function PlaceTile({ card, days, editable, busy, onAdd }: {
   const credit = card.photo?.credits[0];
   return <li className="ta-place">
     <div className="ta-place-photo" data-empty={!image || undefined}>
-      {image ? <img src={image} alt="" loading="lazy" decoding="async" /> : <Icon size={22} aria-hidden="true" />}
+      {image ? <img src={image} alt="" width={84} height={84} loading="lazy" decoding="async" /> : <Icon size={22} aria-hidden="true" />}
     </div>
     <div className="ta-place-body">
       <h4>{card.name}</h4>
@@ -309,7 +309,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     </div>}
     <form onSubmit={(event: FormEvent) => { event.preventDefault(); void send(prompt); }} className="tp-chat-composer">
       <label><span className="sr-only">Message the AI assistant</span>
-        <input placeholder={editable ? "Ask for places, a full plan or a change" : "Only trip editors can use the assistant"} required maxLength={2000}
+        <input placeholder={editable ? "Ask for places or changes" : "Only trip editors can use the assistant"} required maxLength={2000}
           value={prompt} disabled={!editable} onChange={event => setPrompt(event.target.value)} /></label>
       <button className="tp-send" type="submit" disabled={locked || !editable || !prompt.trim()} aria-label="Send message">
         {working ? <LoaderCircle size={16} className="ta-spin" aria-hidden="true" /> : <Send size={16} aria-hidden="true" />}</button>

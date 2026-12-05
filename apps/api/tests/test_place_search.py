@@ -247,3 +247,18 @@ def test_google_place_photo_reads_details(monkeypatch):
     assert found.name == PHOTO and found.credits[0].name == "A. Photographer"
     monkeypatch.setattr(place_search, "read_json", lambda request, timeout: {"id": "abc123"})
     assert place_search.GooglePlacesProvider("k").place_photo("abc123", 2) is None
+
+
+@pytest.mark.parametrize("value, expected", [
+    (None, "https://default/v1"), ("", "https://default/v1"),
+    ("https://proxy.example/v1/", "https://proxy.example/v1"), ("http://127.0.0.1:8113/v1", "http://127.0.0.1:8113/v1"),
+    ("http://evil.example/v1", "https://default/v1"), ("ftp://127.0.0.1/v1", "https://default/v1"),
+    ("https://proxy.example/v1?key=1", "https://default/v1"),
+])
+def test_provider_address_can_point_only_at_https_or_this_machine(monkeypatch, value, expected):
+    from tripweave.provider_http import base_url
+    if value is None:
+        monkeypatch.delenv("TRIPWEAVE_TEST_URL", raising=False)
+    else:
+        monkeypatch.setenv("TRIPWEAVE_TEST_URL", value)
+    assert base_url("TRIPWEAVE_TEST_URL", "https://default/v1") == expected

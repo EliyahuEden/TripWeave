@@ -137,7 +137,7 @@ export function CoordinateMap({ activities, selected, onSelect, previewIds = [],
     </div>}
     <div className="map-caption" data-selected={Boolean(active) || undefined}>
       {active ? <><MapPin size={16} /><span><strong>{active.place.name}</strong><small>{active.y.toFixed(4)}, {active.x.toFixed(4)} · {coordinateSource}</small></span></>
-        : <><MapPin size={16} /><span><strong>Select a pin to see its stop</strong><small>{points.length} mapped · {showStreet ? "Street map · Route geometry depends on routing evidence" : maps.length ?
+        : <><MapPin size={16} /><span><strong>Select a pin to see its stop</strong><small>{points.length} mapped · {showStreet ? "Dashed lines are straight-line estimates" : maps.length ?
           `Local basemap: ${maps.map(region => region.label).join(", ")}. Route geometry is unavailable.` :
           "Street and routing data unavailable"}</small></span></>}
     </div>

@@ -1,6 +1,7 @@
 /* TripWeave planner shell: full-screen studio and map-led start pages.
    Loaded last so it can settle the older atlas and studio layers. */
 
+.tp-app p, .tp-start p { text-wrap: pretty; }
 .tp-app, .tp-start {
   --tp-ink: #101a2c;
   --tp-ink-2: #2a3850;
@@ -240,6 +241,7 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .tp-studio .tp-stop-card .activity-label strong { font: 720 15px/1.3 var(--title); color: var(--tp-ink); overflow-wrap: anywhere; }
 .tp-studio .tp-stop-card .activity-label small { display: flex; align-items: center; gap: 4px; color: var(--tp-muted); font-size: 12.5px; line-height: 1.45; }
 .tp-studio .tp-stop-card .activity-time { padding: 0; border-radius: 0; background: none; text-align: start; font-weight: 500; font-variant-numeric: tabular-nums; }
+.tp-studio .tp-stop-card .tp-stop-clock { color: var(--tp-ink); font-weight: 650; }
 .tp-studio .tp-stop-card .row-chevron { position: absolute; top: 12px; inset-inline-end: 12px; color: var(--tp-faint); transform: none; }
 .tp-studio .tp-stop-card .drag-handle {
   position: absolute; bottom: 8px; inset-inline-end: 8px; width: 26px; height: 26px; border-radius: 6px; color: var(--tp-faint); opacity: 0;
@@ -386,7 +388,12 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
   position: absolute; z-index: 6; top: 12px; inset-inline: 12px 104px; display: grid; gap: 8px; padding: 0; border: 0; pointer-events: none;
 }
 .tp-map-toolbar > * { pointer-events: auto; }
-.tp-studio .tp-map-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* One row that scrolls sideways, so the filters never cover more than a strip of the map. */
+.tp-studio .tp-map-chips {
+  display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+  margin: -4px -6px; padding: 4px 6px 10px; mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.tp-studio .tp-map-chips::-webkit-scrollbar { display: none; }
 .tp-studio .tp-map-chips button, .tp-map-pill, .tp-map-day {
   display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 11px; border: 0; border-radius: 8px; background: #fff;
   color: var(--tp-ink); font: 620 13px/1 var(--title); white-space: nowrap; flex: none; box-shadow: var(--tp-float); cursor: pointer;
@@ -413,14 +420,14 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .tp-studio .tp-map-day select { min-height: 26px; max-width: 170px; padding: 0 4px; border: 0; border-radius: 6px; background: #f1f4f9; color: var(--tp-ink); font: 620 13px/1 var(--title); }
 .tp-studio .tp-map-toolbar .studio-map-message { justify-self: start; margin: 0; padding: 8px 12px; border: 0; border-radius: 8px; background: #fff; box-shadow: var(--tp-float); font-size: 13px; }
 .tp-studio .tp-map-pane .map-caption {
-  position: absolute; z-index: 5; inset: auto auto 12px 12px; max-width: min(380px, calc(100% - 84px)); min-height: 0; padding: 8px 12px;
+  position: absolute; z-index: 5; inset: auto auto 12px 12px; max-width: clamp(200px, calc(100% - 388px), 380px); min-height: 0; padding: 8px 12px;
   border: 0; border-radius: 10px; background: #fffffff2; box-shadow: var(--tp-float);
 }
 .tp-studio .tp-map-pane .map-caption svg { color: var(--tp-blue); flex: none; }
 .tp-studio .tp-map-pane .map-caption strong { font-size: 13px; }
 .tp-studio .tp-map-pane .map-caption small { font-size: 11.5px; }
 .tp-map-dock {
-  position: absolute; z-index: 5; inset: auto auto 74px 12px; display: grid; gap: 8px; width: min(360px, calc(100% - 84px)); max-height: 48%;
+  position: absolute; z-index: 5; inset: auto auto 102px 12px; display: grid; gap: 8px; width: clamp(200px, calc(100% - 388px), 360px); max-height: 48%;
   overflow: auto; scrollbar-width: thin;
 }
 .tp-map-dock:empty { display: none; }
@@ -434,7 +441,8 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .tp-studio .tp-map-pane .map-controls button { width: 36px; height: 36px; border-color: var(--tp-line); }
 .tp-studio .tp-map-pane .map-north { top: 58px; left: auto; right: 16px; }
 .tp-studio .tp-map-pane .map-scale { inset: auto 12px 8px auto; background: #fffffff0; border-color: var(--tp-line); }
-.tp-studio .tp-map-pane .maplibregl-ctrl-bottom-right { margin-bottom: 4px; }
+/* The map credit stays readable above the floating cards, as the tile licence requires. */
+.tp-studio .tp-map-pane .maplibregl-ctrl-bottom-right { z-index: 8; margin-bottom: 4px; }
 .tp-studio .tp-map-pane .maplibregl-ctrl-group { border-radius: 8px; box-shadow: var(--tp-float); }
 .tp-studio .tp-map-pane .maplibregl-ctrl-group button { width: 36px; height: 36px; }
 .tp-studio .tp-map-pane .street-loading { top: 60px; }

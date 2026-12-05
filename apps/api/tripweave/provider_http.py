@@ -1,5 +1,7 @@
 import json
+import os
 from time import monotonic
+from urllib.parse import urlsplit
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -29,6 +31,21 @@ def _service_reason(error: HTTPError) -> str | None:
     except (OSError, ValueError, AttributeError, TypeError):
         pass
     return None
+
+
+def base_url(setting: str, default: str) -> str:
+    """A provider address from `setting`, for a proxy or a local test stand-in; `default` otherwise.
+
+    Only https, or plain http to this machine, is accepted, so a typo cannot send a key over the open network.
+    """
+    value = (os.getenv(setting) or "").strip().rstrip("/")
+    if not value:
+        return default
+    parts = urlsplit(value)
+    local = parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost", "::1")
+    if (parts.scheme == "https" or local) and parts.hostname and not parts.query and not parts.fragment:
+        return value
+    return default
 
 
 class NoRedirects(HTTPRedirectHandler):

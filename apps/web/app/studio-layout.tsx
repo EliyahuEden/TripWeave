@@ -30,6 +30,19 @@ export function StudioLayout({ view, onView, title, actions, assistant, assistan
   const desktopPanes = full ? ["map"] : active === "all" ? balanced : [active];
   const canResize = !full && active === "all" && desktopPanes.length === 3;
   const drag = useRef<{ pane: "assistant" | "list"; x: number; width: number; value: number } | null>(null);
+  // Phones (the CSS below 721px) hide the map except in Map view, so it is only built once it is first shown.
+  const [phone, setPhone] = useState<boolean | null>(null);
+  const [mapShown, setMapShown] = useState(false);
+  const mapVisible = phone === false || full || active === "map";
+  if (mapVisible && phone !== null && !mapShown) setMapShown(true);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 720px)");
+    const update = () => setPhone(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
 
   useEffect(() => {
     if (!full) return;
@@ -148,7 +161,7 @@ export function StudioLayout({ view, onView, title, actions, assistant, assistan
             {full ? <ScanLine size={16} aria-hidden="true" /> : <Scan size={16} aria-hidden="true" />}
           </button>
         </div>
-        {map}
+        {mapShown && map}
       </section>
     </div>
   </div>;

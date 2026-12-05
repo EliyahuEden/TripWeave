@@ -836,7 +836,7 @@ export default function Studio() {
 
   const dayView = <section className="timeline-panel tp-day" aria-labelledby="day-title" style={{ "--day": dayColors[day] } as CSSProperties}>
     <div className="panel-heading tp-day-head">
-      <div><h2 id="day-title">{day && dateLabel(day, dayLong)}{dayNames.length > 0 && <span className="tp-day-names"> · {dayNames.join(" · ")}</span>}</h2>
+      <div><h2 id="day-title">{day && dateLabel(day, dayLong)}{dayNames.length > 0 && <span className="tp-day-names"> · {dayNames.slice(0, 2).join(" · ")}{dayNames.length > 2 && ` + ${dayNames.length - 2} more`}</span>}</h2>
         <p>{activities.length} {activities.length === 1 ? "activity" : "activities"}{stage && " / " + stage.destination}{stage?.kind === "travel" ? " / Travel day" : stage?.kind === "rest" ? " / Rest day" : ""}</p>
         <p className="tp-day-zone"><Clock3 size={13} aria-hidden="true" /><span>Times shown in {timezoneForDay(trip, day)}</span></p></div>
     </div>
@@ -878,10 +878,11 @@ export default function Studio() {
                 onClick={() => selectStop(active ? null : activity.id)}>
                 <StopPhoto activity={activity} icon={<Icon size={22} />} />
                 <span className="activity-label"><strong>{activity.place.name}</strong>
-                  <small>{activity.place.category} <span>·</span> Suggested visit: {durationLabel(activity.duration_minutes)}</small>
+                  <small className="activity-time"><span className="tp-stop-clock">{activity.start_time?.slice(0, 5) || "Any time"}</span>
+                    {activity.locked && <LockKeyhole size={12} aria-label="Locked start" />}<span aria-hidden="true">·</span>{activity.place.category}</small>
+                  <small>Suggested visit: {durationLabel(activity.duration_minutes)}</small>
                   {hours?.status === "estimated" && <small className="tp-stop-hours">{hours.opens_at === null ? "Closed (estimate)" :
                     `Open ${hours.opens_at.slice(0, 5)}–${hours.closes_at?.slice(0, 5)} (estimate)`}</small>}
-                  <small className="activity-time">{activity.start_time?.slice(0, 5) || "Any time"} {activity.locked && <LockKeyhole size={12} aria-label="Locked start" />}</small>
                   <StopPhotoCredit activity={activity} />
                 </span>
                 <MoreHorizontal size={18} className="row-chevron" aria-hidden="true" />

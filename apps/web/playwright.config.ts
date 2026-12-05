@@ -11,7 +11,11 @@ const webUrl = `http://127.0.0.1:${webPort}`;
 
 export default defineConfig({
   testDir: "./tests",
+  testIgnore: "ai/**", // playwright.ai.config.ts runs these with the AI switched on
   fullyParallel: true,
+  // One API process with SQLite serves every worker; past four at once, slow pages time out at random.
+  workers: process.env.CI ? undefined : 4,
+  expect: { timeout: 10_000 },
   use: { baseURL: webUrl, trace: "retain-on-failure" },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], channel, viewport: { width: 1440, height: 900 } } },

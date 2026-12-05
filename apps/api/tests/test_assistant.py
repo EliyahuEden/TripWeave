@@ -273,3 +273,77 @@ def test_trip_list_counts_places_and_reports_when_it_changed(app, monkeypatch):
         ask(client, trip["id"], "Seafood twice")
         [card] = client.get("/api/v1/trips").json()
         assert card["place_count"] == 2 and card["updated_at"].endswith("+00:00")
+
+
+def test_unknown_tools_and_broken_arguments_are_answered_not_fatal(app, monkeypatch):
+    broken = {"type": "function_call", "name": "update_itinerary", "arguments": "{not json", "call_id": "bad"}
+    model = FakeModel([call("book_flight", {"to": "Porto"}), broken], [reply("Nothing changed.")])
+    use(monkeypatch, model)
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        events = ask(client, trip["id"], "Book me a flight")
+        outputs = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"]
+        assert outputs[0] == {"error": "Unknown tool."} and "operations must be a list" in outputs[1]["error"]
+        assert events[-1]["type"] == "message" and events[-1]["message"]["content"]["text"] == "Nothing changed."
+        assert client.get(f"/api/v1/trips/{trip['id']}").json()["activities"] == []
+
+
+def test_a_model_that_never_replies_is_stopped_and_forced_to_answer(app, monkeypatch):
+    forced = []
+
+    class Looping(FakeModel):
+        def respond(self, instructions, items, tools, force_reply, timeout):
+            forced.append(force_reply)
+            return [call("get_itinerary", {}, f"c{len(forced)}")], assistant.Usage()
+
+    use(monkeypatch, Looping())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        events = ask(client, trip["id"], "Plan everything")
+        assert len(forced) == assistant.MAX_ROUNDS and forced[-1] is True and not any(forced[:-1])
+        assert events[-1]["message"]["content"]["text"].startswith("I couldn't finish that request")
+
+
+def test_spent_budget_stops_the_turn_but_keeps_edits_already_made(app, monkeypatch):
+    # Model call 20 000 + search 32 000 + model call 20 000 = 72 000: the third model call goes over 80 000.
+    monkeypatch.setenv("TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS", "80000")
+    use(monkeypatch, FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+                               [call("update_itinerary", {"operations": [add("P1")]})], [reply("Never reached.")]),
+        FakeProvider())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        message = ask(client, trip["id"], "Add lunch")[-1]["message"]
+        assert message["state"] == "applied" and message["content"]["changes"] == ["Added Time Out Market to day 1"]
+        assert message["content"]["text"] == "I made the changes below."
+        # The next turn cannot start at all.
+        assert ask(client, trip["id"], "More")[-1] == {
+            "type": "error", "message": "The assistant is unavailable right now. Try again in a moment."}
+
+
+def test_spent_search_budget_is_reported_to_the_model(app, monkeypatch):
+    monkeypatch.setenv(place_search.SEARCH_COST, "6000000")  # more than the daily limit
+    model = FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+                      [reply("Search is off right now.")])
+    use(monkeypatch, model, FakeProvider())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        assert ask(client, trip["id"], "Seafood?")[-1]["type"] == "message"
+        [output] = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"]
+        assert "budget is used up" in output["error"]
+
+
+def test_undo_is_refused_once_the_trip_changed_again(app, monkeypatch):
+    use(monkeypatch, FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+                               [call("update_itinerary", {"operations": [add("P1")]})], [reply()]), FakeProvider())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        message = ask(client, trip["id"], "Lunch")[-1]["message"]
+        current = client.get(f"/api/v1/trips/{trip['id']}").json()
+        later = client.post(f"/api/v1/trips/{trip['id']}/activities", json={
+            "revision": current["revision"], "day": "2027-05-11", "place": {"name": "Tram 28", "category": "Sightseeing"},
+            "duration_minutes": 60})
+        assert later.status_code == 201, later.text
+        undo = client.post(f"/api/v1/trips/{trip['id']}/assistant/messages/{message['id']}/undo",
+                           json={"revision": later.json()["revision"]})
+        assert undo.status_code == 409 and "version history" in undo.json()["detail"]
+        assert len(client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]) == 2

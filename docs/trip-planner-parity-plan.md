@@ -83,6 +83,7 @@ You add `OPENAI_API_KEY` and the Google key to the server environment yourself. 
   - Playwright: search → add, generate → keep, edit → undo.
 - Speed: phones build only the visible studio panel (the open item from the speed work), and place photos are lazy-loaded at the right size.
 - Run `impeccable` critique and audit on the planner and studio, and fix what they find.
+- Done: the AI flows run in the browser with `npm run test:e2e:ai` (`apps/web/playwright.ai.config.ts`). It starts the real API pointed at `tests/ai/fake-providers.py`, a local stand-in for OpenAI and Google Places, through `TRIPWEAVE_OPENAI_URL` and `TRIPWEAVE_GOOGLE_PLACES_URL`. The main suite keeps the AI off and runs 4 workers locally, because one SQLite API serves them all.
 
 ## Order and checkpoints
 

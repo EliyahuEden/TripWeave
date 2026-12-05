@@ -23,7 +23,7 @@ from . import city_index, itinerary_edits, place_search, provider_budget, trips
 from .catalog import CATALOG
 from .model_intent import _estimate_cost
 from .models import Activity, AssistantMessage, Place, Trip, TripMember
-from .provider_http import ProviderUnavailable, post_json
+from .provider_http import ProviderUnavailable, base_url, post_json
 
 CALL_COST = "TRIPWEAVE_ASSISTANT_CALL_MAX_MICROS"
 MAX_ROUNDS = 10
@@ -118,7 +118,8 @@ class OpenAIChat:
             "include": ["reasoning.encrypted_content"],
             **({"reasoning": {"effort": self.effort}} if self.effort else {}),
         }
-        reply = post_json("https://api.openai.com/v1/responses", body, {"Authorization": f"Bearer {self._key}"},
+        url = base_url("TRIPWEAVE_OPENAI_URL", "https://api.openai.com/v1") + "/responses"
+        reply = post_json(url, body, {"Authorization": f"Bearer {self._key}"},
                           timeout, limit=MAX_REPLY_BYTES)
         if not isinstance(reply, dict) or not isinstance(reply.get("output"), list):
             raise ProviderUnavailable()

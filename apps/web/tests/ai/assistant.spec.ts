@@ -1,0 +1,80 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { Trip } from "../../app/types";
+
+// Runs with playwright.ai.config.ts: the real API, with OpenAI and Google Places replaced by tests/ai/fake-providers.py.
+
+async function newTrip(page: Page) {
+  expect((await page.request.post("/api/v1/auth/guest")).status()).toBe(201);
+  const response = await page.request.post("/api/v1/trips", { data: {
+    name: "Lisbon long weekend", destinations: ["Lisbon"], start_date: "2027-05-10", end_date: "2027-05-12",
+    timezone: "Europe/Lisbon" } });
+  expect(response.status()).toBe(201);
+  return await response.json() as Trip;
+}
+
+async function stops(page: Page, id: string) {
+  const trip = await (await page.request.get("/api/v1/trips/" + id)).json() as Trip;
+  return trip.activities.map(stop => `${stop.day} ${stop.place.name}`).sort();
+}
+
+/** The assistant panel; on phones the studio shows one panel at a time. */
+async function assistant(page: Page) {
+  const views = page.getByRole("group", { name: "Studio view" });
+  if (await views.isVisible()) await views.getByRole("button", { name: "AI", exact: true }).click();
+  const panel = page.getByRole("region", { name: "AI trip assistant" });
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+async function ask(page: Page, text: string) {
+  const panel = await assistant(page);
+  await panel.getByLabel("Message the AI assistant").fill(text);
+  await panel.getByRole("button", { name: "Send message" }).click();
+  return panel;
+}
+
+test("finds real places and adds one to a chosen day", async ({ page }) => {
+  const trip = await newTrip(page);
+  await page.goto(`/trips/${trip.id}/studio`);
+  const panel = await ask(page, "Find seafood for lunch");
+  const log = panel.getByRole("log", { name: "Conversation" });
+  await expect(log.getByText("Two seafood spots near the river.")).toBeVisible();
+  await expect(log.getByRole("heading", { name: "Harbour Fish House" })).toBeVisible();
+  await expect(log.getByText("4.6")).toBeVisible();
+  await log.getByLabel("Day for Harbour Fish House").selectOption("2027-05-11");
+  await log.getByRole("listitem").filter({ hasText: "Harbour Fish House" }).getByRole("button", { name: "Add" }).click();
+  await expect.poll(() => stops(page, trip.id)).toEqual(["2027-05-11 Harbour Fish House"]);
+  // Only a search, so nothing to keep or undo.
+  await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toHaveCount(0);
+});
+
+test("plans the trip from the prompt page hand-off and keeps the new version", async ({ page }) => {
+  const trip = await newTrip(page);
+  await page.goto(`/trips/${trip.id}/studio?ai=plan`);
+  const decision = page.getByRole("region", { name: "Itinerary updated by AI" });
+  await expect(decision).toContainText("3 changes", { timeout: 20_000 });
+  await expect.poll(() => stops(page, trip.id)).toEqual([
+    "2027-05-10 Castle Viewpoint", "2027-05-10 Old Tram Museum", "2027-05-11 Riverside Garden"]);
+  await expect(page).not.toHaveURL(/ai=plan/);
+  await decision.getByRole("button", { name: "Keep new version" }).click();
+  await expect(decision).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toHaveCount(0);
+  expect(await stops(page, trip.id)).toHaveLength(3);
+});
+
+test("clears a day on request and returns to the previous version", async ({ page }) => {
+  const trip = await newTrip(page);
+  const added = await page.request.post(`/api/v1/trips/${trip.id}/activities`, { data: {
+    revision: trip.revision, day: "2027-05-10", place: { name: "Tram 28 ride", category: "Sightseeing" }, duration_minutes: 60 } });
+  expect(added.status()).toBe(201);
+  await page.goto(`/trips/${trip.id}/studio`);
+  await ask(page, "Please clear day 1");
+  const decision = page.getByRole("region", { name: "Itinerary updated by AI" });
+  await expect(decision).toContainText("1 change");
+  await expect.poll(() => stops(page, trip.id)).toEqual([]);
+  await decision.getByRole("button", { name: "Return to previous version" }).click();
+  await expect(decision).toHaveCount(0);
+  await expect.poll(() => stops(page, trip.id)).toEqual(["2027-05-10 Tram 28 ride"]);
+  await expect(page.getByText("Previous version restored")).toBeVisible();
+});

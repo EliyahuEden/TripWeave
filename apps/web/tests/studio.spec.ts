@@ -116,7 +116,7 @@ test("copies the sample and preserves the locked show", async ({ page }, testInf
   await page.getByRole("button", { name: "Copy sample trip" }).click();
   await expect(page.getByText("Sample trip copied")).toBeVisible();
   await page.getByRole("navigation", { name: "Trip days" }).getByRole("button", { name: /Day 2/ }).click();
-  await page.getByRole("button", { name: /Sichuan Opera Culture/ }).click();
+  await page.getByRole("button", { name: /Sichuan Opera .*Culture/ }).click();
   await expect(page.getByLabel("Move activity to another day")).toBeDisabled();
   if (!testInfo.project.use.isMobile) {
     const source = page.locator(".timeline li").filter({ hasText: "People’s Park" }).locator(".drag-handle");
