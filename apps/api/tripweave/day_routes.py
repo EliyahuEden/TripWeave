@@ -239,19 +239,21 @@ def directions_url(a: Stop, b: Stop, mode: Mode) -> str:
 
 
 def day_routes(provider: RoutesProvider, stops: list[Stop], day: date, zone: ZoneInfo, charge,
-               now: datetime | None = None) -> list[RouteLeg]:
+               now: datetime | None = None, *, compare_modes: bool = False) -> list[RouteLeg]:
     """Route each consecutive pair of `stops`. `charge(cost_key)` reserves budget and raises when spent."""
     now = now or datetime.now(UTC)
     legs: list[RouteLeg] = []
     for a, b in list(zip(stops, stops[1:]))[:MAX_LEGS]:
         distance = meters_between(a, b)
-        modes: tuple[Mode, ...] = ("walk",) if distance <= WALK_METERS else ("transit", "drive")
+        modes: tuple[Mode, ...] = ("walk",) if distance <= WALK_METERS and not compare_modes else ("transit", "drive")
         leaves = (a.departs.astimezone(zone).time().replace(second=0, microsecond=0, tzinfo=None)
                   if a.departs else time(12, 0))
         for mode in modes:
             departs, typical = departure(day, leaves, zone, now) if mode == "transit" else (None, False)
-            # Schedules repeat weekly: the hour of the week is enough to share a cached transit answer.
-            slot = (departs.weekday(), departs.hour) if departs else None
+            # City comparisons use the requested departure minute. Day plans share an hourly estimate.
+            slot = None
+            if departs:
+                slot = departs.astimezone(UTC) if compare_modes else (departs.weekday(), departs.hour)
             key = ("route", provider.name, mode, round(a.latitude, 5), round(a.longitude, 5),
                    round(b.latitude, 5), round(b.longitude, 5), slot)
             found = cache.get(key)
@@ -265,12 +267,30 @@ def day_routes(provider: RoutesProvider, stops: list[Stop], day: date, zone: Zon
                 legs.append(RouteLeg(from_id=a.id, to_id=b.id, mode=mode, minutes=found.minutes, meters=found.meters,
                                      lines=found.lines if mode == "transit" else [], typical=typical and mode == "transit",
                                      directions_url=directions_url(a, b, mode)))
-                break
+                if not compare_modes:
+                    break
     return legs
 
 
 def _coordinates(stop: Stop) -> tuple[float, float]:
     return stop.latitude, stop.longitude
+
+
+def intercity_matrix(provider: RoutesProvider, stops: list[Stop], mode: Mode, departs: datetime | None,
+                     charge) -> dict[tuple[str, str], int]:
+    """Read directional estimates with a shared departure for a fair comparison."""
+    if not 2 <= len(stops) <= 10:
+        return {}
+    ordered = sorted(stops, key=lambda stop: (stop.latitude, stop.longitude, stop.id))
+    slot = departs.astimezone(UTC) if departs else None
+    key = ("intercity-matrix", provider.name, mode, tuple(map(_coordinates, ordered)), slot)
+    cells = cache.get(key)
+    if cells is None:
+        charge(LEG_COST, len(ordered) ** 2)
+        cells = provider.matrix(ordered, ordered, mode, departs, TIMEOUT)
+        cache.put(key, cells)
+    return {(ordered[i].id, ordered[j].id): minutes for (i, j), minutes in cells.items()
+            if i != j and _coordinates(ordered[i]) != _coordinates(ordered[j]) and 1 <= minutes <= 10_080}
 
 
 def _matrix_mode(provider: RoutesProvider, stops: list[Stop], pairs: set[tuple[int, int]], mode: Mode,

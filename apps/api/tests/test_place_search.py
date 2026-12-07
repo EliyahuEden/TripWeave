@@ -27,8 +27,10 @@ RAW = {
 @pytest.fixture(autouse=True)
 def empty_cache():
     place_search.cache.clear()
+    place_search._cards.clear()
     yield
     place_search.cache.clear()
+    place_search._cards.clear()
 
 
 def test_parse_place_reads_rating_price_hours_and_photo_credit():

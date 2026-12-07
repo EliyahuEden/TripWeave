@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { BedDouble, Heart, Landmark, MapPin, MapPinned, Plane, Search, ShoppingBag, Ticket, TrainFront, Utensils, type LucideIcon } from "lucide-react";
 import { CoordinateMap } from "./coordinate-map";
+import type { MapDayRoute, MapPoint } from "./street-map";
 import type { MapSuggestion } from "./place-finder";
 import { dateLabel, request, type Activity, type Category, type Commitment, type PlanningEvidence, type RouteLeg, type SamplePlace } from "./types";
 import { distanceLabel, durationLabel } from "./walk-estimate";
@@ -19,7 +20,15 @@ const searchable: Partial<Record<Filter, Category>> = {
 
 export type DayTravelLeg = { from: Activity; to: Activity; estimate?: PlanningEvidence["transit"][number]; routed?: RouteLeg };
 const modeWords = { walk: "walk", transit: "by transit", drive: "drive" } as const;
-type WalkingRoute = { coordinates: [number, number][]; duration_seconds: number; distance_meters: number };
+type WalkingRoute = { coordinates: MapPoint[]; duration_seconds: number; distance_meters: number;
+  legs?: { duration_seconds: number; distance_meters: number }[] };
+
+function routeStops(activities: Activity[]) {
+  const ordered = [...activities].sort((a, b) => a.position - b.position);
+  const points = ordered.map(({ place }) => place.latitude === null || place.longitude === null ? null :
+    [place.longitude, place.latitude] as MapPoint);
+  return { points, key: JSON.stringify([ordered.map(item => item.id), points]) };
+}
 
 function matches(activity: Activity, filter: Filter, savedNames: Set<string>) {
   switch (filter) {
@@ -47,14 +56,19 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   onSelect: (id: string | null) => void; onAdd?: (place: MapSuggestion) => void;
 }) {
   const [requested, setRequested] = useState<Filter>("All stops");
-  const [walk, setWalk] = useState<{ key: string; route: WalkingRoute }>();
+  const [walks, setWalks] = useState<Record<string, { key: string; route?: WalkingRoute; error?: string }>>({});
   const [routing, setRouting] = useState(false);
-  const [routeError, setRouteError] = useState("");
-  const orderedPoints = activities.flatMap(({place}) => place.latitude === null || place.longitude === null ? [] :
-    [[place.longitude, place.latitude] as [number, number]]);
+  const byDay = new Map<string, Activity[]>();
+  for (const activity of activities) {
+    const stops = byDay.get(activity.day);
+    if (stops) stops.push(activity);
+    else byDay.set(activity.day, [activity]);
+  }
+  const { points, key: routeKey } = routeStops(byDay.get(day) ?? []);
+  const orderedPoints = points.filter(point => point !== null);
   const readyForRoute = allowRouting && !overview && activities.length >= 2 && activities.length <= 12 && orderedPoints.length === activities.length;
-  const routeKey = JSON.stringify([day, activities.map(activity => activity.id), orderedPoints]);
-  const activeRoute = readyForRoute && walk?.key === routeKey ? walk.route : undefined;
+  const activeWalk = readyForRoute && walks[day]?.key === routeKey ? walks[day] : undefined;
+  const activeRoute = activeWalk?.route;
   const savedNames = new Set(catalog.filter(place => saved.includes(place.id)).map(place => place.name));
   const ideaId = suggestion && "preview-" + suggestion.id;
   const isIdea = selected === ideaId;
@@ -62,6 +76,17 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   const savedIdea = requested === "Saved" && suggestion && saved.includes(suggestion.id);
   const filter = (active && !matches(active, requested, savedNames)) ||
     (isIdea && !savedIdea && suggestion?.category !== searchable[requested]) ? "All stops" : requested;
+  const routes: MapDayRoute[] = filter === "All stops" ? [...byDay].flatMap(([date, stops]) => {
+    const { points, key } = routeStops(stops);
+    if (!points.some((point, index) => point && points[index + 1])) return [];
+    const walk = walks[date]?.key === key ? walks[date].route : undefined;
+    return [{ color: dayColors?.[date], points, geometry: walk?.coordinates,
+      walkingMinutes: walk?.legs?.map(leg => Math.ceil(leg.duration_seconds / 60)),
+      dayLabel: overview ? dateLabel(date, { month: "short", day: "numeric" }) : undefined }];
+  }) : [];
+  const hasWalkingRoute = routes.some(route => route.geometry);
+  const routeCaption = hasWalkingRoute ? routes.every(route => route.geometry) ? "Walking routes are estimates" :
+    "Solid lines show walking routes. Dashed lines show stop order." : routes.length ? "Dashed lines show stop order" : undefined;
   const visible = activities.filter(item => matches(item, filter, savedNames));
   const previewIds: string[] = [];
   const ideas = suggestion ? [suggestion, ...references.filter(place => place.id !== suggestion.id)] : references;
@@ -90,7 +115,7 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
         })}
       </div>
       <div className="tp-map-subbar">
-        <label className="tp-map-day">Map day<select value={overview ? "" : day} onChange={event => onDay(event.target.value)}>
+        <label className="tp-map-day">Map day<select id="studio-map-day" value={overview ? "" : day} onChange={event => onDay(event.target.value)}>
           <option value="">Trip overview</option>
           {dates.map((date, index) => <option key={date} value={date}>Day {index + 1} · {dateLabel(date, { month: "short", day: "numeric" })}</option>)}
         </select></label>
@@ -101,24 +126,38 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
     </div>
     <CoordinateMap key={overview ? "overview" : day} activities={visible} previewIds={previewIds} dayColors={dayColors}
       referenceIds={extra.filter(place => place.article_id).map(place => "preview-" + place.id)} selected={selected}
-      onSelect={onSelect} route={activeRoute?.coordinates} path={!overview}
+      onSelect={onSelect} routes={routes} routeCaption={routeCaption}
       routedLegs={!overview && legs.length > 0 && legs.every(leg => leg.routed)} />
     <div className="tp-map-dock">
     {readyForRoute && <details className="studio-map-legs" open={activeRoute ? true : undefined}>
       <summary>Walking route preview</summary>
       <p>Preview sends the day’s mapped stop coordinates to the OpenStreetMap routing service. The result is an estimate for this stop order.</p>
-      {routeError && <p role="alert" className="message error">{routeError}</p>}
+      {activeWalk?.error && <p role="alert" className="message error">{activeWalk.error}</p>}
       {activeRoute ? <>
         <p>{Math.ceil(activeRoute.duration_seconds / 60)} min estimated · {(activeRoute.distance_meters / 1000).toFixed(1)} km</p>
         <p><a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noreferrer">Routing by OSRM / FOSSGIS</a> · <a href={`https://www.openstreetmap.org/edit?lat=${orderedPoints[0][1]}&lon=${orderedPoints[0][0]}&zoom=16`} target="_blank" rel="noreferrer">Fix the map</a></p>
-        <button className="button quiet" type="button" onClick={() => setWalk(undefined)}>Clear route</button>
+        <button className="button quiet" type="button" onClick={() => setWalks(current => ({ ...current, [day]: { key: routeKey } }))}>Clear route</button>
       </> : <button className="button secondary" type="button" disabled={routing} onClick={async () => {
-        setRouting(true); setRouteError("");
-        try { setWalk({ key: routeKey, route: await request<WalkingRoute>("/walking-route", "POST", { stops: orderedPoints }) }); }
-        catch (cause) { setRouteError(cause instanceof Error ? cause.message : "Could not load a walking route."); }
+        setRouting(true);
+        setWalks(current => ({ ...current, [day]: { key: routeKey } }));
+        try {
+          const route = await request<WalkingRoute>("/walking-route", "POST", { stops: orderedPoints });
+          setWalks(current => ({ ...current, [day]: { key: routeKey, route } }));
+        } catch (cause) {
+          const error = cause instanceof Error ? cause.message : "Could not load a walking route.";
+          setWalks(current => ({ ...current, [day]: { key: routeKey, error } }));
+        }
         finally { setRouting(false); }
       }}>{routing ? "Finding a route…" : "Preview walking route"}</button>}
     </details>}
+    {overview && hasWalkingRoute && <p className="studio-map-message tp-route-credit">
+      <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noreferrer">Routing by OSRM / FOSSGIS</a>
+      {routes.flatMap(route => {
+        const start = route.geometry?.[0];
+        return start ? [<a key={route.dayLabel} href={`https://www.openstreetmap.org/edit?lat=${start[1]}&lon=${start[0]}&zoom=16`}
+          target="_blank" rel="noreferrer">Fix the map · {route.dayLabel}</a>] : [];
+      })}
+    </p>}
     {!overview && legs.length > 0 && <details className="studio-map-legs">
       <summary>Travel between stops ({legs.some(leg => leg.routed) ? `${legs.filter(leg => leg.routed).length} live times` : `${legs.filter(leg => leg.estimate?.status === "estimated").length} current estimates`})</summary>
       <ol>{legs.map(leg => <li key={leg.to.id}>
@@ -133,7 +172,7 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
         <small>{pinnedPlace.category} · {pinnedPlace.duration_minutes} min suggested</small>
         {pinnedPlace.article_id && <a href={`https://en.wikipedia.org/?curid=${pinnedPlace.article_id}`} target="_blank" rel="noreferrer">Wikipedia reference</a>}
       </div>
-      {onAdd && <button className="button secondary" type="button" onClick={() => onAdd(pinnedPlace)}>Add {pinnedPlace.name} to day</button>}
+      {onAdd && !pinnedPlace.viewOnly && <button className="button secondary" type="button" onClick={() => onAdd(pinnedPlace)}>Add {pinnedPlace.name} to day</button>}
     </div>}
     {!!info.length && <div className="studio-map-message"><strong>Recorded reservations without coordinates</strong>
       <ul>{info.map(item => <li key={item.id}>{item.title}</li>)}</ul></div>}

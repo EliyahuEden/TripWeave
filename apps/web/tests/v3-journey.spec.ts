@@ -195,7 +195,8 @@ test("previews a walking route only for the selected stop order", async ({ page 
     requests++;
     const body = route.request().postDataJSON();
     expect(body.stops).toHaveLength(2);
-    return route.fulfill({json: { coordinates: body.stops, duration_seconds: 600, distance_meters: 900 }});
+    return route.fulfill({json: { coordinates: body.stops, duration_seconds: 600, distance_meters: 900,
+      legs: [{ duration_seconds: 600, distance_meters: 900 }] }});
   });
   await page.getByText("Walking route preview", { exact: true }).click();
   expect(requests).toBe(0);
@@ -203,5 +204,9 @@ test("previews a walking route only for the selected stop order", async ({ page 
   await expect(page.getByText("10 min estimated · 0.9 km")).toBeVisible();
   await page.getByLabel("Map day").selectOption({label: "Day 2 · May 11"});
   await expect(page.getByText("10 min estimated · 0.9 km")).toHaveCount(0);
+  await page.getByLabel("Map day").selectOption({label: "Trip overview"});
+  await expect(page.getByRole("link", { name: "Fix the map · May 10" })).toBeVisible();
+  await page.getByLabel("Map day").selectOption({label: "Day 1 · May 10"});
+  await expect(page.getByText("10 min estimated · 0.9 km")).toBeVisible();
   expect(requests).toBe(1);
 });

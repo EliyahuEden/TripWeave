@@ -1,21 +1,26 @@
 "use client";
 
-import { Check, CircleAlert, ExternalLink, Hotel, Landmark, LoaderCircle, MapPin, Plus, Send, Sparkles, Star, Undo2, Utensils } from "lucide-react";
+import { ArrowLeftRight, Check, CircleAlert, ExternalLink, Hotel, Landmark, LoaderCircle, MapPin, Moon, Plus, Send, Sparkles, Star, Sun, Sunrise, Undo2, Utensils } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ApiError, dateLabel, request, type Trip } from "./types";
+import { placePhoto } from "./place-photography";
+import { ApiError, dateLabel, placePriceLevels, request, type Activity, type Category, type Trip } from "./types";
 
 /** A real place the assistant found (Google Places) or, when live search is off, a TripWeave sample place. */
 export type PlaceCard = {
-  ref: string; name: string; kind: string; source: string; latitude: number; longitude: number;
+  ref: string; name: string; kind: string; source: string; latitude: number; longitude: number; provider_id?: string;
   address?: string | null; rating?: number | null; rating_count?: number | null; price_level?: number | null;
   summary?: string | null; open_now?: boolean | null; hours?: string[];
   photo?: { name: string; credits: { name: string; url: string | null }[] } | null;
-  maps_url?: string | null; website?: string | null; category?: string;
+  maps_url?: string | null; website?: string | null; category?: Category; duration_minutes?: number;
 };
-type Section = { title: string; body: string; place_refs: string[] };
+type TimeBlock = { period: "morning" | "afternoon" | "evening"; body: string; place_refs: string[] };
+type Section = { title: string; body: string; place_refs: string[]; day?: number | null; time_blocks?: TimeBlock[] };
+export type StopContext = { activity_id: string; intent: "nearby_food" | "alternatives" };
 type Content = {
   text: string; sections?: Section[]; suggestions?: string[]; places?: Record<string, PlaceCard>;
-  changes?: string[]; warnings?: string[]; generated_by?: string; sample_places_only?: boolean;
+  changes?: string[]; warnings?: string[]; visit_checks?: string[]; step_free_check?: boolean;
+  generated_by?: string; sample_places_only?: boolean;
+  stop_context?: StopContext;
 };
 export type AssistantMessage = {
   id: string; role: "user" | "assistant"; content: Content; state: "applied" | "kept" | "undone" | null;
@@ -25,12 +30,19 @@ type Status = { available: boolean; live_places: boolean; messages: AssistantMes
 type StreamEvent = { type: "user" | "message"; message: AssistantMessage } | { type: "step"; label: string } |
   { type: "itinerary"; revision: number; changes: string[] } | { type: "error"; message: string };
 
-const PRICE = ["Free", "Inexpensive", "Moderate", "Expensive", "Very expensive"];
 const KIND_LABEL: Record<string, string> = {
   attraction: "Sight", museum: "Museum", park: "Park", restaurant: "Restaurant", cafe: "Café",
   nightlife: "Bar", shopping: "Shopping", hotel: "Hotel",
 };
 const KIND_ICON: Record<string, typeof MapPin> = { restaurant: Utensils, cafe: Utensils, nightlife: Utensils, hotel: Hotel, museum: Landmark, attraction: Landmark };
+const periods = { morning: { label: "Morning", icon: Sunrise }, afternoon: { label: "Afternoon", icon: Sun },
+  evening: { label: "Evening", icon: Moon } };
+
+export function matchesPlaceCard(activity: Activity, card: PlaceCard) {
+  if (card.provider_id && card.source !== "sample") return activity.place.provider_place_id === card.provider_id;
+  return activity.place.source === "sample" && activity.place.name === card.name &&
+    activity.place.latitude === card.latitude && activity.place.longitude === card.longitude;
+}
 
 function photoUrl(card: PlaceCard, width = 192) {
   return card.photo ? `/api/v1/places/photo?name=${encodeURIComponent(card.photo.name)}&width=${width}` : null;
@@ -57,11 +69,16 @@ async function* readEvents(response: Response): AsyncGenerator<StreamEvent> {
   }
 }
 
-function PlaceTile({ card, days, editable, busy, onAdd }: {
-  card: PlaceCard; days: string[]; editable: boolean; busy: boolean; onAdd: (card: PlaceCard, day: string) => void;
+function PlaceTile({ card, days, preferredDay, visits, editable, busy, onAdd, onMap, replacement, onReplace }: {
+  card: PlaceCard; days: string[]; preferredDay?: string; visits: Activity[];
+  editable: boolean; busy: boolean; onAdd: (card: PlaceCard, day: string) => void; onMap: (card: PlaceCard, day: string) => void;
+  replacement?: Activity; onReplace: (card: PlaceCard) => void;
 }) {
-  const [day, setDay] = useState(days[0] ?? "");
-  const image = photoUrl(card);
+  const [choice, setDay] = useState("");
+  const day = days.includes(choice) ? choice : preferredDay ?? days[0] ?? "";
+  const inItinerary = visits.some(activity => activity.day === day && matchesPlaceCard(activity, card));
+  const samplePhoto = card.source === "sample" ? placePhoto(card.name) : undefined;
+  const image = photoUrl(card) ?? samplePhoto?.src;
   const Icon = KIND_ICON[card.kind] ?? MapPin;
   const credit = card.photo?.credits[0];
   return <li className="ta-place">
@@ -74,33 +91,53 @@ function PlaceTile({ card, days, editable, busy, onAdd }: {
         <span>{KIND_LABEL[card.kind] ?? "Place"}</span>
         {card.rating != null && <span className="ta-rating"><Star size={12} aria-hidden="true" />
           {card.rating.toFixed(1)}{card.rating_count != null && <span className="ta-count"> ({card.rating_count.toLocaleString("en")})</span>}</span>}
-        {card.price_level != null && <span>{PRICE[card.price_level]}</span>}
+        {card.price_level != null && <span>{placePriceLevels[card.price_level]}</span>}
         {card.open_now != null && <span className={card.open_now ? "ta-open" : "ta-closed"}>{card.open_now ? "Open now" : "Closed now"}</span>}
       </p>
       {card.summary && <p className="ta-place-summary">{card.summary}</p>}
       <div className="ta-place-actions">
-        {editable && days.length > 0 && <div className="ta-add">
+        {editable && days.length > 0 && !replacement && <div className="ta-add">
           <label><span className="sr-only">Day for {card.name}</span>
             <select value={day} onChange={event => setDay(event.target.value)} disabled={busy}>
               {days.map((date, index) => <option key={date} value={date}>Day {index + 1} · {dateLabel(date, { month: "short", day: "numeric" })}</option>)}
             </select></label>
-          <button type="button" className="ta-add-button" disabled={busy || !day} onClick={() => onAdd(card, day)}>
-            <Plus size={14} aria-hidden="true" /> Add</button>
+          {inItinerary ? <span className="ta-place-added"><Check size={14} aria-hidden="true" /> In itinerary</span> :
+            <button type="button" className="ta-add-button" disabled={busy || !day} onClick={() => onAdd(card, day)}>
+              <Plus size={14} aria-hidden="true" /> Add</button>}
         </div>}
+        {editable && replacement && !inItinerary && <button type="button" className="ta-add-button" disabled={busy}
+          aria-label={`Replace ${replacement.place.name} with ${card.name}`} onClick={() => onReplace(card)}>
+          <ArrowLeftRight size={14} aria-hidden="true" /> Replace stop
+        </button>}
+        {day && Number.isFinite(card.latitude) && Number.isFinite(card.longitude) &&
+          <button type="button" className="ta-map-button" aria-label={`Show ${card.name} on map`} onClick={() => onMap(card, day)}>
+            <MapPin size={14} aria-hidden="true" /> Show on map
+          </button>}
         {card.kind === "hotel" && <a href={bookingUrl(card)} target="_blank" rel="noreferrer">Check prices <ExternalLink size={12} aria-hidden="true" /></a>}
         {card.maps_url && <a href={card.maps_url} target="_blank" rel="noreferrer">Google Maps <ExternalLink size={12} aria-hidden="true" /></a>}
       </div>
       {credit && <p className="ta-credit">Photo: {credit.url ? <a href={credit.url} target="_blank" rel="noreferrer">{credit.name}</a> : credit.name}</p>}
+      {samplePhoto && <p className="ta-credit">Photo: <a href={samplePhoto.file} target="_blank" rel="noreferrer">{samplePhoto.author}</a>
+        {" · "}<a href={samplePhoto.url} target="_blank" rel="noreferrer">{samplePhoto.license}</a></p>}
     </div>
   </li>;
 }
 
-function Answer({ message, days, editable, busy, onAdd }: {
-  message: AssistantMessage; days: string[]; editable: boolean; busy: boolean; onAdd: (card: PlaceCard, day: string) => void;
+function Answer({ message, days, visits, editable, busy, onAdd, onMap, onReplace }: {
+  message: AssistantMessage; days: string[]; visits: Activity[]; editable: boolean; busy: boolean;
+  onAdd: (card: PlaceCard, day: string) => void; onMap: (card: PlaceCard, day: string) => void; onReplace: (card: PlaceCard) => void;
 }) {
   const { content } = message;
   const places = content.places ?? {};
   const google = Object.values(places).some(card => card.source === "google-maps-platform");
+  const anchor = visits.find(visit => visit.id === content.stop_context?.activity_id);
+  const replacement = content.stop_context?.intent === "alternatives" && !anchor?.locked ? anchor : undefined;
+  function cards(refs: string[], preferredDay?: string) {
+    return refs.length > 0 && <ul className="ta-places">
+      {refs.map(ref => places[ref] && <PlaceTile key={ref} card={places[ref]} days={days} preferredDay={anchor?.day ?? preferredDay}
+        visits={visits} editable={editable} busy={busy} onAdd={onAdd} onMap={onMap} replacement={replacement} onReplace={onReplace} />)}
+    </ul>;
+  }
   return <article className="ta-answer">
     {content.text && <p className="ta-lead">{content.text}</p>}
     {content.changes && content.changes.length > 0 && <div className="ta-changes" data-undone={message.state === "undone" || undefined}>
@@ -109,27 +146,44 @@ function Answer({ message, days, editable, busy, onAdd }: {
       <ul>{content.changes.slice(0, 8).map((line, index) => <li key={index}>{line}</li>)}
         {content.changes.length > 8 && <li>and {content.changes.length - 8} more</li>}</ul>
     </div>}
-    {(content.sections ?? []).map((section, index) => <section key={index} className="ta-section">
-      <h3>{section.title}</h3>
-      {section.body && <p>{section.body}</p>}
-      {section.place_refs.length > 0 && <ul className="ta-places">
-        {section.place_refs.map(ref => places[ref] && <PlaceTile key={ref} card={places[ref]} days={days} editable={editable} busy={busy} onAdd={onAdd} />)}
-      </ul>}
-    </section>)}
-    <p className="ta-footnote">
+    {message.state !== "undone" && (Boolean(content.visit_checks?.length) || content.step_free_check) && (
+      <details className="ta-visit-checks">
+        <summary>Schedule checks{content.visit_checks?.length ? ` · ${content.visit_checks.length} to review` : ""}</summary>
+        {!!content.visit_checks?.length && <ul>{content.visit_checks.map(issue => <li key={issue}>{issue}</li>)}</ul>}
+        {content.step_free_check && <p>Verify step-free access along the route and on transit.</p>}
+      </details>
+    )}
+    {(content.sections ?? []).map((section, index) => {
+      const preferredDay = section.day ? days[section.day - 1] : undefined;
+      return <section key={index} className="ta-section">
+        <h3>{preferredDay && <span className="ta-day-label">Day {section.day} · </span>}{section.title}</h3>
+        {section.body && <p>{section.body}</p>}
+        {cards(section.place_refs, preferredDay)}
+        {section.time_blocks?.map(block => {
+          const { label, icon: Icon } = periods[block.period];
+          return <section className="ta-time-block" key={block.period} aria-label={label}>
+            <h4><Icon size={16} aria-hidden="true" />{label}</h4>
+            {block.body && <p>{block.body}</p>}
+            {cards(block.place_refs, preferredDay)}
+          </section>;
+        })}
+      </section>;
+    })}
+    {!!content.generated_by && <p className="ta-footnote">
       <Sparkles size={12} aria-hidden="true" /> Generated by AI. Check hours and prices before you go.
       {content.sample_places_only && " Live place search is off, so only TripWeave sample places were used."}
       {google && " Place details from Google Maps."}
-    </p>
+    </p>}
   </article>;
 }
 
-export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvailability, autoPlan, onAutoPlanned, fallback, children }: {
+export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvailability, onShowPlace, autoPlan, onAutoPlanned, fallback, children }: {
   trip: Trip; editable: boolean; busy: boolean; currentDay: number;
   /** Called with the saved trip whenever the assistant changed it. */
   onTrip: (trip: Trip, notice: string) => void;
   /** Tells the studio whether the live assistant can take requests. */
   onAvailability?: (available: boolean) => void;
+  onShowPlace: (card: PlaceCard, day: string) => void;
   /** Opened from "Plan with AI": ask for a full plan built from the trip's preferences, once. */
   autoPlan?: boolean;
   onAutoPlanned?: () => void;
@@ -176,18 +230,28 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
   useEffect(() => { onAvailability?.(available && editable); }, [available, editable, onAvailability]);
 
   // Other parts of the studio (the day's "Find a place to stay" row) ask through a window event.
-  const sendRef = useRef<(text: string) => void>(() => {});
+  const sendRef = useRef<(text: string, stopContext?: StopContext) => void>(() => {});
   useEffect(() => {
-    const listener = (event: Event) => { const text = (event as CustomEvent<string>).detail; if (typeof text === "string") sendRef.current(text); };
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<string | { text: string; context: StopContext }>).detail;
+      if (typeof detail === "string") sendRef.current(detail);
+      else if (typeof detail?.text === "string") sendRef.current(detail.text, detail.context);
+    };
     window.addEventListener("tripweave:ask", listener);
     return () => window.removeEventListener("tripweave:ask", listener);
   }, []);
 
   const refresh = useCallback(async () => onTrip(await request<Trip>(`/trips/${tripId}`), "Itinerary updated by AI"), [onTrip, tripId]);
 
-  async function send(text: string) {
+  const sending = useRef(false);
+  async function send(text: string, stopContext?: StopContext) {
     const value = text.trim();
-    if (!value || working) return;
+    if (!value || !editable || !available) return;
+    if (sending.current || saving || busy) {
+      if (stopContext) setProblem("Wait for the current change to finish, then try again.");
+      return;
+    }
+    sending.current = true;
     setPrompt("");
     setProblem("");
     setWorking(true);
@@ -195,7 +259,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     let changed = false;
     try {
       const response = await fetch(`/api/v1/trips/${tripId}/assistant/messages`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: value }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: value, stop_context: stopContext }),
       });
       if (!response.ok || !response.body) {
         const body = await response.json().catch(() => ({}));
@@ -212,20 +276,21 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       setProblem(cause instanceof ApiError ? cause.message : "The connection to the assistant was lost. Your itinerary is saved; check it before trying again.");
     } finally {
       setWorking(false);
+      sending.current = false;
       setSteps([]);
       if (changed) void refresh().catch(() => {});
     }
   }
 
-  sendRef.current = text => void send(text);
+  sendRef.current = (text, context) => void send(text, context);
 
   const planned = useRef(false);
   useEffect(() => {
-    if (!autoPlan || planned.current || !status?.available || !editable) return;
+    if (!autoPlan || planned.current || !available || !editable || busy || saving) return;
     planned.current = true;
     onAutoPlanned?.();
     void sendRef.current(planRequest(trip, days.length));
-  }, [autoPlan, status, editable, trip, days.length, onAutoPlanned]);
+  }, [autoPlan, available, editable, busy, saving, trip, days.length, onAutoPlanned]);
 
   async function decide(message: AssistantMessage, keep: boolean) {
     setSaving(true);
@@ -246,11 +311,12 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     }
   }
 
-  async function addPlace(card: PlaceCard, day: string) {
+  async function addPlace(card: PlaceCard, day: string, messageId: string) {
     setSaving(true);
     setProblem("");
     try {
-      onTrip(await request<Trip>(`/trips/${tripId}/assistant/places/${card.ref.toLowerCase()}/add`, "POST", { revision: trip.revision, day }),
+      onTrip(await request<Trip>(`/trips/${tripId}/assistant/places/${card.ref.toLowerCase()}/add`, "POST",
+        { revision: trip.revision, day, message_id: messageId }),
         `${card.name} added`);
     } catch (cause) {
       setProblem(cause instanceof ApiError ? cause.message : "The place couldn’t be added. Try again.");
@@ -259,10 +325,28 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     }
   }
 
+  async function replacePlace(card: PlaceCard, messageId: string) {
+    setSaving(true);
+    setProblem("");
+    try {
+      const result = await request<{ trip: Trip; message: AssistantMessage }>(
+        `/trips/${tripId}/assistant/places/${card.ref.toLowerCase()}/replace`, "POST",
+        { revision: trip.revision, message_id: messageId },
+      );
+      onTrip(result.trip, "Stop replaced");
+      setMessages(current => [...current, result.message]);
+    } catch (cause) {
+      setProblem(cause instanceof ApiError ? cause.message : "The stop couldn’t be replaced. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (sample || !status?.available) return <>{status || sample ? fallback : <div className="ta-loading" aria-busy="true" />}</>;
 
-  const last = [...messages].reverse().find(item => item.role === "assistant");
-  const pending = last?.state === "applied" && last.applied_revision === trip.revision ? last : undefined;
+  const recent = [...messages].reverse();
+  const last = recent.find(item => item.role === "assistant");
+  const pending = recent.find(item => item.state === "applied" && item.applied_revision === trip.revision);
   const starters = [
     `Plan every day of my trip with plenty to do`,
     `Find great local food near day ${currentDay}’s stops`,
@@ -282,7 +366,9 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       <div className="ta-log" role="log" aria-label="Conversation" aria-live="polite">
         {messages.map(message => message.role === "user"
           ? <p key={message.id} className="ta-question">{message.content.text}</p>
-          : <Answer key={message.id} message={message} days={days} editable={editable} busy={locked} onAdd={(card, day) => void addPlace(card, day)} />)}
+          : <Answer key={message.id} message={message} days={days} visits={trip.activities} editable={editable}
+            busy={locked} onAdd={(card, day) => void addPlace(card, day, message.id)} onMap={onShowPlace}
+            onReplace={card => void replacePlace(card, message.id)} />)}
         {working && <div className="ta-progress" aria-label="Assistant is working">
           <ol>
             {steps.map((label, index) => <li key={index} data-done={index < steps.length - 1 || undefined}>

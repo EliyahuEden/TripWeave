@@ -6,6 +6,12 @@ import type { Activity } from "./types";
 import { startWhenShown } from "./map-loading";
 import { distanceLabel, walkEstimate } from "./walk-estimate";
 
+export type MapPoint = [number, number];
+export type MapDayRoute = {
+  color?: string; points: (MapPoint | null)[]; geometry?: MapPoint[];
+  walkingMinutes?: number[]; dayLabel?: string;
+};
+
 /** Keeps fitted stops clear of the floating chips at the top and the caption and attribution at the bottom. */
 function fitOptions(box: HTMLElement): FitBoundsOptions {
   const frame = box.getBoundingClientRect();
@@ -20,11 +26,9 @@ function fitOptions(box: HTMLElement): FitBoundsOptions {
   return { maxZoom: 15, duration: 0, padding: { top: top * fit, bottom: bottom * fit, left: 56, right: 64 } };
 }
 
-export function StreetMap({ activities, selected, previewIds, route, dayColors, path = false, legLabels = true, onSelect, onUnavailable }: {
+export function StreetMap({ activities, selected, previewIds, routes, dayColors, legLabels = true, onSelect, onUnavailable }: {
   activities: Activity[]; selected: string | null; previewIds: string[]; onSelect: (id: string) => void; onUnavailable: () => void;
-  route?: [number, number][]; dayColors?: Record<string, string>;
-  /** Join one day's stops in visiting order with a dashed line and rough walking minutes per leg. */
-  path?: boolean;
+  routes: MapDayRoute[]; dayColors?: Record<string, string>;
   /** Label each straight leg with a rough walk; off when real travel times are shown elsewhere. */
   legLabels?: boolean;
 }) {
@@ -119,52 +123,62 @@ export function StreetMap({ activities, selected, previewIds, route, dayColors, 
     if (focus) map.current?.easeTo({ center: focus.getLngLat(), duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 350 });
   }, [markerKey, created, selected]);
 
-  // The day's visiting order: straight dashed legs, each labelled with an estimated walk. A routed walk replaces it.
-  const pathKey = JSON.stringify(path && !route ? activities
-    .filter(activity => !previewIds.includes(activity.id) && activity.place.latitude !== null && activity.place.longitude !== null)
-    .sort((a, b) => a.position - b.position).map(activity => [activity.place.longitude, activity.place.latitude]) : []);
-
+  const routeKey = JSON.stringify(routes);
   useEffect(() => {
     const instance = map.current;
     const module = library.current;
     if (!ready || !instance || !module) return;
-    const stops = JSON.parse(pathKey) as [number, number][];
-    const data = stops.length > 1 ? { type: "LineString" as const, coordinates: stops } : { type: "FeatureCollection" as const, features: [] };
-    const source = instance.getSource<GeoJSONSource>("tripweave-path");
+    const days = JSON.parse(routeKey) as MapDayRoute[];
+    const data = { type: "FeatureCollection" as const, features: days.flatMap(day => {
+      const segments = day.geometry ? [day.geometry] : day.points.slice(1).flatMap((to, index) => {
+        const from = day.points[index];
+        return from && to ? [[from, to]] : [];
+      });
+      return segments.map(coordinates => ({ type: "Feature" as const,
+        geometry: { type: "LineString" as const, coordinates },
+        properties: { color: day.color ?? "#245fd8", routed: Boolean(day.geometry) } }));
+    }) };
+    const source = instance.getSource<GeoJSONSource>("tripweave-routes");
     if (source) source.setData(data);
-    else if (stops.length > 1) {
-      instance.addSource("tripweave-path", { type: "geojson", data });
-      instance.addLayer({ id: "tripweave-path", type: "line", source: "tripweave-path", layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#245fd8", "line-opacity": 0.85, "line-width": 3, "line-dasharray": [1.2, 1.6] } });
+    else if (data.features.length) {
+      instance.addSource("tripweave-routes", { type: "geojson", data });
+      for (const routed of [false, true]) {
+        instance.addLayer({ id: routed ? "tripweave-walk" : "tripweave-path", type: "line", source: "tripweave-routes",
+          filter: ["==", ["get", "routed"], routed], layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-color": ["get", "color"], "line-opacity": 0.85, "line-width": routed ? 4 : 3,
+            ...(routed ? {} : { "line-dasharray": [1.2, 1.6] }) } });
+      }
     }
-    const labels = !legLabels ? [] : stops.slice(1).flatMap((to, index) => {
-      const from = stops[index];
-      const estimate = walkEstimate({ latitude: from[1], longitude: from[0] }, { latitude: to[1], longitude: to[0] });
-      if (!estimate) return [];
+    const addLabel = (text: string, title: string, point: MapPoint, color?: string) => {
       const label = document.createElement("span");
       label.className = "street-leg";
-      // Past a comfortable walk the minutes mislead (people take transit), so show the distance instead.
-      label.textContent = estimate.meters > 3000 ? distanceLabel(estimate.meters) : `~${estimate.minutes} min walk`;
+      label.textContent = text;
       label.setAttribute("role", "img");
-      label.setAttribute("aria-label", label.textContent);
-      label.title = "Estimate from straight-line distance";
-      return [new module.Marker({ element: label }).setLngLat([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]).addTo(instance)];
+      label.setAttribute("aria-label", text);
+      label.title = title;
+      if (color) label.style.borderColor = color;
+      return new module.Marker({ element: label }).setLngLat(point).addTo(instance);
+    };
+    const labels = days.flatMap(day => {
+      if (day.dayLabel) {
+        const point = day.points.find((from, index) => from && day.points[index + 1]);
+        return point ? [addLabel(day.dayLabel, "Route for " + day.dayLabel, point, day.color).setOffset([0, 26])] : [];
+      }
+      return day.points.slice(1).flatMap((to, index) => {
+        const from = day.points[index];
+        if (!from || !to) return [];
+        const center: MapPoint = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+        const minutes = day.walkingMinutes?.[index];
+        if (day.geometry) return minutes == null ? [] : [addLabel(`~${minutes} min walk`, "Walking estimate by OSRM / FOSSGIS", center, day.color)];
+        if (!legLabels) return [];
+        const estimate = walkEstimate({ latitude: from[1], longitude: from[0] }, { latitude: to[1], longitude: to[0] });
+        if (!estimate) return [];
+        const text = estimate.meters > 3000 ? distanceLabel(estimate.meters) : `~${estimate.minutes} min walk`;
+        return [addLabel(text, "Estimate from straight-line distance", center, day.color)];
+      });
     });
     return () => { for (const label of labels) label.remove(); };
-  }, [ready, pathKey, legLabels]);
-
-  useEffect(() => {
-    const instance = map.current;
-    if (!ready || !instance) return;
-    const source = instance.getSource<GeoJSONSource>("tripweave-walk");
-    const data = route ? { type: "LineString" as const, coordinates: route } : { type: "FeatureCollection" as const, features: [] };
-    if (source) source.setData(data);
-    else if (route) {
-      instance.addSource("tripweave-walk", { type: "geojson", data });
-      instance.addLayer({ id: "tripweave-walk", type: "line", source: "tripweave-walk", layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#245fd8", "line-width": 4, "line-dasharray": [1.6, 1.4] } });
-    }
-  }, [ready, route]);
+  }, [ready, routeKey, legLabels]);
 
   return <div className="street-map map-canvas" ref={element} aria-label="Interactive street map">
     {!ready && <p role="status" className="street-loading">Loading street map…</p>}

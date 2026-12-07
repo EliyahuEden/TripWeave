@@ -55,6 +55,25 @@ def test_short_hops_walk_and_long_ones_take_transit():
     assert charged == [day_routes.LEG_COST] * 2
 
 
+def test_city_comparison_checks_both_modes_and_caches_the_requested_departure():
+    provider = FakeRoutes({
+        "transit": day_routes.Found(minutes=198, meters=320000, lines=["Train"]),
+        "drive": day_routes.Found(minutes=172, meters=314000),
+    })
+    day = date(2027, 5, 10)
+    stops = [stop("Lisbon", 38.71, -9.14, datetime.combine(day, time(9, 15), LISBON)),
+             stop("Porto", 41.16, -8.61)]
+    charges = []
+    legs = day_routes.day_routes(provider, stops, day, LISBON, charges.append, NOW, compare_modes=True)
+    assert [(leg.mode, leg.minutes) for leg in legs] == [("transit", 198), ("drive", 172)]
+    assert provider.calls[0][3].minute == 15
+    day_routes.day_routes(provider, stops, day, LISBON, charges.append, NOW, compare_modes=True)
+    assert charges == [day_routes.LEG_COST] * 2
+    stops[0].departs = datetime.combine(day, time(9, 45), LISBON)
+    day_routes.day_routes(provider, stops, day, LISBON, charges.append, NOW, compare_modes=True)
+    assert provider.calls[-1][3].minute == 45 and len(charges) == 3
+
+
 def test_transit_without_a_line_is_reported_as_a_walk_and_no_route_falls_back_to_driving():
     walked = FakeRoutes({"transit": day_routes.Found(minutes=19, meters=1600)})
     legs = day_routes.day_routes(walked, [stop("a", 38.71, -9.14), stop("b", 38.73, -9.14)], date(2027, 5, 10), LISBON,

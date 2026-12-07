@@ -1,7 +1,7 @@
 from datetime import date as calendar_date, datetime, time
 from uuid import uuid4
 
-from sqlalchemy import JSON, BigInteger, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, String, UniqueConstraint, text
+from sqlalchemy import JSON, BigInteger, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -77,6 +77,7 @@ class Trip(Base):
     intercity_estimates: Mapped[list[dict] | None] = mapped_column(JSON)
     budget: Mapped[dict | None] = mapped_column(JSON)
     budget_revision: Mapped[int] = mapped_column(default=0, server_default="0")
+    notes: Mapped[str] = mapped_column(Text, default="", server_default="")
 
 
 class TripCommitment(Base):

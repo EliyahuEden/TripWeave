@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
+from . import place_search
 from .catalog import sample_trip
 from .feasibility import unique_instant
 from .models import Activity, AuditEvent, Destination, HoursEstimate, ItineraryVersion, Place, TransitEstimate, Trip, TripDay, TripMember
@@ -61,6 +62,7 @@ def detail(db: Session, trip: Trip, role: str) -> TripView:
             place=PlaceView(name=place.name, category=place.category, latitude=place.latitude,
                             longitude=place.longitude, source=place.source, provider_place_id=place.provider_place_id,
                             recorded_at=place.recorded_at.replace(tzinfo=UTC).isoformat(),
+                            **place_search.cached_visit_details(place.provider_place_id, activity.day.strftime("%A")),
                             hours_status="unknown" if hours is None else
                             "estimated" if hours.expires_at > checked_at and hours.timezone == zones.get(activity.day, trip.timezone) else "stale"),
         )
@@ -85,7 +87,7 @@ def detail(db: Session, trip: Trip, role: str) -> TripView:
             if (instant := unique_instant(activity.day, activity.start_time, local_zone)) is not None:
                 starts[activity.id] = instant
     return TripView(**summary(db, trip, role).model_dump(), activities=activities, travel_time_status=status, preferences=trip.preferences,
-                    stages=trip.stages or [], activity_starts=starts)
+                    stages=trip.stages or [], activity_starts=starts, notes=trip.notes)
 
 
 def validate_stages(stages: list[TripStage], start: date, end: date, destinations: list[str]) -> list[TripStage]:

@@ -2,6 +2,7 @@ import type { TravelTheme } from "./travel-interests";
 
 export const categories = ["Sightseeing", "Food", "Nature", "Culture", "Stay", "Shopping", "Airport", "Train station", "Other"] as const;
 export type Category = typeof categories[number];
+export const placePriceLevels = ["Free", "Inexpensive", "Moderate", "Expensive", "Very expensive"] as const;
 
 export type TripPreferences = {
   origin: string;
@@ -55,6 +56,8 @@ export type Place = PlaceInput & {
   provider_place_id?: string;
   hours_status: "unknown" | "estimated" | "stale";
   recorded_at: string | null;
+  typical_hours?: string;
+  price_level?: number;
 };
 
 export type SamplePlace = PlaceInput & { id: string; duration_minutes: number };
@@ -81,6 +84,7 @@ export type Trip = TripSummary & {
   stages: TripStage[];
   activity_starts: Record<string, string>;
   activities: Activity[];
+  notes?: string;
   travel_time_status: "unknown" | "estimated" | "partially_estimated" | "stale";
 };
 

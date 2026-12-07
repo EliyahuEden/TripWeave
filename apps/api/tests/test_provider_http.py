@@ -52,7 +52,7 @@ def test_walking_route_requires_complete_nearby_geometry(monkeypatch):
 
     payload = {"code": "Ok", "waypoints": [{"distance": 1}, {"distance": 3}], "routes": [{
         "geometry": {"type": "LineString", "coordinates": [[26.088, 44.437], [26.0972, 44.4413]]},
-        "duration": 610, "distance": 970,
+        "duration": 610, "distance": 970, "legs": [{"duration": 610, "distance": 970}],
     }]}
     requests = []
 
@@ -64,7 +64,10 @@ def test_walking_route_requires_complete_nearby_geometry(monkeypatch):
     stops = [(26.088, 44.437), (26.0972, 44.4413)]
     saved = walking_routes.preview(stops)
     assert saved.distance_meters == 970 and saved.duration_seconds == 610
+    assert saved.legs == [walking_routes.WalkLeg(duration_seconds=610, distance_meters=970)]
     assert saved.coordinates == stops and "/routed-foot/" in requests[0][0]
+    payload["routes"][0]["legs"] = [{"duration": "unknown"}]
+    assert walking_routes.preview(stops).legs == []
     payload["waypoints"][1]["distance"] = 900
     with pytest.raises(ProviderUnavailable):
         walking_routes.preview(stops)

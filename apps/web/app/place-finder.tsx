@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { request, type PlaceInput, type SamplePlace } from "./types";
 
-export type MapSuggestion = SamplePlace & { article_id?: number; source?: "manual" | "sample" };
+export type MapSuggestion = SamplePlace & { article_id?: number; source?: "manual" | "sample"; viewOnly?: boolean };
 type ReferencePlace = PlaceInput & { article_id: number };
 type ReferenceSuggestion = MapSuggestion & { article_id: number };
 type PlaceResults = { anchor: string | null; places: ReferencePlace[] };

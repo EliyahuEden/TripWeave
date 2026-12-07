@@ -1,9 +1,9 @@
 "use client";
 
 import {
-  ArrowDown, ArrowDownUp, ArrowRight, ArrowUp, BedDouble, CalendarDays, Car, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Footprints, GripVertical,
+  ArrowDown, ArrowDownUp, ArrowLeftRight, ArrowRight, ArrowUp, BedDouble, CalendarDays, Car, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Footprints, GripVertical,
   Copy, History, Lightbulb, ListChecks, ListPlus, LockKeyhole, LogOut, MapPin, MoreHorizontal, Pencil, Plus, Redo2, Route, Share2,
-  Ticket, TrainFront, Trash2, Undo2, UserRound, Waypoints,
+  Ticket, TrainFront, Trash2, Undo2, UserRound, Utensils, Waypoints,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -30,11 +30,12 @@ import { supportsStarter } from "./trip-alternatives";
 import { StarterWorkspace } from "./starter-workspace";
 import { PlanningWorkspace } from "./planning-workspace";
 import { ItineraryChat } from "./itinerary-chat";
-import { TripAssistant } from "./trip-assistant";
+import { matchesPlaceCard, TripAssistant, type PlaceCard, type StopContext } from "./trip-assistant";
 import { StopPhoto, StopPhotoCredit } from "./stop-photo";
+import { StudioNotes } from "./studio-notes";
 import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
 import { categoryIcons, dayColor } from "./planner-theme";
-import { ApiError, dateLabel, dateRange, request, timezoneForDay, tripDays, type Activity, type ActivityDetails,
+import { ApiError, dateLabel, dateRange, placePriceLevels, request, timezoneForDay, tripDays, type Activity, type ActivityDetails,
   type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type DayRoutes, type PlanningEvidence, type RouteLeg, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
 type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "trip-mode" | "history" | null;
@@ -431,9 +432,9 @@ export default function Studio() {
   }
 
   /** Sends a request to the AI assistant panel and brings it into view on narrow screens. */
-  function askAssistant(text: string) {
-    if (window.matchMedia("(max-width: 1179px)").matches) setStudioView("assistant");
-    window.dispatchEvent(new CustomEvent("tripweave:ask", { detail: text }));
+  function askAssistant(text: string, context?: StopContext) {
+    if (studioView !== "all" || window.matchMedia("(max-width: 1179px)").matches) setStudioView("assistant");
+    window.dispatchEvent(new CustomEvent("tripweave:ask", { detail: context ? { text, context } : text }));
   }
 
   function selectDay(date: string) {
@@ -571,6 +572,20 @@ export default function Studio() {
     if (!visit) setSuggestion(place);
     setShowOverview(false);
     if (studioView !== "all" || window.matchMedia("(max-width: 720px)").matches) setStudioView("map");
+  }
+
+  function showAssistantPlace(card: PlaceCard, date: string) {
+    const visit = trip?.activities.find(item => item.day === date && matchesPlaceCard(item, card));
+    selectStop(visit?.id ?? null, date);
+    setShowOverview(false);
+    setPanelTab("itinerary");
+    if (!visit) setSuggestion({ id: "assistant-" + (card.provider_id ?? card.ref), name: card.name,
+      category: card.category ?? "Sightseeing", latitude: card.latitude, longitude: card.longitude,
+      duration_minutes: card.duration_minutes ?? 60, source: card.source === "sample" ? "sample" : "manual", viewOnly: true });
+    if (studioView !== "all" || window.matchMedia("(max-width: 720px)").matches) {
+      setStudioView("map");
+      requestAnimationFrame(() => document.getElementById("studio-map-day")?.focus());
+    }
   }
 
   if (journeyDraft) return <DraftPlanner key={journeyDraft.id} initial={journeyDraft} onConfirmed={() => {
@@ -818,7 +833,8 @@ export default function Studio() {
     }}>{assistantTools}</ItineraryChat>;
 
   const assistant = !preview && <TripAssistant trip={trip} editable={timelineEditable} busy={busy} currentDay={Math.max(1, dayIndex + 1)}
-    onTrip={(value, message) => { sync(value); setNotice(message); }} onAvailability={setAiReady} autoPlan={autoPlan} onAutoPlanned={clearAutoPlan} fallback={localChat}>{assistantTools}</TripAssistant>;
+    onTrip={(value, message) => { sync(value); setNotice(message); }} onAvailability={setAiReady} onShowPlace={showAssistantPlace}
+    autoPlan={autoPlan} onAutoPlanned={clearAutoPlan} fallback={localChat}>{assistantTools}</TripAssistant>;
 
 
   const itineraryHead = <div className="tp-tabs" role="group" aria-label="Itinerary panel">
@@ -827,7 +843,7 @@ export default function Studio() {
   </div>;
 
   const dayPills = <div className="tp-day-strip">
-    <nav className="days tp-day-pills" aria-label="Trip days">
+    <nav className="days tp-day-pills" aria-label="Trip days" data-wrap={dates.length <= 7 || undefined}>
       <button type="button" className="tp-overview-pill" aria-pressed={showOverview} onClick={() => { setShowOverview(true); selectStop(null); }}>Overview</button>
       {dates.map((date, index) => <button key={date} type="button" className={date === dropDate ? "drop-target" : ""}
         aria-label={`Day ${index + 1}, ${dateLabel(date, { weekday: "short", month: "short", day: "numeric" })}`}
@@ -845,7 +861,7 @@ export default function Studio() {
 
   const overview = <section className="timeline-panel signature-overview tp-overview" aria-label="Itinerary overview">
     <h2>Overview</h2>
-    <ol>{dates.map(date => {
+    <ol className="tp-overview-days">{dates.map(date => {
       const names = trip.activities.filter(item => item.day === date).sort((a, b) => a.position - b.position).map(item => item.place.name);
       const stage = trip.stages.find(item => date >= item.start_date && date <= item.end_date);
       return <li key={date}><button type="button" onClick={() => selectDay(date)} style={{ "--day": dayColors[date] } as CSSProperties}>
@@ -855,6 +871,21 @@ export default function Studio() {
           {index > 0 && <ArrowRight size={13} aria-label="then" />}<span>{name}</span></Fragment>) : "No activities planned"}</span>
       </button></li>;
     })}</ol>
+    <section className="tp-overview-section" aria-labelledby="unplanned-title">
+      <h3 id="unplanned-title">To be planned</h3>
+      {trip.activities.some(item => !item.start_time) ? <ul className="tp-unplanned">
+        {trip.activities.filter(item => !item.start_time).map(item => <li key={item.id}>
+          <button type="button" className="button quiet" onClick={() => {
+            setShowOverview(false);
+            selectStop(item.id, item.day);
+          }}><span>{item.place.name}</span><small>{dateLabel(item.day, { month: "short", day: "numeric" })}</small></button>
+        </li>)}
+      </ul> : <p className="tp-overview-empty">Stops without a start time will appear here.</p>}
+    </section>
+    <StudioNotes key={trip.id} notes={trip.notes ?? ""} editable={timelineEditable} busy={busy} onSave={notes => run(async () => {
+      sync(await request<Trip>(`/trips/${trip.id}/notes`, "PUT", { notes, revision: trip.revision }));
+      setNotice("Trip notes saved");
+    }, true)} />
   </section>;
 
   const dayView = <section className="timeline-panel tp-day" aria-labelledby="day-title" style={{ "--day": dayColors[day] } as CSSProperties}>
@@ -909,6 +940,10 @@ export default function Studio() {
                   <small>Suggested visit: {durationLabel(activity.duration_minutes)}</small>
                   {hours?.status === "estimated" && <small className="tp-stop-hours">{hours.opens_at === null ? "Closed (estimate)" :
                     `Open ${hours.opens_at.slice(0, 5)}–${hours.closes_at?.slice(0, 5)} (estimate)`}</small>}
+                  {hours?.status !== "estimated" && activity.place.typical_hours &&
+                    <small className="tp-stop-hours">Typical hours: {activity.place.typical_hours} · Google Maps</small>}
+                  {activity.place.price_level !== undefined && activity.place.price_level !== null &&
+                    <small>Price level: {placePriceLevels[activity.place.price_level]} · Google Maps</small>}
                   <StopPhotoCredit activity={activity} />
                 </span>
                 <MoreHorizontal size={18} className="row-chevron" aria-hidden="true" />
@@ -928,9 +963,21 @@ export default function Studio() {
             {!preview && !timelinePreview && activity.start_time && !trip.activity_starts[activity.id] &&
               <p>Check local start time before traveling.</p>}
             <small>{activity.place.source === "sample" ? "Sample place" : activity.place.provider_place_id ? "Place from Google Maps" : "Manual entry"}{activity.place.hours_status === "estimated" ? " · Estimated hours" :
-              activity.place.hours_status === "stale" ? " · Hours estimate is stale" : " · Opening hours unknown"}</small>
+              activity.place.hours_status === "stale" ? " · Hours estimate is stale" : activity.place.typical_hours ? "" : " · Opening hours unknown"}</small>
             {hours?.status === "estimated" && <small>{hours.opens_at === null ? "Estimated closed" :
               `Estimated opening ${hours.opens_at.slice(0, 5)}–${hours.closes_at?.slice(0, 5)}`} · {hours.source}</small>}
+            {activity.place.provider_place_id && <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activity.place.name)}&query_place_id=${encodeURIComponent(activity.place.provider_place_id)}`}
+              target="_blank" rel="noreferrer">Check hours and admission on Google Maps</a>}
+            {timelineEditable && aiReady && <div className="activity-actions tp-stop-ai" role="group" aria-label="AI suggestions for this stop">
+              {activity.place.latitude !== null && activity.place.longitude !== null &&
+                <button type="button" className="button quiet" disabled={busy} onClick={() => askAssistant(
+                  `Find food nearby for ${activity.place.name} on day ${dayIndex + 1}.`, { intent: "nearby_food", activity_id: activity.id },
+                )}><Utensils size={14} aria-hidden="true" /> Find food nearby</button>}
+              {!activity.locked &&
+                <button type="button" className="button quiet" disabled={busy} onClick={() => askAssistant(
+                  `Find alternatives to ${activity.place.name} on day ${dayIndex + 1}.`, { intent: "alternatives", activity_id: activity.id },
+                )}><ArrowLeftRight size={14} aria-hidden="true" /> Find alternatives</button>}
+            </div>}
             {timelineEditable && <div className="activity-actions">
               <button type="button" className="button quiet" onClick={() => open("activity", activity)} disabled={busy}><Pencil size={14} /> Edit</button>
               <button type="button" className="icon-button" aria-label="Duplicate activity" disabled={busy} onClick={() => {

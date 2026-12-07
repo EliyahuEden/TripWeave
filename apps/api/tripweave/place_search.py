@@ -52,6 +52,7 @@ PRICE_LEVELS = {"PRICE_LEVEL_FREE": 0, "PRICE_LEVEL_INEXPENSIVE": 1, "PRICE_LEVE
 FIELDS = ",".join("places." + field for field in (
     "id", "displayName", "location", "formattedAddress", "primaryType", "types", "rating", "userRatingCount",
     "priceLevel", "editorialSummary", "currentOpeningHours.openNow", "regularOpeningHours.weekdayDescriptions",
+    "regularOpeningHours.periods", "accessibilityOptions.wheelchairAccessibleEntrance",
     "photos.name", "photos.authorAttributions", "googleMapsUri", "websiteUri",
 ))
 PLACE_ID = re.compile(r"[A-Za-z0-9_-]{1,300}")
@@ -95,6 +96,8 @@ class PlaceCandidate(BaseModel):
     summary: str | None = None
     open_now: bool | None = None
     hours: list[str] = []
+    weekly_windows: list[tuple[int, int]] | None = Field(default=None, exclude_if=lambda value: value is None)
+    wheelchair_entrance: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     photo: PlacePhoto | None = None
     maps_url: str | None = None
     website: str | None = None
@@ -145,6 +148,36 @@ def _category(types: tuple[str, ...], name: str) -> Category:
     return "Culture" if CLASS_TITLE.search(name) else "Sightseeing"
 
 
+WEEK_MINUTES = 7 * 1440
+
+
+def _week_minute(point: dict) -> int:
+    day, hour, minute = (point.get(key, 0) for key in ("day", "hour", "minute"))
+    if any(type(value) is not int or not 0 <= value < limit
+           for value, limit in zip((day, hour, minute), (7, 24, 60))):
+        raise ValueError("Invalid opening time")
+    return day * 1440 + hour * 60 + minute
+
+
+def _weekly_windows(hours: object) -> list[tuple[int, int]] | None:
+    periods = hours.get("periods") if isinstance(hours, dict) else None
+    if not isinstance(periods, list) or len(periods) > 56:
+        return None
+    windows = []
+    try:
+        for period in periods:
+            start = _week_minute(period["open"])
+            if len(periods) == 1 and start == 0 and "close" not in period:
+                return [(0, WEEK_MINUTES)]
+            end = _week_minute(period["close"])
+            if end == start:
+                return None
+            windows.append((start, end if end > start else end + WEEK_MINUTES))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    return windows
+
+
 def parse_place(item: object, requested: str | None = None) -> PlaceCandidate | None:
     """One Places API result, or None when it lacks an id, a name or a valid location."""
     if not isinstance(item, dict):
@@ -172,6 +205,8 @@ def parse_place(item: object, requested: str | None = None) -> PlaceCandidate | 
     hours = item.get("regularOpeningHours") or {}
     current = item.get("currentOpeningHours") or {}
     descriptions = hours.get("weekdayDescriptions") if isinstance(hours, dict) else None
+    access = item.get("accessibilityOptions")
+    entrance = access.get("wheelchairAccessibleEntrance") if isinstance(access, dict) else None
     secondary = item.get("types")
     types = tuple(value for value in (item.get("primaryType"), *(secondary if isinstance(secondary, list) else ()))
                   if isinstance(value, str))
@@ -185,6 +220,8 @@ def parse_place(item: object, requested: str | None = None) -> PlaceCandidate | 
         summary=_text(item.get("editorialSummary")),
         open_now=current.get("openNow") if isinstance(current, dict) and type(current.get("openNow")) is bool else None,
         hours=[line[:120] for line in descriptions if isinstance(line, str)][:7] if isinstance(descriptions, list) else [],
+        weekly_windows=_weekly_windows(hours),
+        wheelchair_entrance=entrance if type(entrance) is bool else None,
         photo=photo, maps_url=_https(item.get("googleMapsUri")), website=_https(item.get("websiteUri")),
     )
 
@@ -272,6 +309,20 @@ class _Cache:
 
 
 cache = _Cache()
+_cards = _Cache()
+
+
+def cached_place(place_id: str | None) -> PlaceCandidate | None:
+    return _cards.get((place_id,)) if place_id is not None else None
+
+
+def cached_visit_details(place_id: str | None, weekday: str) -> dict:
+    place = cached_place(place_id)
+    if place is None:
+        return {}
+    hours = next((entry.partition(":")[2].strip() for entry in place.hours
+                  if entry.partition(":")[0].strip().casefold() == weekday.casefold()), None)
+    return {"typical_hours": hours or None, "price_level": place.price_level}
 
 
 def _budget_ready() -> bool:
@@ -302,6 +353,8 @@ def search(provider: PlacesProvider, request: PlaceSearch, center: Point | None,
     charge(SEARCH_COST)
     places = provider.search(request.query.strip(), request.kind, near, request.radius_meters, request.limit, TIMEOUT)
     cache.put(key, places)
+    for place in places:
+        _cards.put((place.provider_id,), place)
     return places
 
 

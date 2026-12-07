@@ -151,6 +151,29 @@ test("creates a trip from a prompt and reviews its map before approval", async (
   expect(trip.activities.every((item: { day: string; start_time: string | null }) => item.day > "2027-05-12" && item.start_time === null)).toBeTruthy();
 });
 
+test("offers a guide-based duration and keeps preference actions in reach", async ({ page }) => {
+  await page.goto("/plan?destination=rome");
+  const dates = page.getByRole("button", { name: /Date\/Duration/ });
+  await dates.click();
+  const duration = page.getByLabel("Trip duration (days)");
+  await expect(duration).toHaveValue("6");
+  await page.getByRole("button", { name: "Recommended for Rome · 3 days" }).click();
+  await expect(duration).toHaveValue("3");
+  await page.getByRole("dialog", { name: "Dates and duration" }).getByRole("button", { name: "Confirm" }).click();
+  await expect(dates).toContainText("3 days");
+
+  const preferences = page.getByRole("button", { name: "Preferences" });
+  await preferences.click();
+  const dialog = page.getByRole("dialog", { name: "Travel preferences" });
+  const confirm = dialog.getByRole("button", { name: "Confirm" });
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await dialog.getByLabel("Other needs").fill("Step-free access");
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await confirm.click();
+  await expect(preferences).toContainText("1 set");
+  await expect(preferences).toBeFocused();
+});
+
 test("confirms flexible planning dates and approves one suggested visit", async ({ page }) => {
   await page.goto("/plan/prompt");
   await page.getByRole("button", { name: "Try Lisbon" }).click();

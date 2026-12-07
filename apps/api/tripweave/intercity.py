@@ -1,20 +1,25 @@
-"""Compare city orders using current, explicitly user-entered directional estimates."""
+"""Compare city orders using saved estimates and look up routed options for a city pair."""
 
 import hashlib
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 from functools import lru_cache
+from secrets import token_urlsafe
 from typing import Annotated, Literal, Sequence
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import trips
+from . import city_index, day_routes, trips
+from .feasibility import unique_instant
 from .models import Activity, Trip, TripCommitment
+from .provider_http import ProviderUnavailable
 from .schemas import Name, Payload, Revision
 
-Mode = Literal["train", "flight", "road", "ferry", "other"]
+Mode = Literal["train", "flight", "road", "ferry", "other", "transit"]
 Routes = dict[tuple[str, str], "Estimate"]
 MAX_OPTIONS = 3
 MAX_AGE = timedelta(days=90)
@@ -38,6 +43,7 @@ class EstimateInput(Payload):
 
 class Estimate(EstimateInput):
     recorded_at: datetime
+    directions_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def key(self):
         return self.origin, self.destination, self.mode
@@ -56,17 +62,53 @@ class EvidenceView(BaseModel):
     estimates: list[EstimateView]
 
 
+class CityRoutesInput(Payload):
+    origin: Name
+    destination: Name
+    day: date
+    departure_time: time = time(12)
+
+
+def resolve_city(name: str) -> tuple[day_routes.Stop, ZoneInfo] | None:
+    _, matches = city_index.matching(name, exact=True)
+    cities = {entry.id: entry for entry in matches}
+    if len(cities) != 1:
+        return None
+    city = next(iter(cities.values()))
+    return day_routes.Stop(id=name, latitude=city.latitude, longitude=city.longitude), ZoneInfo(city.zone)
+
+
+def city_route_pair(request: CityRoutesInput, destinations: list[str]) -> tuple[list[day_routes.Stop], ZoneInfo]:
+    if request.origin == request.destination or not {request.origin, request.destination} <= set(destinations):
+        raise HTTPException(422, "Choose two different cities in this trip.")
+    points = []
+    zones = []
+    for name in (request.origin, request.destination):
+        resolved = resolve_city(name)
+        if resolved is None:
+            raise HTTPException(422, f"Add the region or country for {name} so we can find the right city.")
+        point, zone = resolved
+        zones.append(zone)
+        points.append(point)
+    departs = unique_instant(request.day, request.departure_time, zones[0])
+    if departs is None:
+        raise HTTPException(422, "Choose a different departure time. This time is ambiguous or does not occur.")
+    points[0].departs = departs
+    return points, zones[0]
+
+
 class Criteria(Payload):
     mode: Mode | None = None
     keep_endpoints: bool = True
 
 
 class ReviewInput(Revision, Criteria):
-    pass
+    include_live_estimates: bool = False
 
 
 class ApplyOrder(ReviewInput):
     order_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+    research_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{22}$")] | None = None
 
 
 class Leg(BaseModel):
@@ -89,6 +131,64 @@ class Review(BaseModel):
     baseline_minutes: int | None
     alternatives: list[RouteOrder]
     can_apply: bool
+    research_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    live_message: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+@dataclass(frozen=True)
+class LiveResearch:
+    estimates: list[Estimate]
+    message: str
+
+
+def research(provider: day_routes.RoutesProvider, destinations: list[str], day: date, mode: Mode | None,
+             now: datetime, charge) -> LiveResearch:
+    modes: list[tuple[Mode, day_routes.Mode]] = [("transit", "transit"), ("road", "drive")]
+    selected = [(kind, method) for kind, method in modes if mode is None or mode == kind]
+    if not selected:
+        return LiveResearch([], "Google Maps estimates are available here for road and public transit.")
+    if not 2 <= len(destinations) <= 10:
+        return LiveResearch([], "Live comparisons cover trips with 2 to 10 cities.")
+    cities = [resolved for name in destinations if (resolved := resolve_city(name)) is not None]
+    if len(cities) < 2:
+        return LiveResearch([], "Add regions or countries to ambiguous city names to check live estimates.")
+    points = {point.id: point for point, _ in cities}
+    departs, _ = day_routes.departure(day, time(12), cities[0][1], now)
+    estimates = []
+    failure = None
+    for kind, method in selected:
+        try:
+            matrix = day_routes.intercity_matrix(provider, list(points.values()), method,
+                                                departs if method == "transit" else None, charge)
+        except ProviderUnavailable as exc:
+            failure = exc
+            continue
+        for (origin, destination), minutes in matrix.items():
+            estimates.append(Estimate(origin=origin, destination=destination, mode=kind, minutes=minutes,
+                                      source=provider.name, checked_on=now.date(), valid_through=now.date(),
+                                      recorded_at=now, directions_url=day_routes.directions_url(
+                                          points[origin], points[destination], method)))
+    if not estimates:
+        if failure is not None:
+            raise failure
+        return LiveResearch([], "Google Maps found no routes for these cities and modes.")
+    message = "Google Maps estimates use city centers and a representative departure."
+    if failure is not None or len(cities) < len(destinations):
+        message += " Some routes could not be checked."
+    return LiveResearch(estimates, message)
+
+
+def store_research(trip_id: str, revision: int, actor_id: str, result: LiveResearch) -> str:
+    token = token_urlsafe(16)
+    day_routes.cache.put(("intercity-review", trip_id, revision, actor_id, token), result.estimates)
+    return token
+
+
+def load_research(trip_id: str, revision: int, actor_id: str, token: str) -> list[Estimate]:
+    estimates = day_routes.cache.get(("intercity-review", trip_id, revision, actor_id, token))
+    if estimates is None:
+        raise HTTPException(409, "Live route estimates expired. Compare city orders again.")
+    return estimates
 
 
 def eligible(destinations: list[str]) -> bool:
@@ -172,14 +272,22 @@ def route_orders(destinations: Sequence[str], current: Routes, keep_endpoints: b
     return alternatives[:MAX_OPTIONS]
 
 
-def compare(db: Session, trip: Trip, role: str, destinations: list[str], options: ReviewInput, today: date) -> Review:
-    if trip.revision != options.revision:
+def require_review(trip: Trip, destinations: list[str], revision: int):
+    if trip.revision != revision:
         raise HTTPException(409, "Trip changed. Reload before comparing routes.")
     if not eligible(destinations):
         raise HTTPException(422, "Use at least two distinct destination names.")
+
+
+def compare(db: Session, trip: Trip, role: str, destinations: list[str], options: ReviewInput,
+            today: date, live: Sequence[Estimate] = ()) -> Review:
+    require_review(trip, destinations, options.revision)
     current: Routes = {}
     stale = set()
-    estimates = sorted(read(trip, destinations), key=lambda item: (item.minutes, item.mode))
+    saved = read(trip, destinations)
+    current_saved = {item.key() for item in saved if item.checked_on <= today <= item.valid_through}
+    estimates = sorted([*saved, *(item for item in live if item.key() not in current_saved)],
+                       key=lambda item: (item.minutes, item.mode))
     for item in estimates:
         if options.mode and item.mode != options.mode:
             continue
