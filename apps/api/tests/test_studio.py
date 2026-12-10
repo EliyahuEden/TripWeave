@@ -2063,3 +2063,47 @@ def test_csv_import_handles_quoted_place_names_and_requires_approval(studio):
         applied = client.post(root + "/schedule-proposals/" + result["id"] + "/apply", json={"revision": trip["revision"]})
         assert applied.status_code == 200, applied.text
         assert applied.json()["activities"][0]["place"]["name"] == "Market, West Hall"
+
+
+def test_intercity_transfer_blocks_keep_saved_dates_and_ask_before_new_ones(studio, monkeypatch):
+    from tripweave import trips
+
+    app, _ = studio
+    recorded = now()
+    monkeypatch.setattr(trips, "now", lambda: recorded)
+    day = recorded.date()
+    names = ["Lisbon", "Porto", "Braga"]
+    rows = [dict(origin=a, destination=b, minutes=minutes, mode="train", source="Manual test source",
+                 checked_on=(day - timedelta(days=1)).isoformat(), valid_through=day.isoformat())
+            for a, b, minutes in ((names[0], names[1], 180), (names[1], names[2], 60))]
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = client.post("/api/v1/trips", json=TRIP | {"destinations": names, "start_date": "2027-05-10",
+                                                          "end_date": "2027-05-15"}).json()
+        base = f"/api/v1/trips/{trip['id']}/intercity"
+        revision = client.put(base + "/evidence", json={"revision": trip["revision"], "estimates": rows[:1]}).json()["revision"]
+
+        short = client.post(base + "/transfer-plan", json={"revision": revision}).json()
+        assert not short["can_apply"] and "Porto to Braga" in short["message"]
+        revision = client.put(base + "/evidence", json={"revision": revision, "estimates": rows}).json()["revision"]
+
+        plan = client.post(base + "/transfer-plan", json={"revision": revision}).json()
+        assert plan["can_apply"] and plan["changes_dates"]
+        assert [(s["destination"], s["start_date"], s["end_date"]) for s in plan["stages"]] == [
+            ("Lisbon", "2027-05-10", "2027-05-11"), ("Porto", "2027-05-12", "2027-05-13"), ("Braga", "2027-05-14", "2027-05-15")]
+        assert [(t["origin"], t["day"], t["depart"], t["minutes"]) for t in plan["transfers"]] == [
+            ("Lisbon", "2027-05-12", "09:00:00", 180), ("Porto", "2027-05-14", "09:00:00", 60)]
+
+        asked = client.post(base + "/apply-transfers", json={"revision": revision})
+        assert asked.status_code == 409 and "Confirm" in asked.json()["detail"]
+        saved = client.post(base + "/apply-transfers", json={"revision": revision, "confirm_dates": True})
+        assert saved.status_code == 200, saved.text
+        assert [s["destination"] for s in saved.json()["stages"]] == names
+        listed = client.get(f"/api/v1/trips/{trip['id']}/commitments").json()["items"]
+        assert [(c["title"], c["start"]["day"], c["start"]["time"]) for c in listed] == [
+            ("Train: Lisbon to Porto", "2027-05-12", "09:00:00"), ("Train: Porto to Braga", "2027-05-14", "09:00:00")]
+
+        again = client.post(base + "/transfer-plan", json={"revision": saved.json()["revision"]}).json()
+        assert not again["changes_dates"] and all(t["reserved"] for t in again["transfers"])
+        client.post(base + "/apply-transfers", json={"revision": saved.json()["revision"]})
+        assert len(client.get(f"/api/v1/trips/{trip['id']}/commitments").json()["items"]) == 2

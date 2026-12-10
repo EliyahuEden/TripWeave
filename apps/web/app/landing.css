@@ -1,12 +1,15 @@
-.travel-landing { min-height: 100svh; display: flex; flex-direction: column; background: #07162f; }
+.travel-landing {
+  --t-hero: clamp(3rem, 6.2vw, 7.15rem); --t-lead: 1.125rem; --t-body: .9375rem; --t-small: .8125rem;
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  min-height: 100svh; display: flex; flex-direction: column; background: #07162f; }
 .travel-landing > main { flex: 1; display: flex; flex-direction: column; }
 .travel-landing .journey-header { background: #07162f; border-color: #234466; color: #f5fbff; }
-.travel-landing .journey-header .brand { color: #f5fbff; font: 760 1.35rem/1 var(--title); letter-spacing: -.05em; }
+.travel-landing .journey-header .brand { color: #f5fbff; font: 760 var(--t-lead)/1 var(--title); letter-spacing: -.05em; }
 .travel-landing .journey-header .brand span { background: #143862; color: #8ee5f1; }
 .travel-landing .journey-nav .quiet { color: #dceafa; }
 .travel-landing .journey-nav .quiet:hover { color: white; background: #173655; }
-.travel-landing .journey-nav .secondary { background: transparent; color: #e2f0ff; border-color: #426080; }
-.travel-landing .journey-nav .primary { color: #fff; background: #235bc9; border-color: #235bc9; }
+.travel-landing .journey-nav :is(.secondary, .primary) { background: transparent; color: #dceafa; border-color: transparent; }
+.travel-landing .journey-nav :is(.secondary, .primary):hover { color: #fff; background: #173655; }
 .landing-hero {
   flex: 1;
   position: relative;
@@ -30,22 +33,27 @@
   pointer-events: none;
 }
 .landing-hero-inner {
-  min-height: min(730px, 85svh);
+  position: relative;
+  min-height: max(600px, calc(100svh - 76px));
+  max-width: none;
   display: grid;
-  grid-template-columns: minmax(0, .78fr) minmax(0, 1.22fr);
-  align-items: center;
-  max-width: 1460px;
 }
-.landing-copy { z-index: 2; padding-block: 45px; }
+.landing-copy {
+  position: relative; z-index: 2; pointer-events: none;
+  display: grid; grid-template-rows: 1fr auto; gap: 24px; padding-block: 44px 52px;
+}
+.landing-copy :is(a, button) { pointer-events: auto; }
+.landing-foot { display: grid; gap: 22px; justify-items: start; }
+.landing-foot p { margin: 0; }
 .landing-copy h1 {
   max-width: 8.7ch;
   margin: 0;
-  font: 730 clamp(3rem, 6.2vw, 7.15rem)/.96 var(--title);
+  font: 730 var(--t-hero)/.96 var(--title);
   letter-spacing: -.075em;
   text-wrap: balance;
 }
 .landing-copy h1 em { color: #92e5f0; font-style: normal; }
-.landing-copy p { margin: 26px 0; max-width: 33ch; color: #c8dbf3; font-size: clamp(1rem, 1.4vw, 1.24rem); line-height: 1.53; }
+.landing-copy p { margin: 0; max-width: 33ch; color: #c8dbf3; font-size: var(--t-lead); line-height: 1.53; }
 .landing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 23px; }
 .travel-landing .landing-actions .button.primary {
   min-height: 49px; padding-inline: 16px;
@@ -56,15 +64,15 @@
 .landing-demo-link { color: #e2efff; display: inline-flex; align-items: center; min-height: 45px; gap: 8px; font-weight: 700; }
 .landing-hero :focus-visible, .travel-landing .journey-header :focus-visible { outline: 2px solid #9aebf4; outline-offset: 4px; }
 .landing-globe {
-  position: relative;
+  position: absolute;
+  inset: 0 0 0 26%;
+  z-index: 1;
   display: grid;
-  align-self: stretch;
   grid-template-rows: minmax(0, 1fr) auto;
-  margin-inline: clamp(-64px, -3vw, -16px);
   min-width: 0;
 }
 .globe-stage {
-  min-height: clamp(360px, 45vw, 660px); position: relative; isolation: isolate;
+  min-height: 0; position: relative; isolation: isolate;
 }
 .globe-stage::before {
   position: absolute; z-index: -1; inset: 6% 2%; content: ""; pointer-events: none;
@@ -94,7 +102,7 @@
 .globe-marker[hidden], .globe-markers[hidden] { display: none; }
 .globe-marker-label {
   display: none; position: absolute; white-space: nowrap; left: 50%; top: calc(100% + 4px); transform: translateX(-50%);
-  background: #0a2347; border: 1px solid #90cced; padding: 5px 8px; border-radius: 6px; font-size: .72rem; font-weight: 700;
+  background: #0a2347; border: 1px solid #90cced; padding: 5px 8px; border-radius: 6px; font-size: var(--t-small); font-weight: 700;
   pointer-events: none;
 }
 .globe-marker:is(:hover, :focus-visible, [aria-pressed="true"]) { z-index: 100; }
@@ -106,15 +114,15 @@
   pointer-events: none;
 }
 .globe-discover :is(button, a) { pointer-events: auto; }
-.globe-caption { display: flex; align-items: center; gap: 8px; margin: 0; color: #c7dcf5; font-size: .81rem; }
+.globe-caption { display: flex; align-items: center; gap: 8px; margin: 0; color: #c7dcf5; font-size: var(--t-small); }
 .globe-continents { display: flex; justify-content: center; flex-wrap: wrap; gap: 2px 6px; }
-.globe-continents button { border: 0; background: transparent; color: #c7dcf5; min-height: 34px; padding: 3px 6px; cursor: pointer; font: inherit; font-size: .77rem; }
+.globe-continents button { border: 0; background: transparent; color: #c7dcf5; min-height: 34px; padding: 3px 6px; cursor: pointer; font: inherit; font-size: var(--t-small); }
 .globe-continents button:is([aria-pressed="true"], :hover) { color: #b7efff; text-decoration: underline; text-underline-offset: 5px; }
-.globe-credit { color: #bdd0e9; font-size: .68rem; }
+.globe-credit { color: #bdd0e9; font-size: var(--t-small); }
 .globe-destinations { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .globe-destinations button {
   min-height: 38px; padding-inline: 12px; border: 1px solid #5c799a; border-radius: 999px;
-  background: #0c2346; color: #edf7ff; font: 650 .81rem/1 var(--title); cursor: pointer;
+  background: #0c2346; color: #edf7ff; font: 650 var(--t-small)/1 var(--title); cursor: pointer;
   transition: background var(--travel-fast), color var(--travel-fast);
 }
 .globe-destinations button:is(:hover, [aria-pressed="true"]) { background: #b7efff; color: #173152; }
@@ -123,26 +131,45 @@
   border-radius: 12px; border: 1px solid #53799e; background: #0b2447; color: #c8e1fa;
 }
 .globe-selection div { display: grid; }
-.globe-selection strong { font-size: .91rem; color: white; }
-.globe-selection span { font-size: .73rem; }
+.globe-selection strong { font-size: var(--t-body); color: white; }
+.globe-selection span { font-size: var(--t-small); }
 .globe-selection a {
   min-height: 32px; display: inline-flex; align-items: center; gap: 5px; border-radius: 7px; padding-inline: 8px;
-  background: #b7efff; color: #102942; font-weight: 750; font-size: .8rem; white-space: nowrap;
+  background: #b7efff; color: #102942; font-weight: 750; font-size: var(--t-small); white-space: nowrap;
 }
 @media (max-width: 900px) {
-  .landing-hero-inner { min-height: 0; }
-  .landing-globe { margin-inline: -10px; }
+  .landing-globe { inset-inline-start: 8%; }
 }
 @media (max-width: 700px) {
-  .landing-hero-inner { display: block; }
-  .landing-copy { padding-block: 32px 6px; }
+  .landing-hero-inner { display: block; min-height: 0; }
+  .landing-copy { display: block; padding-block: 32px 6px; }
+  .landing-foot { margin-top: 14px; }
+  .landing-globe { position: relative; inset: auto; margin-inline: -10px; }
   .landing-copy h1 { max-width: 12ch; font-size: clamp(2.72rem, 10vw, 4.65rem); text-wrap: wrap; }
-  .landing-copy p { margin-block: 14px; }
   .globe-stage { min-height: min(100vw, 400px); margin-top: -4px; }
+  .landing-actions { margin-bottom: 10px; }
   .globe-discover { margin-top: -17px; padding-bottom: 20px; }
   .globe-destinations button { min-height: 42px; }
   .globe-continents button { min-height: 42px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .globe-poster, .globe-destinations button { transition: none; }
+}
+
+/* Short preloader, then the text rises in. CSS only, so nothing waits on JavaScript. */
+.landing-preloader {
+  position: fixed; inset: 0; z-index: 50; display: grid; place-items: center;
+  background: #07162f; color: #f5fbff; pointer-events: none;
+  font: 760 var(--t-lead)/1 var(--title); letter-spacing: -.02em;
+  animation: preloader-out 520ms var(--ease-out) 700ms forwards;
+}
+.landing-preloader span { animation: preloader-word 700ms var(--ease-out) both; }
+.landing-copy .reveal { display: inline-block; animation: text-rise 900ms var(--ease-out) calc(1000ms + var(--i, 0) * 110ms) both; }
+.landing-copy .reveal.landing-actions { display: flex; }
+@keyframes preloader-word { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes preloader-out { to { opacity: 0; visibility: hidden; } }
+@keyframes text-rise { from { opacity: 0; transform: translateY(.5em); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .landing-preloader { display: none; }
+  .landing-copy .reveal { animation: none; }
 }

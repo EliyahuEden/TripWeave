@@ -10,6 +10,8 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LISBON = (38.7139, -9.1394)
+# Fake places sit around the city the search asked about (its location bias), so the server's "far from this day's city" check holds.
+BASES = {LISBON}  # every search centre seen so far (tests run in parallel against one server)
 PLACES = {
     "seafood": [("seafoodharbour1", "Harbour Fish House", 4.6, 2), ("seafoodclam2", "Alfama Clam Bar", 4.4, 1)],
     "sights": [("sightcastle1", "Castle Viewpoint", 4.7, 0), ("sighttram2", "Old Tram Museum", 4.3, 1),
@@ -17,11 +19,11 @@ PLACES = {
 }
 
 
-def place(index, entry, kind):
+def place(index, entry, kind, base=LISBON):
     pid, name, rating, price = entry
     return {
         "id": pid, "displayName": {"text": name}, "primaryType": kind,
-        "location": {"latitude": LISBON[0] + index * 0.004, "longitude": LISBON[1] + index * 0.003},
+        "location": {"latitude": base[0] + index * 0.004, "longitude": base[1] + index * 0.003},
         "formattedAddress": f"{index + 1} Rua Exemplo, Lisbon", "rating": rating, "userRatingCount": 120 + index,
         "priceLevel": ["PRICE_LEVEL_FREE", "PRICE_LEVEL_INEXPENSIVE", "PRICE_LEVEL_MODERATE"][price],
         "editorialSummary": {"text": f"A test place called {name}."},
@@ -88,9 +90,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         if self.path == "/places/places:searchText":
+            center = (body.get("locationBias") or {}).get("circle", {}).get("center") or {}
+            base = (center["latitude"], center["longitude"]) if "latitude" in center else LISBON
+            BASES.add(base)
             group = "seafood" if "seafood" in body.get("textQuery", "").casefold() else "sights"
             kind = body.get("includedType") or "tourist_attraction"
-            return self.send(200, {"places": [place(i, e, kind) for i, e in enumerate(PLACES[group])]})
+            return self.send(200, {"places": [place(i, e, kind, base) for i, e in enumerate(PLACES[group])]})
         if self.path == "/routes/directions/v2:computeRoutes":
             if body.get("travelMode") == "TRANSIT":
                 line = {"nameShort": "28", "vehicle": {"type": "TRAM"}}
@@ -100,7 +105,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/routes/distanceMatrix/v2:computeRouteMatrix":
             def index(point):
                 latitude = point["waypoint"]["location"]["latLng"]["latitude"]
-                return round((latitude - LISBON[0]) / 0.004)
+                for base in BASES:
+                    step = round((latitude - base[0]) / 0.004)
+                    if 0 <= step <= 5 and abs(latitude - base[0] - step * 0.004) < 1e-6:
+                        return step
+                return 0
 
             times = {(0, 1): 42, (1, 2): 32, (0, 2): 7}
             return self.send(200, [

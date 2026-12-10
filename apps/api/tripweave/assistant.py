@@ -10,18 +10,20 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterator
-from datetime import UTC
+from datetime import UTC, date, datetime, time, timedelta
 from time import monotonic
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from . import city_index, itinerary_edits, place_search, provider_budget, trips
+from . import city_index, commitments, day_routes, intercity, itinerary_edits, place_search, provider_budget, trips
 from .catalog import CATALOG
 from .model_intent import _estimate_cost
+from .feasibility import unique_instant
 from .models import Activity, AssistantMessage, Place, Trip, TripMember
 from .provider_http import ProviderUnavailable, base_url, post_json
 
@@ -41,7 +43,11 @@ How to work:
   * First search for what the destination is known for: its top sights, and its signature local experiences (iconic foods and
     the places famous for them, markets, sunset viewpoints, evening entertainment). A plan that skips a famous highlight in an
     area the day already visits is a weak plan. Run several searches in one round when you can.
-  * Morning, afternoon and evening, with a lunch and a dinner stop each day.
+  * Every day has a city (get_itinerary gives it). Search with destination set to that city and use only places from it.
+    A multi-city trip has days in each city: fill all of them, none may be left empty.
+  * Morning, afternoon and evening, with exactly one lunch and one dinner stop each day. Never two lunches or two dinners.
+    Besides those meals, add at most one café, snack or market stop. The rest of the day is sights, culture, nature,
+    viewpoints, shopping or entertainment, so a day is never mostly food.
   * Pace: relaxed = 3-4 activities plus meals, balanced = 4-6 plus meals, packed = 6-8 plus meals. Default to balanced.
   * Turn each interest into concrete stops: food lovers get a signature food stop each day besides lunch and dinner (a market,
     bakery, café or tasting in that day's area); nature lovers a park or garden; culture lovers a museum or historic site.
@@ -53,11 +59,30 @@ How to work:
     keeping places that are next to each other back to back; never leave an area and come back later the same day.
   * Check long_travel from update_itinerary and consider swapping stops with legs over 25 minutes for nearby alternatives.
   * Mix landmark sights with local favourites, parks or viewpoints, markets and food that fit the preferences.
+  * Match each stop to its time of day: temples, gardens and markets in the morning, museums at midday, viewpoints and parks
+    near sunset, bars, night markets and illuminated sights after dark. Read the traveller's day rhythm from get_itinerary:
+    early starts begin about 08:00 and end by 20:00, later starts begin about 10:30 and can run to 23:00.
+  * Set each duration from what the place is: a major museum or castle 2-3 hours, a temple or garden 60-90 minutes, a market
+    45-60, a viewpoint 30-45, a café 30-45, lunch 60, dinner 75-90. Use the place's hours (search results give them).
   * Give each stop a start_time (HH:MM, local) and a realistic duration, leave travel gaps of 10-30 minutes, start days around 09:00-10:00 and end by about 22:00.
   * Respect opening hours you were given; don't place a museum after it closes. get_itinerary gives each day's weekday:
     check closing days against it. update_itinerary reports added places that are closed that day: move or replace them.
     Never claim in the reply which weekday a day falls on or that a place is open; the traveller sees the dates.
-  * Don't repeat a place across days unless asked.
+  * Don't repeat a place across days unless asked. Every planned day starts with a sight by 10:00 (never with lunch);
+    free_time_over_an_hour also lists days whose first stop is late: fix them before replying.
+- Plan at most 4 days per request. If asked for more, plan the first 4 and say which days remain in the reply suggestions.
+- After planning a day, call get_day_routes for it, fix any leg that is too long or too tight, and mention the recommended
+  way to get between stops (walk, metro, bus, train or car) in that day's reply section. On a multi-city trip call
+  get_intercity_options for each pair of consecutive cities and say how to travel between them.
+- For "can we fit X before Y", "how long between stops" or "is this day too rushed" questions, call get_day_routes for the day.
+  It gives the travel mode and minutes of every leg and the slack left before the next stop. Answer from those numbers, name
+  the source it gives (Google Maps, or a straight-line estimate you must call an estimate), and never invent travel times.
+  If a fix is needed, apply it with update_itinerary and say which leg drove the change.
+- When you recommend a place, give one short reason it fits this traveller's pace, interests or access needs (from get_itinerary).
+  Search results say whether their hours are for the next 7 days or typical weekly hours: for a typical-hours place, tell the
+  traveller to check the date. Do not state a visit length or opening time that no tool gave you.
+- fixed_commitments are booked or reserved travel and reservations, in local time. Never plan a stop that overlaps one, and keep
+  the time around a transfer free of long activities.
 - When asked to change the plan ("more relaxed", "swap", "add dinner", "move", "remove"), change only what the request needs, using update_itinerary. Locked stops are the traveller's fixed plans: never remove, move or retime them.
 - Apply changes yourself with update_itinerary; the traveller can keep the new version or go back in one click. Do not ask for permission first. Ask a short question only when the request is truly ambiguous.
 - For hotels, search kind "hotel" and suggest 2-4 options near where the days are spent, in the reply only. Never add a
@@ -87,6 +112,14 @@ TOOLS = [
     {"type": "function", "name": "get_itinerary", "strict": True,
      "description": "The trip's dates, destinations, preferences and every stop by day, with activity ids.",
      "parameters": {"type": "object", "additionalProperties": False, "required": [], "properties": {}}},
+    {"type": "function", "name": "get_day_routes", "strict": True,
+     "description": "Travel mode and minutes between each consecutive stop of one day, with the slack left before the next stop.",
+     "parameters": {"type": "object", "additionalProperties": False, "required": ["day"], "properties": {
+         "day": {"type": "integer", "description": "Day number as shown by get_itinerary, starting at 1."}}}},
+    {"type": "function", "name": "get_intercity_options", "strict": True,
+     "description": "Ways to get between two of the trip's cities (public transport and driving) with minutes. Flights are not covered.",
+     "parameters": {"type": "object", "additionalProperties": False, "required": ["origin", "destination"], "properties": {
+         "origin": {"type": "string"}, "destination": {"type": "string"}}}},
     {"type": "function", "name": "search_places", "strict": True,
      "description": "Search real places near one of the trip's destinations. Returns refs to use in update_itinerary and reply.",
      "parameters": {"type": "object", "additionalProperties": False, "required": ["query", "kind", "destination"], "properties": {
@@ -163,8 +196,10 @@ def configured() -> ChatModel | None:
 # ---------------------------------------------------------------- state carried through a turn
 
 class Turn:
-    def __init__(self, engine: Engine, trip_id: str, actor_id: str, places: place_search.PlacesProvider | None):
+    def __init__(self, engine: Engine, trip_id: str, actor_id: str, places: place_search.PlacesProvider | None,
+                 routes: day_routes.RoutesProvider | None = None):
         self.engine = engine
+        self.routes_provider = routes
         self.trip_id = trip_id
         self.actor_id = actor_id
         self.places_provider = places
@@ -221,6 +256,68 @@ def _ref_from_card(card: dict) -> itinerary_edits.PlaceRef:
 
 # ---------------------------------------------------------------- tools
 
+FAR_FROM_CITY_METERS = 60_000
+MAX_COMPARED_LEGS = 10
+
+
+def _day_cities(destinations: list[str], stage_list: list[dict] | None, days: list) -> list[str | None]:
+    """The city of each day: saved stages when there are any, otherwise an even split of the destinations."""
+    result: list[str | None] = [None] * len(days)
+    stages = [stage for stage in stage_list or [] if stage.get("kind", "stay") == "stay"]
+    for index, day in enumerate(days):
+        stage = next((item for item in stages if item["start_date"] <= day.isoformat() <= item["end_date"]), None)
+        if stage:
+            result[index] = stage["destination"]
+    if stages or len(destinations) < 2:
+        return [city or (destinations[0] if len(destinations) == 1 else None) for city in result]
+    ranges = intercity.split_days(days[0], days[-1], destinations) if days else None
+    for index, day in enumerate(days):
+        for city, (first, last) in zip(destinations, ranges or []):
+            if first <= day <= last:
+                result[index] = city
+    return result
+
+
+def _city_point(name: str | None) -> day_routes.Stop | None:
+    city = next(iter(city_index.search(name)), None) if name else None
+    return day_routes.Stop(id="city", latitude=city.latitude, longitude=city.longitude) if city else None
+
+
+def _repeated_places(turn: Turn, operations: list) -> list[str]:
+    """Added places already saved in the itinerary by an earlier change. Hotels are not counted."""
+    with Session(turn.engine) as db:
+        known = {pid: name for pid, name in db.execute(select(Place.provider_place_id, Place.name).where(
+            Place.trip_id == turn.trip_id, Place.provider_place_id.is_not(None)))}
+    found = []
+    for op in operations:
+        ref = turn.refs.get(str(op.get("place_ref"))) if isinstance(op, dict) and op.get("action") == "add" else None
+        pid = ref.provider_place_id if ref else None
+        if not pid or ref.kind == "hotel":
+            continue
+        if pid in known:
+            found.append(ref.name)
+    return found
+
+
+def _far_places(turn: Turn, operations: list) -> list[str]:
+    """Added places that are far from the city their day belongs to (a Kyoto restaurant on a Tokyo day)."""
+    with Session(turn.engine) as db:
+        trip = db.get(Trip, turn.trip_id)
+        days = itinerary_edits.trip_days(db, trip)
+        cities = _day_cities(trips.summary(db, trip, "owner").destinations, trip.stages, days)
+    found = []
+    for op in operations:
+        if not isinstance(op, dict) or op.get("action") != "add":
+            continue
+        number, ref = op.get("day"), turn.refs.get(str(op.get("place_ref")))
+        if type(number) is not int or not 1 <= number <= len(cities) or ref is None or not ref.latitude:
+            continue
+        center = _city_point(cities[number - 1])
+        if center and day_routes.meters_between(center, day_routes.Stop(id="p", latitude=ref.latitude, longitude=ref.longitude)) > FAR_FROM_CITY_METERS:
+            found.append(f"{ref.name} is far from {cities[number - 1]}, where day {number} is")
+    return found
+
+
 def _get_itinerary(turn: Turn) -> dict:
     with Session(turn.engine) as db:
         trip = db.get(Trip, turn.trip_id)
@@ -244,10 +341,121 @@ def _get_itinerary(turn: Turn) -> dict:
                      "preferences": trip.preferences or {}, "brief": {k: v for k, v in brief.items() if k in (
                          "pace", "interests", "themes", "companions", "budget", "notes", "travelers")},
                      "stages": trip.stages or []},
-            "days": [{"day": index + 1, "date": str(day), "weekday": day.strftime("%A"), "stops": by_day.get(day, [])}
-                     for index, day in enumerate(days)],
+            "days": [{"day": index + 1, "date": str(day), "weekday": day.strftime("%A"), "city": city, "stops": by_day.get(day, [])}
+                     for index, (day, city) in enumerate(zip(days, _day_cities(summary.destinations, trip.stages, days)))],
+            "fixed_commitments": [
+                {"title": row.title, "from": row.start_zone and f"{row.starts_at.replace(tzinfo=UTC).astimezone(ZoneInfo(row.start_zone)):%Y-%m-%d %H:%M}",
+                 "to": f"{row.ends_at.replace(tzinfo=UTC).astimezone(ZoneInfo(row.end_zone)):%Y-%m-%d %H:%M}"}
+                for row in commitments.rows(db, trip.id)][:30],
             "live_place_search": not turn.sample_only,
         }
+
+
+def _minutes(start) -> int | None:
+    return start.hour * 60 + start.minute if start else None
+
+
+def _estimate_leg(a: day_routes.Stop, b: day_routes.Stop) -> dict:
+    meters = day_routes.meters_between(a, b)
+    walk = meters <= day_routes.WALK_METERS
+    leg = {"straight_line_km": round(meters / 1000, 1), "estimate": True}
+    if walk:
+        leg |= {"mode": "walk", "minutes": max(1, round(meters * day_routes.WALK_DETOUR / day_routes.WALK_METERS_PER_MINUTE))}
+    else:
+        leg |= {"mode": "unknown", "note": "Too far to walk. No transit or driving data, so travel time is not known."}
+    return leg
+
+
+def _get_day_routes(turn: Turn, args: dict) -> dict:
+    """Legs of one day with their slack, from Google routes when on, else a labelled straight-line estimate."""
+    try:
+        number = int(args.get("day"))
+    except (TypeError, ValueError):
+        return {"error": "day must be a number."}
+    with Session(turn.engine) as db:
+        trip = db.get(Trip, turn.trip_id)
+        days = itinerary_edits.trip_days(db, trip)
+        if not 1 <= number <= len(days):
+            return {"error": f"This trip has {len(days)} days."}
+        day = days[number - 1]
+        zone = ZoneInfo(trips.stage_zones(trip.stages).get(day, trip.timezone))
+        rows = db.execute(select(Activity, Place).join(Place, (Place.trip_id == Activity.trip_id) & (Place.id == Activity.place_id))
+                          .where(Activity.trip_id == trip.id, Activity.day == day).order_by(Activity.position)).all()
+        mapped = [(activity, place) for activity, place in rows if place.latitude is not None and place.longitude is not None]
+        info = {activity.id: (place.name, _minutes(activity.start_time), activity.duration_minutes) for activity, place in mapped}
+        stops = []
+        for activity, place in mapped:
+            start = unique_instant(day, activity.start_time, zone) if activity.start_time else None
+            stops.append(day_routes.Stop(id=activity.id, latitude=place.latitude, longitude=place.longitude,
+                                         departs=start + timedelta(minutes=activity.duration_minutes) if start else None))
+    if len(stops) < 2:
+        return {"day": number, "legs": [], "note": "Fewer than two mapped stops, so there is no travel to measure."}
+    found: dict[tuple[str, str], dict] = {}
+    source, note = "Straight-line estimate", None
+    if turn.routes_provider is not None:
+        try:
+            for a, b in list(zip(stops, stops[1:]))[:MAX_COMPARED_LEGS]:
+                options = day_routes.leg_options(turn.routes_provider, a, b, day, zone,
+                                                 lambda key: provider_budget.reserve(turn.engine, key))
+                picked = day_routes.recommend(options)
+                if picked:
+                    best, why = picked
+                    found[(a.id, b.id)] = {
+                        "mode": best.mode, "minutes": best.minutes, "lines": best.lines, "typical_schedule": best.typical,
+                        "estimate": False, "why": why,
+                        "options": [{"mode": o.mode, "minutes": o.minutes, **({"lines": o.lines} if o.lines else {})} for o in options],
+                        "fare": "not available: do not state a price"}
+            source = day_routes.SOURCE
+        except ProviderUnavailable:
+            note = "Live travel times are unavailable right now, so the rest are straight-line estimates."
+    else:
+        note = "Live travel times are not set up on this server, so these are straight-line estimates."
+    legs = []
+    for a, b in zip(stops, stops[1:]):
+        leg = found.get((a.id, b.id)) or _estimate_leg(a, b)
+        (from_name, from_start, from_length), (to_name, to_start, _) = info[a.id], info[b.id]
+        entry = {"from": from_name, "to": to_name, **leg}
+        if from_start is not None and to_start is not None and leg.get("minutes") is not None:
+            entry["slack_minutes"] = to_start - (from_start + (from_length or 0)) - leg["minutes"]
+        legs.append(entry)
+    return {"day": number, "date": str(day), "source": source, "legs": legs, **({"note": note} if note else {})}
+
+
+def _get_intercity_options(turn: Turn, args: dict) -> dict:
+    """Public transport and driving between two of the trip's cities, from the route provider; flights are not covered."""
+    with Session(turn.engine) as db:
+        trip = db.get(Trip, turn.trip_id)
+        names = trips.summary(db, trip, "owner").destinations
+        zone = ZoneInfo(trip.timezone)
+        day = trip.start_date
+    origin = next((n for n in names if n.casefold() == str(args.get("origin") or "").casefold()), None)
+    destination = next((n for n in names if n.casefold() == str(args.get("destination") or "").casefold()), None)
+    if not origin or not destination or origin == destination:
+        return {"error": "Use two different cities from the trip: " + ", ".join(names)}
+    a, b = _city_point(origin), _city_point(destination)
+    if a is None or b is None:
+        return {"error": "These cities could not be located."}
+    base = {"from": origin, "to": destination, "straight_line_km": round(day_routes.meters_between(a, b) / 1000),
+            "flights": "not covered: no flight data here, so do not name flights, prices or airlines"}
+    if turn.routes_provider is None or day is None:
+        return base | {"source": "none", "note": "Live route data is not set up on this server. Say that the options "
+                       "(train, bus, car, flight) are unconfirmed and the traveller should check them."}
+    options = []
+    try:
+        for mode in ("transit", "drive"):
+            departs, typical = day_routes.departure(day, time(9, 0), zone, datetime.now(UTC)) if mode == "transit" else (None, False)
+            found = turn.routes_provider.route(a, b, mode, departs, day_routes.TIMEOUT) if _charge(turn) else None
+            if found and (mode == "drive" or found.lines):
+                options.append({"mode": mode, "minutes": found.minutes, "km": round(found.meters / 1000),
+                                **({"lines": found.lines, "typical_schedule": typical} if mode == "transit" else {})})
+    except ProviderUnavailable:
+        return base | {"source": "none", "note": "Route data is unavailable right now."}
+    return base | {"source": day_routes.SOURCE, "options": options, "fare": "not available: do not state a price"}
+
+
+def _charge(turn: Turn) -> bool:
+    provider_budget.reserve(turn.engine, day_routes.LEG_COST)
+    return True
 
 
 def _destination_center(db: Session, trip: Trip, name: str | None) -> tuple[str | None, place_search.Point | None]:
@@ -290,12 +498,15 @@ def _search_places(turn: Turn, args: dict) -> dict:
             "ref": ref, "name": place.name, "kind": place.kind, "category": place.category, "rating": place.rating,
             "reviews": place.rating_count,
             "price_level": place.price_level, "address": place.address, "summary": place.summary,
-            "hours": place.hours, "lat": round(place.latitude, 5), "lng": round(place.longitude, 5),
+            "hours": place.upcoming_hours or place.hours,
+            "hours_are": "for the next 7 days" if place.upcoming_hours else "typical weekly hours",
+            "lat": round(place.latitude, 5), "lng": round(place.longitude, 5),
         }.items() if v not in (None, [], "")})
     return {"live_search": True, "destination": destination, "places": results}
 
 
 GAP_MINUTES = 60
+LATE_FIRST_STOP = "10:30"  # a planned day that starts later than this leaves the morning empty
 
 
 def _gaps(turn: Turn) -> list[str]:
@@ -304,6 +515,9 @@ def _gaps(turn: Turn) -> list[str]:
     found = []
     for day in plan["days"]:
         timed = sorted((stop for stop in day["stops"] if stop["start_time"]), key=lambda stop: stop["start_time"])
+        if timed and timed[0]["start_time"] > LATE_FIRST_STOP:
+            found.append(f"Day {day['day']} ({day['weekday']}): first stop {timed[0]['name']} is not until "
+                         f"{timed[0]['start_time']}; add morning sights before it")
         for before, after in zip(timed, timed[1:]):
             hours, minutes = map(int, before["start_time"].split(":"))
             end = hours * 60 + minutes + (before["duration_minutes"] or 0)
@@ -315,18 +529,30 @@ def _gaps(turn: Turn) -> list[str]:
     return found[:12]
 
 
+def _today() -> date:
+    return trips.now().date()
+
+
 def _closures(turn: Turn, operations: list) -> list[str]:
-    """Added places whose Google opening hours say they are closed on the weekday they were put on."""
-    weekdays = {day["day"]: day["weekday"] for day in _get_itinerary(turn)["days"]}
+    """Added places closed on the day they were put on.
+
+    Hours for the next 7 days (which include holiday changes) beat typical weekly hours, and the message says which was used.
+    """
+    days = {day["day"]: day for day in _get_itinerary(turn)["days"]}
+    today = _today()
     found = []
     for op in operations:
         if not isinstance(op, dict) or op.get("action") != "add":
             continue
-        card, weekday = turn.cards.get(str(op.get("place_ref"))), weekdays.get(op.get("day"))
-        for line in (card or {}).get("hours") or []:
+        card, day = turn.cards.get(str(op.get("place_ref"))), days.get(op.get("day"))
+        if not card or not day:
+            continue
+        soon = 0 <= (date.fromisoformat(day["date"]) - today).days < 7 and card.get("upcoming_hours")
+        for line in (card.get("upcoming_hours") if soon else card.get("hours")) or []:
             name, _, hours = str(line).partition(":")
-            if weekday and name.strip() == weekday and "closed" in hours.casefold():
-                found.append(f"{card['name']} is closed on {weekday}s (day {op['day']})")
+            if name.strip() == day["weekday"] and "closed" in hours.casefold():
+                basis = "per its hours for that date" if soon else "on its typical weekly hours; check the date before relying on it"
+                found.append(f"{card['name']} is closed on {day['weekday']}s (day {op['day']}), {basis}")
     return found
 
 
@@ -340,6 +566,14 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
     if hotels and turn.hotels_added + hotels > 1:
         return {"error": "Add at most one place to stay, and only when the traveller asks to add it. List hotel options in "
                          "the reply's \"Where to stay\" section instead.", "applied": False}
+    repeated = _repeated_places(turn, operations)
+    if repeated:
+        return {"error": "Nothing was changed. Already in the itinerary: " + "; ".join(repeated[:8]) + ". Choose different places "
+                         "(search again) instead of repeating them, unless the traveller asked for a repeat.", "applied": False}
+    far = _far_places(turn, operations)
+    if far:
+        return {"error": "Nothing was changed. " + "; ".join(far[:6]) + ". Search with destination set to that day's city and use only "
+                         "places from there.", "applied": False}
     with Session(turn.engine, expire_on_commit=False) as db:
         trip = db.get(Trip, turn.trip_id)
         role = db.scalar(select(TripMember.role).where(TripMember.trip_id == trip.id, TripMember.user_id == turn.actor_id))
@@ -377,7 +611,7 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
     return result
 
 
-STEP_LABELS = {"get_itinerary": "Reading your itinerary", "update_itinerary": "Updating your itinerary"}
+STEP_LABELS = {"get_itinerary": "Reading your itinerary", "get_day_routes": "Checking travel times", "get_intercity_options": "Checking how to get between cities", "update_itinerary": "Updating your itinerary"}
 KIND_LABELS = {"attraction": "sights", "museum": "museums", "park": "parks and viewpoints", "restaurant": "restaurants",
                "cafe": "cafés", "nightlife": "bars and nightlife", "shopping": "shops and markets", "hotel": "hotels"}
 
@@ -410,10 +644,28 @@ def _clean_reply(turn: Turn, args: dict) -> dict:
 
 # ---------------------------------------------------------------- the loop
 
+_active_trips: set[str] = set()
+
+
 def run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: ChatModel,
-             places: place_search.PlacesProvider | None, *, charge: Callable[[], None] | None = None) -> Iterator[dict]:
+             places: place_search.PlacesProvider | None, *, charge: Callable[[], None] | None = None,
+             routes: day_routes.RoutesProvider | None = None) -> Iterator[dict]:
+    """One turn at a time per trip: two overlapping turns plan the same days twice and repeat places."""
+    if trip_id in _active_trips:
+        yield {"type": "error", "message": "The assistant is still working on this trip. Wait for it to finish, then ask again."}
+        return
+    _active_trips.add(trip_id)
+    try:
+        yield from _run_turn(engine, trip_id, actor_id, text, model, places, charge=charge, routes=routes)
+    finally:
+        _active_trips.discard(trip_id)
+
+
+def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: ChatModel,
+              places: place_search.PlacesProvider | None, *, charge: Callable[[], None] | None = None,
+              routes: day_routes.RoutesProvider | None = None) -> Iterator[dict]:
     """Yield progress events ({"type": "step"}) and finally {"type": "message"} or {"type": "error"}."""
-    turn = Turn(engine, trip_id, actor_id, places)
+    turn = Turn(engine, trip_id, actor_id, places, routes)
     charge = charge or (lambda: provider_budget.reserve(engine, CALL_COST))
     with Session(engine, expire_on_commit=False) as db:
         history = turn.load_history(db)
@@ -459,6 +711,8 @@ def run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Chat
                     yield {"type": "step", "label": _step_label(name, args)}
                     try:
                         result = {"get_itinerary": lambda _a: _get_itinerary(turn), "search_places": lambda a: _search_places(turn, a),
+                                  "get_day_routes": lambda a: _get_day_routes(turn, a),
+                                  "get_intercity_options": lambda a: _get_intercity_options(turn, a),
                                   "update_itinerary": lambda a: _update_itinerary(turn, a)}.get(name, lambda _a: {"error": "Unknown tool."})(args)
                     except ProviderUnavailable:
                         result = {"error": "Place search is temporarily unavailable or its budget is used up."}
@@ -468,6 +722,10 @@ def run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Chat
                               "output": json.dumps(result, ensure_ascii=False)[:60000]})
             if final is not None:
                 break
+    except provider_budget.DailyLimitReached:
+        if turn.applied_revision is None:
+            yield {"type": "error", "message": "The AI assistant is paused until tomorrow (daily limit reached)."}
+            return
     except ProviderUnavailable:
         if turn.applied_revision is None:
             yield {"type": "error", "message": "The assistant is unavailable right now. Try again in a moment."}

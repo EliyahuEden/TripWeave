@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openTools } from "./studio-tools";
 import { randomUUID } from "node:crypto";
 import type { Trip } from "../app/types";
 
@@ -105,6 +106,7 @@ test("creates a trip, adds an activity, syncs the map, moves and persists it", a
   await expect(page.getByRole("button", { name: "Show Tea garden on itinerary" })).toHaveAttribute("aria-pressed", "true");
   const ai = page.getByRole("group", { name: "Studio view" }).getByRole("button", { name: "AI", exact: true });
   if (await ai.isVisible()) await ai.click();
+  await openTools(page);
   await page.getByRole("button", { name: "Check schedule" }).click();
   await expect(page.getByText("Partially verified", { exact: true })).toBeVisible();
   await expect(page.getByText(/Tea garden.*Set a start time/)).toBeVisible();
@@ -139,6 +141,7 @@ test("previews the repair before applying it and keeps the locked show", async (
 
   const tea = page.locator(".timeline li").filter({ hasText: "Late tea" });
   await expect(tea.getByText("19:00")).toBeVisible();
+  await openTools(page);
   await page.getByRole("button", { name: "Check schedule" }).click();
   await expect(page.getByText("Schedule conflicts", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Preview timing changes" }).click();
@@ -178,6 +181,7 @@ test("compares routes from labeled estimates and applies the shorter route", asy
     trip = await response.json();
   }
   await page.goto("/?trip=" + trip.id);
+  await openTools(page);
   await page.getByRole("button", { name: "Compare day route" }).click();
   await expect(page.getByText(/Add a current travel estimate/)).toBeVisible();
   await page.getByRole("button", { name: "Planning evidence" }).click();
@@ -215,6 +219,7 @@ test("runs the local planner, shows its trace, and requires approval", async ({ 
   await page.getByLabel("Start time").fill("19:00");
   await page.getByRole("dialog").getByRole("button", { name: "Add activity" }).click();
 
+  await openTools(page);
   const assistant = page.getByRole("region", { name: "Planning assistant" });
   const prompt = assistant.getByLabel("What should TripWeave check or change?");
   const run = assistant.getByRole("button", { name: "Run planner" });
@@ -246,6 +251,7 @@ test("runs the local planner, shows its trace, and requires approval", async ({ 
   await expect(tea.getByText("21:00")).toBeVisible();
   await expect(page.locator(".timeline li").filter({ hasText: "Sichuan Opera" }).getByText("19:30")).toBeVisible();
   await page.reload();
+  await openTools(page);
   await expect(assistant.getByRole("status")).toHaveText("Applied");
   await assistant.getByText("Recent runs", { exact: true }).click();
   await assistant.getByRole("button", { name: /Book the show/ }).click();
@@ -320,6 +326,7 @@ test("builds a pending visit, supports undo, and downloads an offline itinerary"
   expect(added.ok()).toBeTruthy();
 
   await page.goto("/?trip=" + trip.id);
+  await openTools(page);
   const assistant = page.getByRole("region", { name: "Planning assistant" });
   await assistant.getByRole("button", { name: "Build a relaxed plan", exact: true }).click();
   await assistant.getByRole("button", { name: "Run planner" }).click();

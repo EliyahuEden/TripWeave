@@ -533,7 +533,8 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         if model is None:
             raise HTTPException(503, "The AI assistant is not set up on this server yet.")
         operations.rate_limit(redis, "assistant", actor)
-        events = assistant.run_turn(engine, trip_id, actor, data.text.strip(), model, place_search.configured())
+        events = assistant.run_turn(engine, trip_id, actor, data.text.strip(), model, place_search.configured(),
+                                  routes=day_routes.configured())
 
         def lines():
             for event in events:
@@ -708,6 +709,50 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
             raise HTTPException(409, "The route changed or its evidence expired. Compare the options again.")
         trips.bump(db, trip, data.revision, user.id, "trip.intercity_order_applied")
         trips.replace_destinations(db, trip, order.cities)
+        return finish(db, trip, role)
+
+    def city_zone(trip: Trip):
+        def zone_of(name: str) -> str:
+            city = next(iter(city_index.search(name)), None)
+            return city.timezone if city else trip.timezone
+        return zone_of
+
+    @app.post("/api/v1/trips/{trip_id}/intercity/transfer-plan")
+    def plan_intercity_transfers(trip_id: str, data: intercity.TransferInput, user: Actor, db: DB) -> intercity.TransferPlan:
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        return intercity.plan_transfers(db, trip, role, trips.summary(db, trip, role).destinations, data,
+                                        trips.now().date(), city_zone(trip))
+
+    @app.post("/api/v1/trips/{trip_id}/intercity/apply-transfers")
+    def apply_intercity_transfers(trip_id: str, data: intercity.TransferInput, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        destinations = trips.summary(db, trip, role).destinations
+        plan = intercity.plan_transfers(db, trip, role, destinations, data, trips.now().date(), city_zone(trip))
+        if not plan.can_apply:
+            raise HTTPException(409, plan.message or "These transfers cannot be planned right now.")
+        if plan.changes_dates and not data.confirm_dates:
+            raise HTTPException(409, "Confirm the new stage dates before they are saved.")
+        trips.bump(db, trip, data.revision, user.id, "trip.intercity_transfers_planned")
+        if plan.changes_dates:
+            stages = trips.validate_stages([schemas.TripStage(destination=stage.destination, start_date=stage.start_date,
+                                                              end_date=stage.end_date, timezone=stage.timezone)
+                                            for stage in plan.stages], trip.start_date, trip.end_date, destinations)
+            dumped = [stage.model_dump(mode="json") for stage in stages]
+            trips.protect_activity_times(db, trip, trip.timezone, trips.stage_zones(dumped))
+            trip.stages = dumped
+        days = commitments.calendar(trip.start_date, trip.end_date, trip.timezone, trips.stage_zones(trip.stages))
+        existing = len(commitments.rows(db, trip_id))
+        fresh = [item for item in plan.transfers if not item.reserved]
+        if existing + len(fresh) > 60:
+            raise HTTPException(422, "Remove a commitment before adding more transfers.")
+        for item in fresh:
+            label = {"train": "Train", "flight": "Flight", "road": "Drive", "ferry": "Ferry", "other": "Transfer"}[item.mode]
+            db.add(commitments.create(trip, commitments.CommitmentInput(
+                revision=data.revision, kind="transfer", title=f"{label}: {item.origin} to {item.destination}",
+                category=item.mode if item.mode != "other" else "other", departure_city=item.origin, arrival_city=item.destination,
+                notes=f"Reserved from an estimate ({item.source}). Replace it with your booking.",
+                start=commitments.Endpoint(day=item.day, time=item.depart, timezone=item.origin_zone),
+                end=commitments.Endpoint(day=item.arrive_day, time=item.arrive, timezone=item.destination_zone)), days))
         return finish(db, trip, role)
 
     @app.get("/api/v1/trips/{trip_id}/state")

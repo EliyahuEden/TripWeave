@@ -19,6 +19,13 @@ type Review = {
   baseline: { origin: string; destination: string; status: "estimated" | "stale" | "unknown"; evidence: Estimate | null }[];
 };
 
+type Plan = {
+  revision: number; changes_dates: boolean; can_apply: boolean; message: string | null;
+  stages: { destination: string; start_date: string; end_date: string }[];
+  transfers: { origin: string; destination: string; mode: Mode; minutes: number; source: string; day: string;
+    depart: string; arrive_day: string; arrive: string; reserved: boolean }[];
+};
+
 const shortDate = { month: "short", day: "numeric", year: "numeric" } as const;
 
 function duration(minutes: number) {
@@ -45,6 +52,7 @@ export function IntercityRoute({ trip, onTrip }: { trip: Trip; onTrip: (value: T
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [plan, setPlan] = useState<Plan>();
   const editable = trip.role !== "viewer" && !trip.archived;
   const current = evidence?.revision === trip.revision;
   const day = new Date().toISOString().slice(0, 10);
@@ -104,6 +112,18 @@ export function IntercityRoute({ trip, onTrip }: { trip: Trip; onTrip: (value: T
     setReview(undefined);
     setConfirm(undefined);
     setStatus("City order saved. You can now assign dates to each stop.");
+  }
+
+  async function preparePlan() {
+    setPlan(await request<Plan>(root + "/transfer-plan", "POST", { revision: trip.revision, mode: criteria.mode }));
+  }
+
+  async function applyPlan(confirmDates: boolean) {
+    const saved = await request<Trip>(root + "/apply-transfers", "POST",
+      { revision: trip.revision, mode: criteria.mode, confirm_dates: confirmDates });
+    onTrip(saved);
+    setPlan(undefined);
+    setStatus("Transfers reserved. Plan the days around them.");
   }
 
   return <section className="atlas-panel intercity-panel" aria-labelledby="intercity-heading">
@@ -170,6 +190,35 @@ export function IntercityRoute({ trip, onTrip }: { trip: Trip; onTrip: (value: T
       })}>Reload route</button>
     </div>}
     {status && <p role="status" className="message">{status}</p>}
+    {editable && trip.destinations.length > 1 && <div className="intercity-transfers">
+      <button type="button" className="button secondary" disabled={busy || !current}
+        onClick={() => void perform(preparePlan)}>Reserve travel days between cities</button>
+      {plan && plan.revision === trip.revision && <section aria-labelledby="transfer-plan-title">
+        <h3 id="transfer-plan-title">Transfer blocks</h3>
+        {plan.message && <p className="atlas-muted">{plan.message}</p>}
+        {plan.changes_dates && plan.stages.length > 0 && <>
+          <p>These stay dates are new. Nothing is saved until you confirm them.</p>
+          <ol className="intercity-legs">{plan.stages.map(stage => <li key={stage.destination}>
+            <div><strong>{stage.destination}</strong></div>
+            <strong>{dateLabel(stage.start_date, shortDate)} to {dateLabel(stage.end_date, shortDate)}</strong>
+          </li>)}</ol>
+        </>}
+        {!plan.changes_dates && plan.stages.length > 0 && <p className="atlas-muted">Your saved stay dates stay as they are.</p>}
+        <ol className="intercity-legs">{plan.transfers.map(item => <li key={item.origin + item.destination}>
+          <div><Pair origin={item.origin} destination={item.destination} />
+            <small>{modes[item.mode]} · {item.source} · {dateLabel(item.day, shortDate)}, leaves {item.depart.slice(0, 5)}, arrives {item.arrive.slice(0, 5)}
+              {item.arrive_day !== item.day ? " on " + dateLabel(item.arrive_day, shortDate) : ""}</small>
+            {item.reserved && <small>A fixed transfer is already saved here, so it is kept.</small>}</div>
+          <strong>{duration(item.minutes)}<small>{item.reserved ? "Kept" : "Estimated"}</small></strong>
+        </li>)}</ol>
+        {plan.can_apply && <div className="journey-actions">
+          <button type="button" className="button primary" disabled={busy}
+            onClick={() => void perform(() => applyPlan(plan.changes_dates))}>
+            {plan.changes_dates ? "Confirm dates and reserve transfers" : "Reserve transfers"}</button>
+          <button type="button" className="button quiet" disabled={busy} onClick={() => setPlan(undefined)}>Cancel</button>
+        </div>}
+      </section>}
+    </div>}
     {review && review.revision === trip.revision && <div className="intercity-results">
       <section aria-labelledby="intercity-baseline">
         <h3 id="intercity-baseline">Saved order</h3>

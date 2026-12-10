@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
-import { BedDouble, Heart, Landmark, MapPin, MapPinned, Plane, Search, ShoppingBag, Ticket, TrainFront, Utensils, type LucideIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { BedDouble, Footprints, Heart, Landmark, MapPin, MapPinned, Plane, Search, ShoppingBag, Ticket, TrainFront, Utensils, type LucideIcon } from "lucide-react";
 import { CoordinateMap } from "./coordinate-map";
 import type { MapSuggestion } from "./place-finder";
 import { dateLabel, request, type Activity, type Category, type Commitment, type PlanningEvidence, type RouteLeg, type SamplePlace } from "./types";
-import { distanceLabel, durationLabel } from "./walk-estimate";
+import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
+import { StopPhoto, StopPhotoCredit } from "./stop-photo";
 
 const filters = ["All stops", "Attractions", "Hotels", "Food", "Shopping", "Airports", "Train stations", "Saved", "Reservations"] as const;
 type Filter = typeof filters[number];
@@ -35,7 +36,9 @@ function matches(activity: Activity, filter: Filter, savedNames: Set<string>) {
   }
 }
 
-export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, references = [], saved, catalog, commitments, legs, dayColors, onDay, onSelect, onAdd, onDiscover }: {
+const MAX_AUTO_WALK_METERS = 2500;
+
+export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, references = [], saved, catalog, commitments, legs, dayColors, onDay, onSelect, onAdd, onDiscover, onAsk }: {
   activities: Activity[]; day: string; dates: string[]; selected: string | null; suggestion?: MapSuggestion;
   overview: boolean;
   allowRouting: boolean;
@@ -45,16 +48,41 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   dayColors?: Record<string, string>;
   onDiscover?: (category: Category) => void;
   onSelect: (id: string | null) => void; onAdd?: (place: MapSuggestion) => void;
+  /** Sends a question about the selected stop to the AI assistant. */
+  onAsk?: (activity: Activity) => void;
 }) {
   const [requested, setRequested] = useState<Filter>("All stops");
   const [walk, setWalk] = useState<{ key: string; route: WalkingRoute }>();
   const [routing, setRouting] = useState(false);
   const [routeError, setRouteError] = useState("");
+  const [hiddenKey, setHiddenKey] = useState("");
   const orderedPoints = activities.flatMap(({place}) => place.latitude === null || place.longitude === null ? [] :
     [[place.longitude, place.latitude] as [number, number]]);
   const readyForRoute = allowRouting && !overview && activities.length >= 2 && activities.length <= 12 && orderedPoints.length === activities.length;
   const routeKey = JSON.stringify([day, activities.map(activity => activity.id), orderedPoints]);
-  const activeRoute = readyForRoute && walk?.key === routeKey ? walk.route : undefined;
+  const activeRoute = readyForRoute && walk?.key === routeKey && hiddenKey !== routeKey ? walk.route : undefined;
+  // A walking route only makes sense when every leg is a short walk; longer days keep straight lines.
+  const walkable = readyForRoute && activities.every((stop, index) => {
+    const leg = index ? walkEstimate(activities[index - 1].place, stop.place) : null;
+    return !leg || leg.meters <= MAX_AUTO_WALK_METERS;
+  });
+  const [failedKey, setFailedKey] = useState("");
+  useEffect(() => {
+    if (!walkable || walk?.key === routeKey || failedKey === routeKey || hiddenKey === routeKey) return;
+    let current = true;
+    setRouting(true);
+    setRouteError("");
+    request<WalkingRoute>("/walking-route", "POST", { stops: orderedPoints }).then(route => {
+      if (current) setWalk({ key: routeKey, route });
+    }, cause => {
+      if (!current) return;
+      setFailedKey(routeKey);
+      setRouteError(cause instanceof Error ? cause.message : "Could not load a walking route.");
+    }).finally(() => { if (current) setRouting(false); });
+    return () => { current = false; };
+    // orderedPoints is part of routeKey
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walkable, routeKey, walk?.key, failedKey, hiddenKey]);
   const savedNames = new Set(catalog.filter(place => saved.includes(place.id)).map(place => place.name));
   const ideaId = suggestion && "preview-" + suggestion.id;
   const isIdea = selected === ideaId;
@@ -104,21 +132,19 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
       onSelect={onSelect} route={activeRoute?.coordinates} path={!overview}
       routedLegs={!overview && legs.length > 0 && legs.every(leg => leg.routed)} />
     <div className="tp-map-dock">
-    {readyForRoute && <details className="studio-map-legs" open={activeRoute ? true : undefined}>
-      <summary>Walking route preview</summary>
-      <p>Preview sends the day’s mapped stop coordinates to the OpenStreetMap routing service. The result is an estimate for this stop order.</p>
-      {routeError && <p role="alert" className="message error">{routeError}</p>}
+    {readyForRoute && <div className="map-route-label" role="status">
       {activeRoute ? <>
-        <p>{Math.ceil(activeRoute.duration_seconds / 60)} min estimated · {(activeRoute.distance_meters / 1000).toFixed(1)} km</p>
-        <p><a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noreferrer">Routing by OSRM / FOSSGIS</a> · <a href={`https://www.openstreetmap.org/edit?lat=${orderedPoints[0][1]}&lon=${orderedPoints[0][0]}&zoom=16`} target="_blank" rel="noreferrer">Fix the map</a></p>
-        <button className="button quiet" type="button" onClick={() => setWalk(undefined)}>Clear route</button>
-      </> : <button className="button secondary" type="button" disabled={routing} onClick={async () => {
-        setRouting(true); setRouteError("");
-        try { setWalk({ key: routeKey, route: await request<WalkingRoute>("/walking-route", "POST", { stops: orderedPoints }) }); }
-        catch (cause) { setRouteError(cause instanceof Error ? cause.message : "Could not load a walking route."); }
-        finally { setRouting(false); }
-      }}>{routing ? "Finding a route…" : "Preview walking route"}</button>}
-    </details>}
+        <strong><Footprints size={15} aria-hidden="true" /> Walking · {durationLabel(Math.ceil(activeRoute.duration_seconds / 60))} · {(activeRoute.distance_meters / 1000).toFixed(1)} km</strong>
+        <small>Follows streets for this stop order. <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noreferrer">Routing by OSRM / FOSSGIS</a> · <a href={`https://www.openstreetmap.org/edit?lat=${orderedPoints[0][1]}&lon=${orderedPoints[0][0]}&zoom=16`} target="_blank" rel="noreferrer">Fix the map</a></small>
+        <button className="button quiet" type="button" onClick={() => setHiddenKey(routeKey)}>Hide route</button>
+      </> : routing ? <small>Finding the walking route…</small> : <>
+        <strong>Straight-line estimate</strong>
+        <small>{routeError ? "A street route is unavailable right now. Dashed lines join the stops in order." :
+          !walkable ? "Stops are too far apart to walk. Dashed lines join them in order." : "Route hidden. Dashed lines join the stops in order."}</small>
+        {(hiddenKey === routeKey || (routeError && walkable)) && <button className="button quiet" type="button"
+          onClick={() => { setHiddenKey(""); setFailedKey(""); }}>{routeError ? "Try again" : "Show walking route"}</button>}
+      </>}
+    </div>}
     {!overview && legs.length > 0 && <details className="studio-map-legs">
       <summary>Travel between stops ({legs.some(leg => leg.routed) ? `${legs.filter(leg => leg.routed).length} live times` : `${legs.filter(leg => leg.estimate?.status === "estimated").length} current estimates`})</summary>
       <ol>{legs.map(leg => <li key={leg.to.id}>
@@ -128,6 +154,20 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
         <small>{leg.routed ? `${durationLabel(leg.routed.minutes)} ${modeWords[leg.routed.mode]} · ${distanceLabel(leg.routed.meters)}${leg.routed.lines.length ? " · " + leg.routed.lines.join(", ") : ""} · Google Maps` : leg.estimate ? `${leg.estimate.minutes} min · ${leg.estimate.status === "stale" ? "Stale estimate" : "Estimated"} · ${leg.estimate.source}` : "Travel time unknown"}</small>
       </li>)}</ol>
     </details>}
+    {active && !pinnedPlace && <div className="map-stop-card" role="region" aria-label={`Selected stop: ${active.place.name}`}>
+      <StopPhoto activity={active} icon={<MapPin size={20} aria-hidden="true" />} />
+      <div><strong>{active.place.name}</strong>
+        <small>{[active.start_time?.slice(0, 5), active.duration_minutes ? durationLabel(active.duration_minutes) : null, active.place.category].filter(Boolean).join(" · ")}</small>
+        <StopPhotoCredit activity={active} />
+      </div>
+      <div className="map-stop-actions">
+        {active.place.latitude !== null && active.place.longitude !== null &&
+          <a className="button secondary" target="_blank" rel="noreferrer"
+            href={`https://www.google.com/maps/dir/?api=1&destination=${active.place.latitude},${active.place.longitude}`}>Directions</a>}
+        {onAsk && <button className="button secondary" type="button" onClick={() => onAsk(active)}>Ask AI</button>}
+        <button className="button quiet" type="button" onClick={() => onSelect(null)}>Close</button>
+      </div>
+    </div>}
     {pinnedPlace && <div className="map-idea-card">
       <MapPin size={20} aria-hidden="true" /><div><strong>{pinnedPlace.name}</strong>
         <small>{pinnedPlace.category} · {pinnedPlace.duration_minutes} min suggested</small>

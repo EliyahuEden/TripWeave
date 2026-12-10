@@ -253,9 +253,19 @@ export function PromptPlanner({ structured = false, initialDestination }: {
     setError("");
   }
 
+  // Giving focus back to the destination box must not reopen its own list, or Done would never close it.
+  const returningFocus = useRef(false);
+  function focusTrigger(name: NonNullable<typeof panel>) {
+    requestAnimationFrame(() => {
+      returningFocus.current = true;
+      triggers.current[name]?.focus();
+      returningFocus.current = false;
+    });
+  }
+
   function closePanel(name: NonNullable<typeof panel>) {
     setPanel(current => current === name ? null : current);
-    requestAnimationFrame(() => triggers.current[name]?.focus());
+    focusTrigger(name);
   }
 
   function addDestination(name: string, timezone: string, cityId?: string, point?: WorldPoint) {
@@ -304,7 +314,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
       if (event.key !== "Escape") return;
       const open = panel;
       setPanel(null);
-      triggers.current[open]?.focus();
+      focusTrigger(open);
     };
     document.addEventListener("click", onClick);
     document.addEventListener("keydown", onKey);
@@ -351,16 +361,27 @@ export function PromptPlanner({ structured = false, initialDestination }: {
     } finally { setBusy(undefined); }
   }
 
+  // Flexible dates: the AI still plans real days, so give the trip a placeholder start (the chosen month, else a month out).
+  // The studio's "Choose dates" button changes it later.
+  function placeholderDates(days: number) {
+    const now = new Date();
+    const month = Number(travelMonth);
+    const start = month ? new Date(Date.UTC(now.getUTCMonth() + 1 >= month ? now.getUTCFullYear() + 1 : now.getUTCFullYear(), month - 1, 1)) :
+      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 30));
+    const end = new Date(start.getTime() + (Math.max(days, 1) - 1) * dayMs);
+    return { start_date: start.toISOString().slice(0, 10), end_date: end.toISOString().slice(0, 10) };
+  }
+
   async function create(research = false, generate = true) {
     if (!brief || !canCreate) return;
+    const flexibleAi = aiPlanning && generate && undated && structured;
     setBusy("creating");
     setError("");
     setNeedsAccount(false);
     const input = {
       name: (names.join(" · ").slice(0, 115) + " trip").trim(),
       destinations: confirmations,
-      start_date: brief.start_date,
-      end_date: brief.end_date,
+      ...(flexibleAi ? placeholderDates(draftLength) : { start_date: brief.start_date, end_date: brief.end_date }),
       brief: {
         pace: brief.pace ?? "balanced", travelers: brief.travelers ?? 1, protect_arrival: brief.protect_arrival,
         interests: brief.interests, must_visit: brief.must_visit.filter(id => cityPlaces.some(place => place.id === id)),
@@ -375,7 +396,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
       travel_month: travelMonth || null, travelers: input.brief.travelers };
     // With the live AI assistant on the server, a dated trip is created empty and the assistant plans every day in the studio.
     // "Create it myself" passes generate=false; the structured page also asks for research before generating.
-    const aiPlan = aiPlanning && generate && (research || !structured) && !undated && Boolean(brief.start_date);
+    const aiPlan = aiPlanning && generate && (research || !structured) && (flexibleAi || (!undated && Boolean(brief.start_date)));
     const complete = research && structured && !aiPlan;
     const usesDraft = !aiPlan && (undated || complete);
     if (aiPlan) input.generate = false;
@@ -565,7 +586,13 @@ export function PromptPlanner({ structured = false, initialDestination }: {
     </div>;
 
     const prefsPanel = <div className="tp-pop tp-pop-prefs" id="plan-prefs-panel" role="dialog" aria-label="Travel preferences">
-      {choiceSet("Travel companions", ["Solo", "Couple", "Family", "Friends"] as const, preferences.companions, companions => setPreferences({ ...preferences, companions }))}
+      {choiceSet("Travel companions", ["Solo", "Couple", "Family", "Friends"] as const, preferences.companions, companions => {
+        setPreferences({ ...preferences, companions });
+        // Solo and Couple fix the headcount; Family and Friends need at least three, and keep a larger group.
+        const count = { Solo: 1, Couple: 2 }[companions as string];
+        if (count) update({ travelers: count });
+        else if (companions && (brief.travelers ?? 1) < 3) update({ travelers: 3 });
+      })}
       <div className="tp-pop-row">
         <h3>Travelers</h3>
         <div className="tp-stepper">
@@ -642,7 +669,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
               <input id="plan-destination" ref={element => { triggers.current.where = element; }} value={query} autoComplete="off" maxLength={120}
                 placeholder={named.length ? "Add another stop" : "Country / City / Landmark"} role="combobox" aria-expanded={panel === "where"}
                 aria-controls={panel === "where" ? "plan-where-panel" : undefined} aria-autocomplete="list" disabled={named.length >= 10}
-                onFocus={() => setPanel("where")} onClick={() => setPanel("where")}
+                onFocus={() => { if (!returningFocus.current) setPanel("where"); }} onClick={() => setPanel("where")}
                 onChange={event => { setQuery(event.target.value); setPanel("where"); }}
                 onKeyDown={event => {
                   if (event.key === "ArrowDown") { event.preventDefault(); setPanel("where"); requestAnimationFrame(() => suggestionList.current?.querySelector("button")?.focus()); }

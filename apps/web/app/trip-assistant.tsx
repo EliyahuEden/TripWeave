@@ -185,9 +185,14 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
 
   const refresh = useCallback(async () => onTrip(await request<Trip>(`/trips/${tripId}`), "Itinerary updated by AI"), [onTrip, tripId]);
 
-  async function send(text: string) {
+  const busyRef = useRef(false);
+
+  /** Sends one request and resolves true when the assistant answered without an error. */
+  async function send(text: string): Promise<boolean> {
     const value = text.trim();
-    if (!value || working) return;
+    if (!value || busyRef.current) return false;
+    busyRef.current = true;
+    let failed = false;
     setPrompt("");
     setProblem("");
     setWorking(true);
@@ -206,15 +211,18 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
         else if (event.type === "step") setSteps(current => [...current, event.label]);
         else if (event.type === "itinerary") { changed = true; void refresh().catch(() => {}); }
         else if (event.type === "message") setMessages(current => [...current, event.message]);
-        else if (event.type === "error") setProblem(event.message);
+        else if (event.type === "error") { failed = true; setProblem(event.message); }
       }
     } catch (cause) {
+      failed = true;
       setProblem(cause instanceof ApiError ? cause.message : "The connection to the assistant was lost. Your itinerary is saved; check it before trying again.");
     } finally {
+      busyRef.current = false;
       setWorking(false);
       setSteps([]);
       if (changed) void refresh().catch(() => {});
     }
+    return !failed;
   }
 
   sendRef.current = text => void send(text);
@@ -224,7 +232,11 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     if (!autoPlan || planned.current || !status?.available || !editable) return;
     planned.current = true;
     onAutoPlanned?.();
-    void sendRef.current(planRequest(trip, days.length));
+    // A long trip is planned a few days at a time, so each request finishes and no day (or city) is left empty.
+    void (async () => {
+      for (const request of planRequests(trip, days.length)) if (!await send(request)) break;
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoPlan, status, editable, trip, days.length, onAutoPlanned]);
 
   async function decide(message: AssistantMessage, keep: boolean) {
@@ -320,19 +332,29 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
 
 const PACE: Record<string, string> = { relaxed: "relaxed", balanced: "balanced", active: "packed" };
 
-/** The request "Plan with AI" sends, spelled out so the traveller sees exactly what was asked. */
-function planRequest(trip: Trip, days: number) {
+const CHUNK_DAYS = 4;
+
+/** The requests "Plan with AI" sends, spelled out so the traveller sees exactly what was asked. */
+function planRequests(trip: Trip, days: number) {
   const p = trip.preferences;
-  const parts = [`Plan every day of my ${days}-day trip to ${trip.destinations.join(" and ")} with plenty to do each day.`];
-  if (p?.companions) parts.push(`Travelling: ${p.companions.toLowerCase()}.`);
-  if (p?.pace) parts.push(`Pace: ${PACE[p.pace] ?? p.pace}.`);
   const likes = [...(p?.interests ?? []), ...(p?.themes ?? [])];
-  if (likes.length) parts.push(`We like ${likes.join(", ").toLowerCase()}.`);
-  if (p?.rhythm) parts.push(`Day rhythm: ${p.rhythm.toLowerCase()}.`);
-  if (p?.budget) parts.push(`Budget: ${p.budget}.`);
-  if (p?.instructions) parts.push(p.instructions);
-  parts.push(`Include lunch and dinner each day${p?.accommodation ? ` and suggest a ${p.accommodation.toLowerCase()} to stay in` : " and suggest where to stay"}.`);
-  return parts.join(" ").slice(0, 1900);
+  const wishes = [
+    p?.companions && `Travelling: ${p.companions.toLowerCase()}.`,
+    p?.pace && `Pace: ${PACE[p.pace] ?? p.pace}.`,
+    likes.length && `We like ${likes.join(", ").toLowerCase()}.`,
+    p?.rhythm && `Day rhythm: ${p.rhythm.toLowerCase()}.`,
+    p?.budget && `Budget: ${p.budget}.`,
+    p?.instructions,
+  ].filter(Boolean).join(" ");
+  const stay = `Include lunch and dinner each day${p?.accommodation ? ` and suggest a ${p.accommodation.toLowerCase()} to stay in` : " and suggest where to stay"}.`;
+  if (days <= CHUNK_DAYS) return [`Plan every day of my ${days}-day trip to ${trip.destinations.join(" and ")} with plenty to do each day. ${wishes} ${stay}`.slice(0, 1900)];
+  const requests: string[] = [];
+  for (let first = 1; first <= days; first += CHUNK_DAYS) {
+    const last = Math.min(days, first + CHUNK_DAYS - 1);
+    requests.push(`Plan days ${first} to ${last} of my ${days}-day trip to ${trip.destinations.join(", ")}, using each day's city from the itinerary. `
+      + `Fill those days completely and leave the other days alone. ${wishes} ${stay}`.slice(0, 1800));
+  }
+  return requests;
 }
 
 function dayList(start: string, end: string) {

@@ -1,7 +1,7 @@
 """Compare city orders using current, explicitly user-entered directional estimates."""
 
 import hashlib
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from typing import Annotated, Literal, Sequence
 
@@ -9,8 +9,10 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from zoneinfo import ZoneInfo
 
 from . import trips
+from .feasibility import unique_instant
 from .models import Activity, Trip, TripCommitment
 from .schemas import Name, Payload, Revision
 
@@ -203,3 +205,116 @@ def compare(db: Session, trip: Trip, role: str, destinations: list[str], options
         raise HTTPException(409, "Trip changed. Reload before comparing routes.")
     return Review(revision=trip.revision, baseline=baseline, baseline_minutes=baseline_minutes,
                   alternatives=alternatives, can_apply=can_apply)
+
+
+# ---------------------------------------------------------------- dated transfer blocks
+
+DEPART_AT = time(9, 0)
+
+
+class TransferInput(Revision):
+    mode: Mode | None = None
+    confirm_dates: bool = False
+
+
+class PlannedStage(BaseModel):
+    destination: str
+    start_date: date
+    end_date: date
+    timezone: str
+
+
+class PlannedTransfer(BaseModel):
+    origin: str
+    destination: str
+    mode: Mode
+    minutes: int
+    source: str
+    day: date
+    depart: time
+    arrive_day: date
+    arrive: time
+    origin_zone: str
+    destination_zone: str
+    reserved: bool = False  # a fixed transfer between these cities is already saved, so it is kept as it is
+
+
+class TransferPlan(BaseModel):
+    revision: int
+    stages: list[PlannedStage] = []
+    transfers: list[PlannedTransfer] = []
+    changes_dates: bool = False  # true when the stage dates are new: the traveller must confirm them
+    can_apply: bool = False
+    message: str | None = None
+
+
+def split_days(start: date, end: date, cities: list[str]) -> list[tuple[date, date]] | None:
+    """Even day ranges per city, longer stays first; None when the trip has fewer days than cities."""
+    days = (end - start).days + 1
+    if days < len(cities):
+        return None
+    base, extra = divmod(days, len(cities))
+    ranges, first = [], start
+    for index in range(len(cities)):
+        last = first + timedelta(days=base + (1 if index < extra else 0) - 1)
+        ranges.append((first, last))
+        first = last + timedelta(days=1)
+    return ranges
+
+
+def plan_transfers(db: Session, trip: Trip, role: str, destinations: list[str], options: TransferInput,
+                   today: date, zone_of) -> TransferPlan:
+    """Stages and a dated transfer block between each pair of consecutive cities, from current estimates.
+
+    Saved stages keep their dates. Dates are only proposed when none exist, and need `confirm_dates` to be saved.
+    """
+    def refuse(message: str) -> TransferPlan:
+        return TransferPlan(revision=trip.revision, message=message)
+
+    if trip.revision != options.revision:
+        raise HTTPException(409, "Trip changed. Reload before planning transfers.")
+    if not eligible(destinations):
+        return refuse("Add at least two different destinations first.")
+    if trip.start_date is None or trip.end_date is None:
+        return refuse("Set the trip dates first.")
+    saved = [stage for stage in trip.stages or [] if stage.get("kind", "stay") == "stay"]
+    if saved:
+        names = [stage["destination"] for stage in sorted(saved, key=lambda stage: stage["start_date"])]
+        if names != destinations:
+            return refuse("Your saved stages are in a different order from the destinations. Update the stages first.")
+        stages = [PlannedStage(destination=stage["destination"], start_date=stage["start_date"], end_date=stage["end_date"],
+                               timezone=stage.get("timezone") or zone_of(stage["destination"]))
+                  for stage in sorted(saved, key=lambda stage: stage["start_date"])]
+    else:
+        ranges = split_days(trip.start_date, trip.end_date, destinations)
+        if ranges is None:
+            return refuse("The trip has fewer days than cities. Add days or remove a city.")
+        stages = [PlannedStage(destination=city, start_date=first, end_date=last, timezone=zone_of(city))
+                  for city, (first, last) in zip(destinations, ranges)]
+    current: dict[tuple[str, str], Estimate] = {}
+    for item in sorted(read(trip, destinations), key=lambda item: (item.minutes, item.mode)):
+        if (not options.mode or item.mode == options.mode) and item.checked_on <= today <= item.valid_through:
+            current.setdefault((item.origin, item.destination), item)
+    fixed = {(row.departure_city, row.arrival_city) for row in db.scalars(
+        select(TripCommitment).where(TripCommitment.trip_id == trip.id, TripCommitment.kind == "transfer"))}
+    transfers, missing = [], []
+    for before, after in zip(stages, stages[1:]):
+        estimate = current.get((before.destination, after.destination))
+        if estimate is None:
+            missing.append(f"{before.destination} to {after.destination}")
+            continue
+        day = after.start_date
+        left = unique_instant(day, DEPART_AT, ZoneInfo(before.timezone))
+        if left is None:
+            return refuse("Departure time is ambiguous on that date. Add this transfer by hand.")
+        arrives = (left + timedelta(minutes=estimate.minutes)).astimezone(ZoneInfo(after.timezone))
+        transfers.append(PlannedTransfer(
+            origin=before.destination, destination=after.destination, mode=estimate.mode, minutes=estimate.minutes,
+            source=estimate.source, day=day, depart=DEPART_AT, arrive_day=arrives.date(), arrive=arrives.time().replace(second=0, microsecond=0),
+            origin_zone=before.timezone, destination_zone=after.timezone,
+            reserved=(before.destination, after.destination) in fixed))
+    if missing:
+        return TransferPlan(revision=trip.revision, stages=stages, transfers=transfers, changes_dates=not saved,
+                            message="Add a current estimate for " + ", ".join(missing) + " first.")
+    return TransferPlan(revision=trip.revision, stages=stages, transfers=transfers, changes_dates=not saved,
+                        can_apply=role != "viewer" and not trip.archived)

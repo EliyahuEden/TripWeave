@@ -3,7 +3,7 @@ from urllib.request import Request
 
 from pydantic import Field, ValidationError
 
-from .provider_http import ProviderUnavailable, read_json
+from .provider_http import ProviderUnavailable, base_url, read_json
 from .schemas import Payload
 
 Longitude = Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)]
@@ -23,7 +23,7 @@ class WalkRoute(Payload):
 
 def preview(stops: list[Point]) -> WalkRoute:
     points = ";".join(f"{lon:.5f},{lat:.5f}" for lon, lat in stops)
-    request = Request("https://routing.openstreetmap.de/routed-foot/route/v1/driving/" + points +
+    request = Request(base_url("TRIPWEAVE_WALK_ROUTING_URL", "https://routing.openstreetmap.de/routed-foot/route/v1/driving") + "/" + points +
                       "?overview=simplified&geometries=geojson&steps=false", headers={
         "User-Agent": "TripWeave/0.1 (+https://github.com/EliyahuEden/TripWeave)", "Accept": "application/json",
     })

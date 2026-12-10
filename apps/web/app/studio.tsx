@@ -776,7 +776,10 @@ export default function Studio() {
       }, true, setPlanningError)} />}
   </section>;
 
+  // One composer stays in view; checks, proposals and draft tools wait behind this disclosure.
   const assistantTools =
+    <details className="tp-more-tools" id="planning-tools" open={briefStart || undefined}>
+      <summary>Planning tools</summary>
     <div className="tp-assistant-tools">
       <PlanningWorkspace
         trip={trip} day={day} editable={editable} busy={busy} onPreview={previewOnTrip}
@@ -798,7 +801,8 @@ export default function Studio() {
         <StarterWorkspace trip={trip} catalog={catalog} onTrip={sync} onRevision={revision => sync({ ...trip, revision })}
           busy={busy} onVisit={(place, date) => { if (window.matchMedia("(min-width: 1180px)").matches) showSuggestion(place, date); }} />
       </details>}
-    </div>;
+    </div>
+    </details>;
 
   const localChat = <ItineraryChat days={dates.map(date => {
       const stage = trip.stages.find(item => date >= item.start_date && date <= item.end_date);
@@ -1015,7 +1019,8 @@ export default function Studio() {
             {showOverview ? overview : dayView}
           </>} map={<StudioMap key={trip.id} activities={showOverview && !timelinePreview ? trip.activities : activities}
             day={day} dates={dates} overview={showOverview} allowRouting={!preview} selected={mapSelected} dayColors={dayColors}
-            suggestion={suggestion} references={nearby} saved={savedCatalog} catalog={cityCatalog} commitments={commitments} legs={legs} onDay={date => {
+            suggestion={suggestion} references={nearby} onAsk={timelineEditable && aiReady ? stop => askAssistant(
+              `Is ${stop.place.name} on day ${Math.max(1, dayIndex + 1)} well timed? Check the travel to and from it and suggest a fix if the day is rushed`) : undefined} saved={savedCatalog} catalog={cityCatalog} commitments={commitments} legs={legs} onDay={date => {
               if (date) selectDay(date);
               else { selectStop(null); setShowOverview(true); }
             }}

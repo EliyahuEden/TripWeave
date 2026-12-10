@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openTools } from "./studio-tools";
 import type { Trip } from "../app/types";
 
 test("carries a globe destination into the flexible trip form", async ({ page }) => {
@@ -38,6 +39,7 @@ test("previews a themed day before moving flexible visits", async ({ page }) => 
   const studioView = page.getByRole("group", { name: "Studio view" });
   if (await studioView.isVisible()) await studioView.getByRole("button", { name: "AI", exact: true }).click();
   const assistant = page.getByRole("region", { name: "Planning assistant" });
+  await openTools(page);
   await assistant.getByLabel("What should TripWeave check or change?").fill("Make Friday more focused on shopping and restaurants.");
   await assistant.getByRole("button", { name: "Run planner" }).click();
   const approve = assistant.getByRole("button", { name: "Approve and apply" });

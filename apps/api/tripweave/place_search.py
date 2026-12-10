@@ -51,7 +51,8 @@ PRICE_LEVELS = {"PRICE_LEVEL_FREE": 0, "PRICE_LEVEL_INEXPENSIVE": 1, "PRICE_LEVE
                 "PRICE_LEVEL_EXPENSIVE": 3, "PRICE_LEVEL_VERY_EXPENSIVE": 4}
 FIELDS = ",".join("places." + field for field in (
     "id", "displayName", "location", "formattedAddress", "primaryType", "types", "rating", "userRatingCount",
-    "priceLevel", "editorialSummary", "currentOpeningHours.openNow", "regularOpeningHours.weekdayDescriptions",
+    "priceLevel", "editorialSummary", "currentOpeningHours.openNow", "currentOpeningHours.weekdayDescriptions",
+    "regularOpeningHours.weekdayDescriptions",
     "photos.name", "photos.authorAttributions", "googleMapsUri", "websiteUri",
 ))
 PLACE_ID = re.compile(r"[A-Za-z0-9_-]{1,300}")
@@ -94,7 +95,8 @@ class PlaceCandidate(BaseModel):
     price_level: int | None = None
     summary: str | None = None
     open_now: bool | None = None
-    hours: list[str] = []
+    hours: list[str] = []  # typical week
+    upcoming_hours: list[str] = []  # the next 7 days, with holiday changes: date-specific
     photo: PlacePhoto | None = None
     maps_url: str | None = None
     website: str | None = None
@@ -172,6 +174,7 @@ def parse_place(item: object, requested: str | None = None) -> PlaceCandidate | 
     hours = item.get("regularOpeningHours") or {}
     current = item.get("currentOpeningHours") or {}
     descriptions = hours.get("weekdayDescriptions") if isinstance(hours, dict) else None
+    upcoming = current.get("weekdayDescriptions") if isinstance(current, dict) else None
     secondary = item.get("types")
     types = tuple(value for value in (item.get("primaryType"), *(secondary if isinstance(secondary, list) else ()))
                   if isinstance(value, str))
@@ -185,6 +188,7 @@ def parse_place(item: object, requested: str | None = None) -> PlaceCandidate | 
         summary=_text(item.get("editorialSummary")),
         open_now=current.get("openNow") if isinstance(current, dict) and type(current.get("openNow")) is bool else None,
         hours=[line[:120] for line in descriptions if isinstance(line, str)][:7] if isinstance(descriptions, list) else [],
+        upcoming_hours=[line[:120] for line in upcoming if isinstance(line, str)][:7] if isinstance(upcoming, list) else [],
         photo=photo, maps_url=_https(item.get("googleMapsUri")), website=_https(item.get("websiteUri")),
     )
 

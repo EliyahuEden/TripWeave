@@ -326,3 +326,50 @@ def travel_matrix(provider: RoutesProvider | None, stops: list[Stop], day: date,
         )
         for (i, j), meters in distances.items()
     }
+
+
+OPTION_WALK_MAX = 3000
+OPTION_TRANSIT_MIN = 400
+OPTION_DRIVE_MIN = 1500
+RECOMMEND_WALK_MINUTES = 15
+TRANSIT_SLOWER_THAN_DRIVE = 1.5
+
+
+def leg_options(provider: RoutesProvider, a: Stop, b: Stop, day: date, zone: ZoneInfo, charge,
+                now: datetime | None = None) -> list[RouteLeg]:
+    """Every sensible way between two stops (walk, transit, drive), each from the route provider and cached like `day_routes`."""
+    now = now or datetime.now(UTC)
+    distance = meters_between(a, b)
+    modes: list[Mode] = [mode for mode, wanted in (("walk", distance <= OPTION_WALK_MAX), ("transit", distance >= OPTION_TRANSIT_MIN),
+                                                   ("drive", distance >= OPTION_DRIVE_MIN)) if wanted]
+    leaves = a.departs.astimezone(zone).time().replace(second=0, microsecond=0, tzinfo=None) if a.departs else time(12, 0)
+    options: list[RouteLeg] = []
+    for mode in modes:
+        departs, typical = departure(day, leaves, zone, now) if mode == "transit" else (None, False)
+        slot = (departs.weekday(), departs.hour) if departs else None
+        key = ("route", provider.name, mode, round(a.latitude, 5), round(a.longitude, 5),
+               round(b.latitude, 5), round(b.longitude, 5), slot)
+        found = cache.get(key)
+        if found is None:
+            charge(LEG_COST)
+            found = provider.route(a, b, mode, departs, TIMEOUT) or False
+            cache.put(key, found)
+        if not found or (mode == "transit" and not found.lines):
+            continue  # a transit answer with no line is a walk Google found faster
+        options.append(RouteLeg(from_id=a.id, to_id=b.id, mode=mode, minutes=found.minutes, meters=found.meters,
+                                lines=found.lines if mode == "transit" else [], typical=typical and mode == "transit",
+                                directions_url=directions_url(a, b, mode)))
+    return options
+
+
+def recommend(options: list[RouteLeg]) -> tuple[RouteLeg, str] | None:
+    """Pick one option by a stated rule: walk if it is short, else transit unless much slower than driving."""
+    by_mode = {option.mode: option for option in options}
+    walk, transit, drive = by_mode.get("walk"), by_mode.get("transit"), by_mode.get("drive")
+    if walk and walk.minutes <= RECOMMEND_WALK_MINUTES:
+        return walk, f"a walk of {walk.minutes} min or less is easiest"
+    if transit and (not drive or transit.minutes <= drive.minutes * TRANSIT_SLOWER_THAN_DRIVE):
+        return transit, "public transport avoids parking and is close to the driving time" if drive else "public transport is the practical option"
+    if drive:
+        return drive, "public transport takes much longer than driving" if transit else "no public transport found"
+    return (walk, "the only option found") if walk else None

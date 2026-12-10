@@ -340,6 +340,29 @@ test("reviews a sourced intercity order before saving it and assigning dates", a
 });
 
 
+test("reserves dated transfer blocks after the city order and asks before saving new dates", async ({ page }) => {
+  expect((await page.request.post("/api/v1/auth/guest")).status()).toBe(201);
+  const cities = ["Lisbon", "Coimbra", "Porto"];
+  const trip = await (await page.request.post("/api/v1/trips", { data: {
+    name: "Portugal transfers", destinations: cities, start_date: "2027-05-10", end_date: "2027-05-15", timezone: "Europe/Lisbon",
+  } })).json() as Trip;
+  const today = new Date().toISOString().slice(0, 10);
+  const estimates = [["Lisbon", "Coimbra", 95], ["Coimbra", "Porto", 65]].map(([origin, destination, minutes]) => (
+    { origin, destination, minutes, mode: "train", source: "Rail timetable test fixture", checked_on: today, valid_through: today }));
+  expect((await page.request.put("/api/v1/trips/" + trip.id + "/intercity/evidence", { data: { revision: trip.revision, estimates } })).ok()).toBeTruthy();
+  await page.goto("/trips/" + trip.id + "/stages");
+  const route = page.getByRole("region", { name: "Intercity route comparison" });
+  await route.getByRole("button", { name: "Reserve travel days between cities" }).click();
+  await expect(route.getByText(/Nothing is saved until you confirm/)).toBeVisible();
+  await expect(route.getByText(/leaves 09:00, arrives 10:35/)).toBeVisible();
+  const stagesBefore = (await (await page.request.get("/api/v1/trips/" + trip.id)).json()).stages;
+  expect(stagesBefore).toEqual([]);
+  await route.getByRole("button", { name: "Confirm dates and reserve transfers" }).click();
+  await expect(route.getByText(/Transfers reserved/)).toBeVisible();
+  const saved = await (await page.request.get("/api/v1/trips/" + trip.id + "/commitments")).json();
+  expect(saved.items.map((item: { title: string }) => item.title)).toEqual(["Train: Lisbon to Coimbra", "Train: Coimbra to Porto"]);
+});
+
 test("shows the selected stage time zone in the studio and trip mode", async ({ page }) => {
   const trip = await makeTrip(page);
   await page.goto("/trips/" + trip.id + "/stages");

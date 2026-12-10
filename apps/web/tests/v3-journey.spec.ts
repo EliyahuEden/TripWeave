@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openTools } from "./studio-tools";
 
 test("plans six flexible Bucharest days and confirms dates inside Planner", async ({ page }) => {
   await page.goto("/plan/prompt");
@@ -59,6 +60,7 @@ test("plans six flexible Bucharest days and confirms dates inside Planner", asyn
   const switcher = page.getByRole("group", { name: "Studio view" });
   if (await switcher.isVisible()) await switcher.getByRole("button", { name: "AI", exact: true }).click();
   const assistant = page.getByRole("region", { name: "Planning assistant" });
+  await openTools(page);
   await assistant.getByLabel("What should TripWeave check or change?").fill("Move our spa visit to Thursday morning");
   await assistant.getByRole("button", { name: "Run planner" }).click();
   await expect(assistant.getByRole("button", { name: "Approve and apply" })).toBeVisible();
@@ -183,25 +185,41 @@ test("can save a blank prompt draft without sending a place lookup", async ({ pa
   expect(requests).toBe(0);
 });
 
-test("previews a walking route only for the selected stop order", async ({ page }) => {
+test("shows the walking route by default, labelled, and lets the traveller hide it", async ({ page }) => {
   await page.request.post("/api/v1/auth/guest");
   const trip = await (await page.request.post("/api/v1/trips/sample/lisbon")).json();
-  await page.goto(`/trips/${trip.id}/studio`);
-  await expect(page.getByRole("heading", { name: "Two days in Lisbon" })).toBeVisible();
-  const switcher = page.getByRole("group", { name: "Studio view" });
-  if (await switcher.isVisible()) await switcher.getByRole("button", { name: "Map", exact: true }).click();
   let requests = 0;
   await page.route("**/api/v1/walking-route", route => {
     requests++;
     const body = route.request().postDataJSON();
-    expect(body.stops).toHaveLength(2);
+    if (requests === 1) expect(body.stops).toHaveLength(2);
     return route.fulfill({json: { coordinates: body.stops, duration_seconds: 600, distance_meters: 900 }});
   });
-  await page.getByText("Walking route preview", { exact: true }).click();
-  expect(requests).toBe(0);
-  await page.getByRole("button", { name: "Preview walking route", exact: true }).click();
-  await expect(page.getByText("10 min estimated · 0.9 km")).toBeVisible();
-  await page.getByLabel("Map day").selectOption({label: "Day 2 · May 11"});
-  await expect(page.getByText("10 min estimated · 0.9 km")).toHaveCount(0);
+  await page.goto(`/trips/${trip.id}/studio`);
+  await expect(page.getByRole("heading", { name: "Two days in Lisbon" })).toBeVisible();
+  const switcher = page.getByRole("group", { name: "Studio view" });
+  if (await switcher.isVisible()) await switcher.getByRole("button", { name: "Map", exact: true }).click();
+  await expect(page.getByText("Walking · 10 min · 0.9 km")).toBeVisible();
   expect(requests).toBe(1);
+  await page.getByRole("button", { name: "Hide route", exact: true }).click();
+  await expect(page.getByText("Straight-line estimate", { exact: true })).toBeVisible();
+  await page.getByLabel("Map day").selectOption({label: "Day 2 · May 11"});
+  await expect(page.getByText("Walking · 10 min · 0.9 km")).toHaveCount(0);
+});
+
+test("Done closes the destination list and the companions choice sets the traveller count", async ({ page }) => {
+  await page.goto("/plan");
+  const where = page.getByLabel("Heading to");
+  await where.fill("Zurich");
+  await page.getByRole("button", { name: /Use “Zurich”/ }).click();
+  await expect(page.getByRole("dialog", { name: "Destinations" })).toBeVisible();
+  await page.getByRole("dialog", { name: "Destinations" }).getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog", { name: "Destinations" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  const travelers = page.getByRole("spinbutton", { name: "Travelers" });
+  for (const [choice, count] of [["Couple", "2"], ["Solo", "1"], ["Family", "3"]]) {
+    await page.getByRole("button", { name: choice, exact: true }).click();
+    await expect(travelers).toHaveValue(count);
+  }
 });

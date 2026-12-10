@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openTools } from "./studio-tools";
 import { randomUUID } from "node:crypto";
 
 test("explores the real Lisbon preview and opens the sample from the homepage", async ({ page }) => {
@@ -223,6 +224,7 @@ test("checks evidence only after consent and labels unavailable sources", async 
   await page.getByRole("button", { name: "Copy sample trip" }).click();
   await expect(page.getByText("Sample trip copied")).toBeVisible();
   await page.getByRole("navigation", { name: "Trip days" }).getByRole("button", { name: /Day 2/ }).click();
+  await openTools(page);
   const assistant = page.getByRole("region", { name: "Planning assistant" });
   const check = assistant.getByRole("button", { name: "Check selected day with sources" });
   await expect(check).toBeDisabled();

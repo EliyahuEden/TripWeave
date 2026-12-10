@@ -900,3 +900,34 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 @media (min-width: 1101px) { .tp-start .tp-pop-prefs { width: min(500px, max(440px, calc(44vw - 60px))); } }
 .tp-start .library-trip-content .library-trip-counts { color: var(--tp-ink-2); font-weight: 560; font-variant-numeric: tabular-nums; }
 .tp-start .library-saved { color: var(--tp-faint); font-weight: 500; }
+
+.tp-more-tools { margin-top: 10px; border-top: 1px solid var(--tp-line, #d7e3ef); }
+.tp-more-tools > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; color: var(--tp-muted, #4a5f78); }
+.tp-more-tools > summary:hover { color: var(--tp-ink, #102843); }
+
+.tp-studio .tp-map-dock .map-stop-card { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.tp-studio .tp-map-dock .map-stop-card small { display: block; color: var(--tp-muted); }
+.map-stop-card .stop-thumb { border-radius: 10px; object-fit: cover; }
+.map-stop-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-inline-start: auto; }
+
+/* Motion: ease-out for things entering, short press feedback, nothing that blocks (ux-motion skill). */
+.map-stop-card { animation: tp-card-in 180ms cubic-bezier(.16, 1, .3, 1) both; }
+@keyframes tp-card-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.tp-more-tools > summary { list-style: none; gap: 8px; }
+.tp-more-tools > summary::-webkit-details-marker { display: none; }
+.tp-more-tools > summary::after { content: ""; width: 7px; height: 7px; margin-inline-start: auto; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform 160ms cubic-bezier(.65, 0, .35, 1); }
+.tp-more-tools[open] > summary::after { transform: rotate(-135deg); }
+.tp-more-tools[open] > .tp-assistant-tools { animation: tp-card-in 200ms cubic-bezier(.16, 1, .3, 1) both; }
+.tp-studio :is(.button, .tp-send, .tp-icon-button):active:not(:disabled) { transform: scale(.97); transition: transform 90ms ease-out; }
+@media (max-width: 720px) {
+  .map-stop-actions :is(.button, a) { min-height: 44px; display: inline-flex; align-items: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-stop-card, .tp-more-tools[open] > .tp-assistant-tools { animation: none; }
+  .tp-more-tools > summary::after, .tp-studio :is(.button, .tp-send, .tp-icon-button):active:not(:disabled) { transition: none; transform: none; }
+  .tp-more-tools[open] > summary::after { transform: rotate(-135deg); }
+}
+
+.tp-studio .tp-map-dock .map-route-label { display: grid; gap: 4px; justify-items: start; }
+.map-route-label strong { display: inline-flex; align-items: center; gap: 6px; }
+.map-route-label small { color: var(--tp-muted); }
