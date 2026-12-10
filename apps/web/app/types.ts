@@ -179,7 +179,11 @@ export async function request<T>(path: string, method = "GET", payload?: object,
     ...(payload ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}),
   });
   if (response.status === 204) return undefined as T;
-  const body = await response.json();
+  // A crashed or unreachable server answers with plain text; show a readable message instead of a JSON parse error.
+  const body = await response.json().catch(() => {
+    throw new ApiError(response.status, response.ok ? "The server sent an unreadable answer. Try again." :
+      response.status >= 500 ? "Something went wrong on our side. Try again in a moment." : "The request could not be completed.");
+  });
   if (!response.ok) {
     const detail = typeof body.detail === "string" ? body.detail :
       body.detail?.map((issue: { msg: string }) => issue.msg.replace(/^Value error, /, "")).join(" ");

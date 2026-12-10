@@ -51,7 +51,7 @@ def test_short_hops_walk_and_long_ones_take_transit():
     legs = day_routes.day_routes(provider, stops, date(2027, 5, 10), LISBON, charged.append, NOW)
     assert [(leg.from_id, leg.to_id, leg.mode, leg.minutes) for leg in legs] == [("a", "b", "walk", 8), ("b", "c", "transit", 22)]
     assert legs[1].lines == ["Metro Blue", "Bus 728"] and legs[0].lines == []
-    assert "travelmode=transit" in legs[1].directions_url
+    assert "travelmode=transit" in legs[1].directions_url  # stops without a planned time: Google's "leave now" link
     assert charged == [day_routes.LEG_COST] * 2
 
 
@@ -307,3 +307,13 @@ def test_route_proposal_previews_and_applies_to_mapped_unscheduled_stops(app, mo
         assert [(row["place"]["name"], row["start_time"]) for row in applied.json()["activities"]] == [
             ("Castle", "09:00:00"), ("Museum", "10:05:00"), ("Tower", "12:05:00"),
         ]
+
+
+def test_directions_links_leave_at_the_planned_time_on_the_trip_date():
+    provider = FakeRoutes({"transit": day_routes.Found(minutes=22, meters=5200, lines=["Metro Blue"])})
+    leaves = datetime(2027, 12, 14, 9, 0, tzinfo=LISBON)
+    stops = [stop("a", 38.7100, -9.1400).model_copy(update={"departs": leaves}), stop("c", 38.7500, -9.1900)]
+    [leg] = day_routes.day_routes(provider, stops, date(2027, 12, 14), LISBON, lambda _: None, NOW)
+    # 2027-12-14 09:00 local, as wall-clock seconds, departing at, by transit.
+    assert leg.directions_url.endswith("/data=!4m6!4m5!2m3!6e0!7e2!8j1828774800!3e3")
+    assert leg.directions_url.startswith("https://www.google.com/maps/dir/38.710000,-9.140000/38.750000,-9.190000/")

@@ -271,7 +271,11 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       for await (const event of readEvents(response)) {
         if (event.type === "user") setMessages(current => [...current, event.message]);
         else if (event.type === "step") setSteps(current => [...current, event.label]);
-        else if (event.type === "itinerary") { changed = true; void refresh().catch(() => {}); }
+        else if (event.type === "itinerary") {
+          changed = true;
+          void refresh().catch(() => {});
+          setSteps(current => [...current, readyLabel(event.changes ?? [])]);
+        }
         else if (event.type === "message") setMessages(current => [...current, event.message]);
         else if (event.type === "error") { failed = true; setProblem(event.message); }
       }
@@ -281,7 +285,6 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     } finally {
       busyRef.current = false;
       setWorking(false);
-      sending.current = false;
       setSteps([]);
       if (changed) void refresh().catch(() => {});
     }
@@ -416,7 +419,17 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
 
 const PACE: Record<string, string> = { relaxed: "relaxed", balanced: "balanced", active: "packed" };
 
-const CHUNK_DAYS = 4;
+// Two days per request: each finishes quickly, and every saved day shows up while the rest are still being planned.
+const CHUNK_DAYS = 2;
+
+/** A progress line for a saved change, e.g. "Day 2 is ready: 7 stops added". */
+function readyLabel(changes: string[]) {
+  const days = [...new Set(changes.flatMap(change => [...change.matchAll(/\bday (\d+)\b/gi)].map(match => Number(match[1]))))].sort((a, b) => a - b);
+  const stops = changes.filter(change => change.startsWith("Added")).length;
+  const what = stops ? `${stops} ${stops === 1 ? "stop" : "stops"} added` : `${changes.length} ${changes.length === 1 ? "change" : "changes"} saved`;
+  if (!days.length) return `Saved: ${what}`;
+  return `${days.length === 1 ? "Day " + days[0] + " is" : "Days " + days.join(", ") + " are"} ready in your itinerary: ${what}`;
+}
 
 /** The requests "Plan with AI" sends, spelled out so the traveller sees exactly what was asked. */
 function planRequests(trip: Trip, days: number) {

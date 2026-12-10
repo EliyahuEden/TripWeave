@@ -74,24 +74,6 @@ test("compares and approves saved visits in a city outside the sample catalog", 
   expect((await (await page.request.get(root)).json()).activities[0].start_time).toBeNull();
 });
 
-test("filters the sample catalog, saves a place, and prefills the trip editor", async ({ page }) => {
-  const trip = await makeTrip(page);
-  await page.goto("/explore");
-  await page.getByLabel("Search places").fill("belem tower");
-  await expect(page.getByRole("heading", { name: "Belém Tower" })).toBeVisible();
-  await page.getByRole("button", { name: "Save place", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Remove from saved" })).toBeVisible();
-  await page.reload();
-  await page.getByRole("button", { name: "Saved only" }).click();
-  await expect(page.getByRole("heading", { name: "Belém Tower" })).toBeVisible();
-  await page.getByRole("link", { name: "Add to trip", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp("/trips/" + trip.id + "/studio"));
-  const form = page.getByRole("dialog", { name: "Add an activity" });
-  await expect(form.getByLabel("Place source")).toHaveValue("lisbon-tower");
-  await form.getByRole("button", { name: "Add activity" }).click();
-  await expect(page.locator(".timeline")).toContainText("Belém Tower");
-});
-
 test("reviews a pasted fixed visit before applying and shows it in full trip mode", async ({ page }) => {
   const trip = await makeTrip(page);
   await page.goto("/trips/" + trip.id + "/studio");
@@ -231,10 +213,7 @@ test("saves a travel day and shows it in the studio and trip mode", async ({ pag
 });
 
 test("opens a shareable sample place detail with provenance", async ({ page }) => {
-  await page.goto("/explore");
-  await page.getByLabel("Search places").fill("belem tower");
-  await page.getByRole("link", { name: "Place details" }).click();
-  await expect(page).toHaveURL(/\/explore\/lisbon-tower$/);
+  await page.goto("/explore/lisbon-tower");
   await expect(page.getByRole("heading", { name: "Belém Tower", exact: true })).toBeVisible();
   await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /OpenStreetMap/ }).first()).toBeVisible();

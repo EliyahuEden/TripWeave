@@ -1,21 +1,18 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowDown, ArrowUpRight } from "lucide-react";
-import { Discovery } from "./discovery";
+import { ArrowUpRight } from "lucide-react";
 import { AtlasPage } from "../atlas-shell";
 import { DestinationPhotoCredit } from "../destination-picture";
 import { localDestinationPhoto } from "../destination-photos";
-import { guideCity, journeyGuides } from "../journey-guides";
-import { SamplePreviewDisclosure } from "../sample-preview";
+import { exploreGuides, guideCity } from "../journey-guides";
 
 export default function ExplorePage() {
   return <AtlasPage active="explore">
     <header className="explore-heading">
-      <div><h1>Explore trips</h1><p>Pick a city and open a three-day itinerary with sights, lunch, and dinner. Copy any trip to make it your own.</p></div>
-      <a href="#explore-places">Browse individual places <ArrowDown size={15} aria-hidden="true" /></a>
+      <div><h1>Explore trips</h1><p>Pick a city to see three days of highlights. Copy a trip and the AI plans each day around them, with places to eat and travel times.</p></div>
     </header>
     <ul className="explore-collection" aria-label="Ready-to-copy itineraries">
-      {journeyGuides.map((guide, index) => {
+      {exploreGuides.map((guide, index) => {
         const city = guideCity(guide);
         const photo = localDestinationPhoto(city.name);
         return <li key={guide.slug}>
@@ -30,11 +27,5 @@ export default function ExplorePage() {
         </li>;
       })}
     </ul>
-    <section id="explore-places" className="explore-places" aria-labelledby="explore-title">
-      <header className="atlas-page-heading"><h2 id="explore-title">Explore places</h2>
-        <p>Save individual places or open the <Link href="/samples/lisbon">interactive Lisbon sample</Link>.</p></header>
-      <Discovery />
-    </section>
-    <SamplePreviewDisclosure />
   </AtlasPage>;
 }

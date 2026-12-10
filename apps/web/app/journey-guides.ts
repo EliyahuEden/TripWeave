@@ -59,6 +59,9 @@ export const journeyGuides: Guide[] = [
   ] },
 ];
 
+/** The nine trips shown on Explore (three rows of three). Bucharest stays in the list above for the planner's duration tip. */
+export const exploreGuides = journeyGuides.filter(guide => guide.slug !== "bucharest");
+
 export function guideCity(guide: Guide) {
   return destinationPresets.find(city => city.slug === guide.slug)!;
 }

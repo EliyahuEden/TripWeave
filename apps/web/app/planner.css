@@ -453,12 +453,12 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .tp-studio .tp-map-pane .map-caption strong { font-size: 13px; }
 .tp-studio .tp-map-pane .map-caption small { font-size: 11.5px; }
 .tp-map-dock {
-  position: absolute; z-index: 5; inset: auto auto 102px 12px; display: grid; gap: 8px; width: clamp(200px, calc(100% - 388px), 360px); max-height: 48%;
+  position: absolute; z-index: 5; inset: auto auto 74px 12px; display: grid; gap: 6px; width: clamp(200px, calc(100% - 388px), 330px); max-height: 42%;
   overflow: auto; scrollbar-width: thin;
 }
 .tp-map-dock:empty { display: none; }
 .tp-studio .tp-map-dock > :is(details, .map-idea-card, .studio-map-message) {
-  margin: 0; padding: 10px 12px; border: 0; border-radius: 10px; background: #fff; box-shadow: var(--tp-float); font-size: 13px;
+  margin: 0; padding: 7px 12px; border: 0; border-radius: 10px; background: #fff; box-shadow: var(--tp-float); font-size: 12.5px;
 }
 .tp-studio .tp-map-dock summary { font-weight: 680; cursor: pointer; }
 .tp-studio .tp-route-credit { display: flex; gap: 4px 10px; flex-wrap: wrap; font-size: 12px; }
@@ -961,6 +961,11 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
   .tp-more-tools[open] > summary::after { transform: rotate(-135deg); }
 }
 
-.tp-studio .tp-map-dock .map-route-label { display: grid; gap: 4px; justify-items: start; }
-.map-route-label strong { display: inline-flex; align-items: center; gap: 6px; }
-.map-route-label small { color: var(--tp-muted); }
+/* One compact line: the route state, its action, and its credit. The explanation is in the tooltip, not on the map. */
+.tp-studio .tp-map-dock .map-route-label {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin: 0; padding: 7px 12px;
+  border-radius: 10px; background: #fff; box-shadow: var(--tp-float); font-size: 12.5px;
+}
+.map-route-label strong { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.map-route-label small { color: var(--tp-muted); font-size: 11.5px; }
+.map-route-label .tp-link-button { min-height: 24px; font-size: 12.5px; }

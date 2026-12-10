@@ -238,6 +238,7 @@
 .guide-header { display: grid; position: relative; isolation: isolate; overflow: hidden; border-radius: 17px; min-height: 340px; background: #102645; color: white; align-items: end; margin-top: 16px; }
 .guide-header img, .guide-header::after { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -2; object-fit: cover; }
 .guide-header::after { content: ""; z-index: -1; background: linear-gradient(90deg, #081d38f6 0%, #0e2347b8 57%, #0d2a4652); }
+.guide-header .guide-ai-note { margin: 10px 0 0; max-width: 42ch; font-size: 14px; color: #e3ecf8; }
 .guide-header > div { padding: clamp(24px, 5vw, 58px); max-width: 850px; }
 .guide-header p { color: #e0ecfa; margin-block: 10px 17px; }
 .guide-days { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin: 22px 0; }

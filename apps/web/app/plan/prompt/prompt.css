@@ -30,6 +30,23 @@
 .prompt-intake textarea::placeholder { color: var(--muted); }
 .prompt-intake label { gap: 7px; }
 .prompt-examples, .prompt-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.prompt-spotted { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: var(--muted); }
+.prompt-spotted > span:first-child { margin-inline-end: 2px; }
+.prompt-spotted-chip { padding: 3px 9px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--ink); font-weight: 600; }
+.prompt-ideas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.prompt-idea {
+  display: flex; align-items: center; gap: 11px; min-width: 0; padding: 7px 12px 7px 7px; text-align: start; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit;
+  transition: border-color .16s ease-out, transform .16s ease-out;
+}
+.prompt-idea img { flex: none; width: 54px; height: 54px; border-radius: 8px; object-fit: cover; }
+.prompt-idea span { display: grid; gap: 2px; min-width: 0; }
+.prompt-idea strong { font-size: 14px; line-height: 1.25; }
+.prompt-idea small { color: var(--muted); font-size: 12.5px; }
+.prompt-idea:hover { border-color: var(--green); }
+.prompt-idea:active { transform: scale(.98); }
+.prompt-idea[aria-pressed="true"] { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
+.prompt-photo > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .prompt-confirm h2 { font: 650 1.9rem/1.1 var(--title); margin: 0; }
 .prompt-confirm .atlas-fields, .prompt-editor fieldset { min-inline-size: 0; }
 .prompt-confirm input[type="date"] { min-inline-size: 0; }
@@ -118,6 +135,9 @@
 @media (max-width: 900px) {
   .prompt-planner { grid-template-columns: minmax(0, 1fr); }
   .prompt-photo { aspect-ratio: 2; min-height: 200px; }
+}
+@media (max-width: 520px) {
+  .prompt-ideas { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 420px) {
   .prompt-confirm .atlas-fields { grid-template-columns: minmax(0, 1fr); }

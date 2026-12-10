@@ -10,7 +10,8 @@ import { DraftPlaces } from "../../draft-places";
 import { DestinationMap } from "../../destination-map";
 import { destinationPresets, type WorldPoint } from "../../destination-presets";
 import { guideCity, journeyGuides } from "../../journey-guides";
-import { PhotoCredit } from "../../public-shell";
+import { DestinationPhotoCredit } from "../../destination-picture";
+import { localDestinationPhoto } from "../../destination-photos";
 import { PlannerShell } from "../../planner-shell";
 import { TripShelf } from "../../trips/trip-library";
 import { blankTripPreferences, TripDateFields, TripPreferenceFields } from "../../trip-preferences";
@@ -44,6 +45,44 @@ const destinations = {
   chengdu: { title: "Chengdu", country: "China", image: "/chengdu.jpg",
     example: "Plan 4 days in Chengdu starting May 12, 2027 for 2 travelers. I want a balanced pace, street food and Chengdu Panda Base." },
 } as const;
+// Example trips shown as cards. Each sets the prompt, and the photo follows the city it names.
+const ideas = [
+  { city: "Tokyo", title: "Tokyo, Kyoto and Osaka", meta: "10 days · trains between cities",
+    prompt: "10 days in Japan: Tokyo, Kyoto and Osaka in April for a couple. Temples, gardens, street food and one day trip to Nara. Early starts." },
+  { city: "Rome", title: "Rome for food lovers", meta: "4 days · balanced pace",
+    prompt: "4 days in Rome in May for 2. Ancient sites in the mornings, long lunches, trattorias in Trastevere at night." },
+  { city: "Lisbon", title: "Slow days in Lisbon", meta: "3 days · relaxed",
+    prompt: destinations.lisbon.example, sample: "lisbon" as City },
+  { city: "Chengdu", title: "Chengdu pandas and street food", meta: "4 days · balanced pace",
+    prompt: destinations.chengdu.example, sample: "chengdu" as City },
+] as const;
+
+const months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+/** What the page can read from the idea right away, before the full brief: shown as plain chips, never guessed. */
+function spotted(text: string) {
+  const lower = text.toLowerCase();
+  const found: string[] = [];
+  const days = lower.match(/(\d{1,2})\s*(?:-\s*)?(?:days?|nights?)/);
+  if (days) found.push(`${days[1]} ${days[0].includes("night") ? "nights" : "days"}`);
+  const month = months.find(name => word(name).test(lower));
+  if (month) found.push(month[0].toUpperCase() + month.slice(1));
+  else { const season = lower.match(/\b(spring|summer|autumn|fall|winter)\b/); if (season) found.push(season[1][0].toUpperCase() + season[1].slice(1)); }
+  const group = lower.match(/\b(solo|couple|family|friends|for (\d{1,2})|(\d{1,2}) (?:people|travell?ers|adults))\b/);
+  if (group) found.push(group[2] || group[3] ? `${group[2] || group[3]} travelers` : group[1][0].toUpperCase() + group[1].slice(1));
+  for (const [stem, label] of [["food", "Food"], ["museum", "Museums"], ["temple", "Temples"], ["beach", "Beaches"], ["hik", "Hiking"],
+    ["garden", "Gardens"], ["nightlife", "Nightlife"], ["shop", "Shopping"], ["art", "Art"], ["wine", "Wine"]] as const)
+    if (new RegExp("\\b" + stem).test(lower)) found.push(label);
+  return found.slice(0, 7);
+}
+
+const word = (value: string) => new RegExp("\\b" + value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b");
+
+/** Cities from the preset list named in the idea, in the order they appear. */
+function namedCities(text: string) {
+  const lower = text.toLowerCase();
+  return destinationPresets.map(city => ({ city, at: lower.search(word(city.name.toLowerCase())) }))
+    .filter(item => item.at >= 0).sort((a, b) => a.at - b.at).map(item => item.city);
+}
 const categories = ["Culture", "Nature", "Food", "Sightseeing"] as const;
 const visualInterests = [
   { value: "Culture", label: "Culture", icon: Landmark }, { value: "Nature", label: "Nature", icon: Trees },
@@ -472,7 +511,13 @@ export function PromptPlanner({ structured = false, initialDestination }: {
 
   const cityPlaces = catalog.filter(place => names.some(name => place.id.startsWith("lisbon-") ?
     /^(?:lisbon|lisboa)(?:, portugal)?$/i.test(name) : /^chengdu(?:, china)?$/i.test(name)));
-  const photoCity = !reviewing || (names.length === 1 && names[0].toLowerCase() === cover.title.toLowerCase());
+  // The photo follows the first city the idea names; before anything is typed it shows the first example trip.
+  const heroCity = namedCities(reviewing ? names.join(" · ") : prompt)[0] ??
+    (!reviewing && !prompt.trim() ? destinationPresets.find(item => item.name === ideas[0].city) : undefined);
+  const heroPhoto = heroCity && localDestinationPhoto(heroCity.name);
+  const otherStops = reviewing ? names.length - 1 : 0;
+  const photoCity = !reviewing || (names.length === 1 && Boolean(heroPhoto));
+  const seen = brief ? [] : spotted(prompt);
   if (structured && brief) {
     const named = route.filter(stop => stop.name.trim());
     const guide = named.length === 1 ? journeyGuides.find(item => {
@@ -610,6 +655,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
             <label className="sr-only" htmlFor="plan-travelers">Travelers</label>
             <input id="plan-travelers" type="number" min={1} max={20} value={brief.travelers ?? ""} onChange={event => update({ travelers: event.target.valueAsNumber || null })} />
             <button type="button" className="tp-icon-button" aria-label="More travelers" disabled={(brief.travelers ?? 1) >= 20} onClick={() => update({ travelers: Math.min(20, (brief.travelers ?? 0) + 1) })}><Plus size={15} aria-hidden="true" /></button>
+          </div>
         </div>
         <fieldset className="tp-choice"><legend>Travel style</legend><div className="tp-chips">
           {visualInterests.map(({ value, label, icon: Icon }) => <label key={value} className="tp-chip"><input type="checkbox" checked={brief.interests.includes(value)}
@@ -737,21 +783,27 @@ export function PromptPlanner({ structured = false, initialDestination }: {
       <header>
         <h1>{structured ? "Plan a trip" : "Plan a trip from a prompt"}</h1>
         {structured ? <Link className="travel-prompt-link" href="/plan/prompt"><Sparkles size={16} aria-hidden="true" /> Start from a prompt</Link> :
-          <p>Describe a trip to one city or several. Confirm the route and places before generating day-by-day drafts.</p>}
+          <p>Say where, when and what you love, in your own words. Check the brief, then {aiPlanning ? "the AI fills every day with real places, meals and travel times." : "get day-by-day drafts."}</p>}
       </header>
       {!structured && <ol className="prompt-steps" aria-label="Trip planning steps">
         <li aria-current={!brief ? "step" : undefined}><Sparkles size={17} aria-hidden="true" /> Describe</li>
         <li aria-current={brief ? "step" : undefined}><CalendarDays size={17} aria-hidden="true" /> Confirm</li>
-        <li><Compass size={17} aria-hidden="true" /> Compare drafts</li>
+        <li><Compass size={17} aria-hidden="true" /> {aiPlanning ? "Plan with AI" : "Compare drafts"}</li>
       </ol>}
       {!brief ? <form className="atlas-form prompt-intake" onSubmit={event => { event.preventDefault(); void interpret(); }}>
         <label>Your trip idea<textarea value={prompt} onChange={event => setPrompt(event.target.value)} required minLength={3}
           maxLength={600} rows={6} placeholder="Four days in Chengdu next spring, with a day for pandas and time to explore the food markets." /></label>
-        <div className="prompt-examples" aria-label="Example prompts">
-          {(["lisbon", "chengdu"] as const).map(item => <button type="button" key={item} className="button secondary"
-            onClick={() => { setPrompt(destinations[item].example); setCity(item); setError(""); }}>
-            <MapPin size={15} aria-hidden="true" /> Try {destinations[item].title}
-          </button>)}
+        {seen.length > 0 && <p className="prompt-spotted" aria-live="polite"><span>Picked up</span>
+          {seen.map(item => <span key={item} className="prompt-spotted-chip">{item}</span>)}</p>}
+        <div className="prompt-ideas" role="group" aria-label="Example trips">
+          {ideas.map(idea => {
+            const photo = localDestinationPhoto(idea.city);
+            return <button type="button" key={idea.title} className="prompt-idea" aria-pressed={prompt === idea.prompt}
+              onClick={() => { setPrompt(idea.prompt); if ("sample" in idea) setCity(idea.sample); setError(""); }}>
+              {photo && <img src={photo.src} alt="" loading="lazy" />}
+              <span><strong>{idea.title}</strong><small>{idea.meta}</small></span>
+            </button>;
+          })}
         </div>
         {canUseModel && <label className="prompt-checkbox">
           <input type="checkbox" checked={modelConsent} onChange={event => setModelConsent(event.target.checked)} />
@@ -867,9 +919,12 @@ export function PromptPlanner({ structured = false, initialDestination }: {
     </div>
     <aside className="prompt-atlas" aria-label="Destination preview">
       {structured && <DestinationMap label="Trip destination map" points={route.flatMap(stop => stop.point ? [stop.point] : [])} />}
-      {!structured && photoCity ? <div className="prompt-photo" key={city}>
-        <Image src={cover.image} alt="" fill sizes="(max-width: 900px) 100vw, 40vw" />
-        <div className="prompt-caption"><MapPin size={19} aria-hidden="true" /><div><strong>{cover.title}</strong><span>{cover.country}</span></div></div>
+      {!structured && photoCity ? <div className="prompt-photo" key={heroCity?.slug ?? "any"}>
+        <img src={heroPhoto?.src ?? "/travel-collection.webp"} alt="" />
+        <div className="prompt-caption"><MapPin size={19} aria-hidden="true" /><div>
+          <strong>{heroCity?.name ?? (prompt.trim() ? "Your trip" : "Anywhere you like")}</strong>
+          <span>{heroCity ? heroCity.country + (otherStops > 0 ? ` · and ${otherStops} more stop${otherStops > 1 ? "s" : ""}` : "") : prompt.trim() ? "Review the brief to set the route" : "Name a city and the photo follows"}</span>
+        </div></div>
       </div> : (!structured || names.length > 0) && <section className="prompt-route-preview" aria-label="Route preview">
         <h2>Your route</h2>
         <ol>{confirmations.map((stop, index) => {
@@ -882,9 +937,10 @@ export function PromptPlanner({ structured = false, initialDestination }: {
         })}</ol>
       </section>}
       {!structured && <div className="prompt-local-note"><Compass size={22} aria-hidden="true" />
-        <p>Drafts use your chosen places and available sample catalogs. Opening hours and travel times stay unknown until evidence is added.</p>
+        <p>{aiPlanning ? "The AI searches live places for your dates, checks opening hours, and says how to get from one stop to the next." :
+          "Drafts use your chosen places and available sample catalogs. Opening hours and travel times stay unknown until evidence is added."}</p>
       </div>}
-      {!structured && photoCity && <p className="library-credits"><PhotoCredit city={city} /></p>}
+      {!structured && photoCity && heroPhoto && <p className="library-credits"><DestinationPhotoCredit photo={heroPhoto} /></p>}
     </aside>
   </div>;
 }

@@ -2,18 +2,14 @@ import { expect, test } from "@playwright/test";
 import { openTools } from "./studio-tools";
 import { randomUUID } from "node:crypto";
 
-test("explores the real Lisbon preview and opens the sample from the homepage", async ({ page }) => {
+test("opens Explore trips from the homepage with only ready-made itineraries", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "The world is yours to explore." })).toBeVisible();
   await page.getByRole("link", { name: "Explore trips", exact: true }).click();
-  await page.locator("#lisbon-preview summary").click();
-  await page.getByRole("group", { name: "Sample days" }).getByRole("button", { name: /Day 2/ }).click();
-  const stop = page.getByRole("list", { name: "Sample activities" }).getByRole("button", { name: /Jardim da Torre/ });
-  await stop.click();
-  await expect(page.getByRole("button", { name: /Show Jardim da Torre/ })).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("link", { name: "Open sample", exact: true }).click();
-  await expect(page).toHaveURL(/\/samples\/lisbon\?day=2027-05-11&stop=/);
-  await expect(page.getByRole("heading", { name: "Two days in Lisbon" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Explore trips", level: 1 })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Ready-to-copy itineraries" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Explore places" })).toHaveCount(0);
+  await expect(page.getByLabel("Search places")).toHaveCount(0);
 });
 
 test("creates a trip from the landing and returns to it from My trips", async ({ page }) => {
@@ -129,7 +125,7 @@ test("generates Lisbon drafts, previews sample places, and applies only after ap
 test("creates a trip from a prompt and reviews its map before approval", async ({ page }) => {
   await page.goto("/plan");
   await page.getByRole("link", { name: "Start from a prompt" }).click();
-  await page.getByRole("button", { name: "Try Chengdu" }).click();
+  await page.getByRole("button", { name: /Chengdu pandas and street food/ }).click();
   await page.getByRole("button", { name: "Review trip brief" }).click();
   await expect(page.getByRole("heading", { name: "Confirm your trip brief" })).toBeFocused();
   await expect(page.getByRole("button", { name: /^Remove Chengdu, .*China/ })).toBeVisible();
@@ -177,7 +173,7 @@ test("offers a guide-based duration and keeps preference actions in reach", asyn
 
 test("confirms flexible planning dates and approves one suggested visit", async ({ page }) => {
   await page.goto("/plan/prompt");
-  await page.getByRole("button", { name: "Try Lisbon" }).click();
+  await page.getByRole("button", { name: /Slow days in Lisbon/ }).click();
   await page.getByRole("button", { name: "Review trip brief" }).click();
   await page.getByRole("button", { name: "Flexible month" }).click();
   await page.getByLabel("Travel month").fill("2027-06");

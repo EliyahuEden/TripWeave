@@ -59,7 +59,7 @@ test("reviews all atlas screens using a private sample journey", async ({ page, 
   await expect(page.locator(".library-list")).toHaveAttribute("data-layout", "list");
   await visit("/plan", ".tp-plan-card", "04-create");
   await visit("/plan/prompt", ".prompt-intake textarea", "05-prompt-intake");
-  await page.getByRole("button", { name: "Try Chengdu" }).click();
+  await page.getByRole("button", { name: /Chengdu pandas and street food/ }).click();
   await page.getByRole("button", { name: "Review trip brief" }).click();
   await expect(page.getByRole("heading", { name: "Confirm your trip brief" })).toBeVisible();
   await capture(page, width, "05-prompt-confirm");
@@ -112,9 +112,7 @@ test("reviews all atlas screens using a private sample journey", async ({ page, 
       return box.x >= bounds.x && box.x + box.width <= bounds.x + bounds.width;
     }).toBeTruthy();
   }
-  await visit("/explore", ".discovery-list");
-  await page.getByRole("combobox", { name: /^Destination/ }).selectOption("lisbon");
-  await capture(page, width, "08-discovery");
+  await visit("/explore", ".explore-collection", "08-explore");
   await visit("/explore/lisbon-tower", ".place-facts", "09-place");
   await visit(root + "/planning", "#planning-prompt");
   await page.getByLabel("What should TripWeave check or change?").fill("Fix overlaps for this day");

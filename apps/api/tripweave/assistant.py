@@ -28,7 +28,7 @@ from .models import Activity, AssistantMessage, Place, Trip, TripMember
 from .provider_http import ProviderUnavailable, base_url, post_json
 
 CALL_COST = "TRIPWEAVE_ASSISTANT_CALL_MAX_MICROS"
-MAX_ROUNDS = 10
+MAX_ROUNDS = 14  # one search round and one save round per day, plus reading and replying
 TURN_SECONDS = 150.0
 CALL_SECONDS = 60.0
 HISTORY = 12
@@ -40,6 +40,8 @@ How to work:
 - Call get_itinerary first in every turn so you know the dates, destinations, preferences and current stops.
 - Use search_places to find real places. Only recommend or add places returned by search_places (by their ref). Never invent a place, rating, price or opening time.
 - When asked to plan, build or fill days, plan every requested day completely:
+  * Work one day at a time: search for that day, then call update_itinerary for that day alone, then move on to the next
+    day. The traveller watches the itinerary and sees each finished day as soon as you save it.
   * First search for what the destination is known for: its top sights, and its signature local experiences (iconic foods and
     the places famous for them, markets, sunset viewpoints, evening entertainment). A plan that skips a famous highlight in an
     area the day already visits is a weak plan. Run several searches in one round when you can.

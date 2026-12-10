@@ -4,12 +4,12 @@ import { ArrowLeft, MapPin, Utensils } from "lucide-react";
 import { AtlasPage } from "../../../atlas-shell";
 import { DestinationPhotoCredit } from "../../../destination-picture";
 import { localDestinationPhoto } from "../../../destination-photos";
-import { guideCity, guideSource, journeyGuides } from "../../../journey-guides";
+import { exploreGuides, guideCity, guideSource } from "../../../journey-guides";
 import { CopyGuide } from "./copy-guide";
 
 export default async function GuidePage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const guide = journeyGuides.find(item => item.slug === slug);
+  const guide = exploreGuides.find(item => item.slug === slug);
   if (!guide) notFound();
   const city = guideCity(guide);
   const photo = localDestinationPhoto(city.name);

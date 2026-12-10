@@ -76,7 +76,7 @@ test("keeps the homepage to the globe and offers landmarks on every continent", 
 
 test("opens a complete Explore itinerary and copies it into Planner", async ({ page }) => {
   await page.goto("/explore");
-  await expect(page.getByRole("list", { name: "Ready-to-copy itineraries" }).getByRole("link", { name: /3 days/ })).toHaveCount(10);
+  await expect(page.getByRole("list", { name: "Ready-to-copy itineraries" }).getByRole("link", { name: /3 days/ })).toHaveCount(9);
   await expect(page.getByRole("link", { name: /Rome.*3 days/i })).toBeVisible();
   await page.getByRole("link", { name: /Rome.*3 days/i }).click();
   await expect(page.getByRole("heading", { name: /Day 3/ })).toBeVisible();

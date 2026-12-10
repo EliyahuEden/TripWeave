@@ -10,7 +10,18 @@ export type MapPoint = [number, number];
 export type MapDayRoute = {
   color?: string; points: (MapPoint | null)[]; geometry?: MapPoint[];
   walkingMinutes?: number[]; dayLabel?: string;
+  /** How each leg (points[i] to points[i + 1]) is travelled, from Google Maps times. Drawn as a styled straight line, never Google's path. */
+  legs?: ({ mode: "walk" | "transit" | "drive"; text: string } | null)[];
 };
+
+/** Line styles per leg kind, so walking, public transport and driving read apart at a glance (dots, thick solid, grey). */
+const LINE_KINDS = {
+  route: { width: 4 },
+  line: { width: 3, dash: [1.2, 1.6] },
+  walk: { width: 4, dash: [0, 1.8] },
+  transit: { width: 5.5 },
+  drive: { width: 3.5, color: "#5b6576" },
+} as const;
 
 /** Keeps fitted stops clear of the floating chips at the top and the caption and attribution at the bottom. */
 function fitOptions(box: HTMLElement): FitBoundsOptions {
@@ -130,23 +141,24 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
     if (!ready || !instance || !module) return;
     const days = JSON.parse(routeKey) as MapDayRoute[];
     const data = { type: "FeatureCollection" as const, features: days.flatMap(day => {
-      const segments = day.geometry ? [day.geometry] : day.points.slice(1).flatMap((to, index) => {
+      const color = day.color ?? "#245fd8";
+      if (day.geometry) return [{ type: "Feature" as const, geometry: { type: "LineString" as const, coordinates: day.geometry },
+        properties: { color, kind: "route" } }];
+      return day.points.slice(1).flatMap((to, index) => {
         const from = day.points[index];
-        return from && to ? [[from, to]] : [];
+        return from && to ? [{ type: "Feature" as const, geometry: { type: "LineString" as const, coordinates: [from, to] },
+          properties: { color, kind: day.legs?.[index]?.mode ?? "line" } }] : [];
       });
-      return segments.map(coordinates => ({ type: "Feature" as const,
-        geometry: { type: "LineString" as const, coordinates },
-        properties: { color: day.color ?? "#245fd8", routed: Boolean(day.geometry) } }));
     }) };
     const source = instance.getSource<GeoJSONSource>("tripweave-routes");
     if (source) source.setData(data);
     else if (data.features.length) {
       instance.addSource("tripweave-routes", { type: "geojson", data });
-      for (const routed of [false, true]) {
-        instance.addLayer({ id: routed ? "tripweave-walk" : "tripweave-path", type: "line", source: "tripweave-routes",
-          filter: ["==", ["get", "routed"], routed], layout: { "line-cap": "round", "line-join": "round" },
-          paint: { "line-color": ["get", "color"], "line-opacity": 0.85, "line-width": routed ? 4 : 3,
-            ...(routed ? {} : { "line-dasharray": [1.2, 1.6] }) } });
+      for (const [kind, style] of Object.entries(LINE_KINDS)) {
+        instance.addLayer({ id: "tripweave-" + kind, type: "line", source: "tripweave-routes",
+          filter: ["==", ["get", "kind"], kind], layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-color": "color" in style ? style.color : ["get", "color"], "line-opacity": 0.9, "line-width": style.width,
+            ...("dash" in style ? { "line-dasharray": [...style.dash] } : {}) } });
       }
     }
     const addLabel = (text: string, title: string, point: MapPoint, color?: string) => {
@@ -169,6 +181,8 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
         if (!from || !to) return [];
         const center: MapPoint = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
         const minutes = day.walkingMinutes?.[index];
+        const leg = day.legs?.[index];
+        if (leg && !day.geometry) return [addLabel(leg.text, "Travel time from Google Maps", center, leg.mode === "drive" ? "#5b6576" : day.color)];
         if (day.geometry) return minutes == null ? [] : [addLabel(`~${minutes} min walk`, "Walking estimate by OSRM / FOSSGIS", center, day.color)];
         if (!legLabels) return [];
         const estimate = walkEstimate({ latitude: from[1], longitude: from[0] }, { latitude: to[1], longitude: to[0] });

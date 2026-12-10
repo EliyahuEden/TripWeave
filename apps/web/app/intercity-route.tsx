@@ -198,7 +198,6 @@ export function IntercityRoute({ trip, onTrip }: { trip: Trip; onTrip: (value: T
       setStatus(cause.message + " Showing your saved estimates.");
     }
   }
-  }
 
   return <section className="atlas-panel intercity-panel" aria-labelledby="intercity-heading">
     <div className="atlas-panel-heading">

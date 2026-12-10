@@ -220,3 +220,12 @@ test("shows a daily limit notice alongside fallback travel estimates", async ({ 
   await expect(page.locator(".tp-leg")).toContainText("estimate");
   await expect(note).toHaveCount(0);
 });
+
+test("copies an Explore trip and lets the AI plan it around the guide's highlights", async ({ page }) => {
+  await page.goto("/explore/trips/rome");
+  await page.getByRole("button", { name: "Copy to My Trips" }).click();
+  await expect(page).toHaveURL(/\/trips\/[^/]+\/studio/);
+  const log = page.getByRole("log", { name: "Conversation" });
+  await expect(log).toContainText("Build each day around this outline and keep its highlights: Day 1, Ancient Rome: Colosseum and Roman Forum.");
+  await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toContainText("3 changes", { timeout: 20_000 });
+});

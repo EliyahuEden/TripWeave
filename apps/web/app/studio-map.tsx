@@ -31,6 +31,13 @@ function routeStops(activities: Activity[]) {
   return { points, key: JSON.stringify([ordered.map(item => item.id), points]) };
 }
 
+/** A short on-map label for a Google Maps leg: "Walk 8 min", "Metro 1 · 23 min", "Drive 14 min". */
+function legText(leg: RouteLeg) {
+  const time = durationLabel(leg.minutes);
+  if (leg.mode === "transit") return (leg.lines.length ? leg.lines.slice(0, 2).join(", ") : "Transit") + " · " + time;
+  return (leg.mode === "walk" ? "Walk " : "Drive ") + time;
+}
+
 function matches(activity: Activity, filter: Filter, savedNames: Set<string>) {
   switch (filter) {
     case "All stops": return true;
@@ -61,7 +68,7 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   onAsk?: (activity: Activity) => void;
 }) {
   const [requested, setRequested] = useState<Filter>("All stops");
-  const [walks, setWalks] = useState<Record<string, { key: string; route?: WalkingRoute; error?: string }>>({});
+  const [walks, setWalks] = useState<Record<string, { key: string; route?: WalkingRoute; error?: string; hidden?: boolean }>>({});
   const [routing, setRouting] = useState(false);
   const byDay = new Map<string, Activity[]>();
   for (const activity of activities) {
@@ -73,7 +80,31 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   const orderedPoints = points.filter(point => point !== null);
   const readyForRoute = allowRouting && !overview && activities.length >= 2 && activities.length <= 12 && orderedPoints.length === activities.length;
   const activeWalk = readyForRoute && walks[day]?.key === routeKey ? walks[day] : undefined;
-  const activeRoute = activeWalk?.route;
+  const activeRoute = activeWalk?.hidden ? undefined : activeWalk?.route;
+  // A day whose legs are all short walks gets its street route on its own; longer days keep straight lines.
+  const ordered = [...(byDay.get(day) ?? [])].sort((a, b) => a.position - b.position);
+  const walkable = readyForRoute && ordered.every((stop, index) => {
+    const leg = index ? walkEstimate(ordered[index - 1].place, stop.place) : null;
+    return !leg || leg.meters <= MAX_AUTO_WALK_METERS;
+  });
+  async function loadWalk() {
+    setRouting(true);
+    setWalks(current => ({ ...current, [day]: { key: routeKey } }));
+    try {
+      const route = await request<WalkingRoute>("/walking-route", "POST", { stops: orderedPoints });
+      setWalks(current => ({ ...current, [day]: { key: routeKey, route } }));
+    } catch (cause) {
+      const error = cause instanceof Error ? cause.message : "Could not load a walking route.";
+      setWalks(current => ({ ...current, [day]: { key: routeKey, error } }));
+    }
+    finally { setRouting(false); }
+  }
+  useEffect(() => {
+    if (!walkable || routing || walks[day]?.key === routeKey) return;
+    void loadWalk();
+    // orderedPoints is part of routeKey
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walkable, day, routeKey]);
   const savedNames = new Set(catalog.filter(place => saved.includes(place.id)).map(place => place.name));
   const ideaId = suggestion && "preview-" + suggestion.id;
   const isIdea = selected === ideaId;
@@ -84,13 +115,19 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   const routes: MapDayRoute[] = filter === "All stops" ? [...byDay].flatMap(([date, stops]) => {
     const { points, key } = routeStops(stops);
     if (!points.some((point, index) => point && points[index + 1])) return [];
-    const walk = walks[date]?.key === key ? walks[date].route : undefined;
-    return [{ color: dayColors?.[date], points, geometry: walk?.coordinates,
+    const walk = walks[date]?.key === key && !walks[date].hidden ? walks[date].route : undefined;
+    const ordered = [...stops].sort((a, b) => a.position - b.position);
+    const modes = date === day && !overview ? ordered.slice(1).map((to, index) => {
+      const routed = legs.find(leg => leg.from.id === ordered[index].id && leg.to.id === to.id)?.routed;
+      return routed ? { mode: routed.mode, text: legText(routed) } : null;
+    }) : undefined;
+    return [{ color: dayColors?.[date], points, geometry: walk?.coordinates, legs: modes?.some(Boolean) ? modes : undefined,
       walkingMinutes: walk?.legs?.map(leg => Math.ceil(leg.duration_seconds / 60)),
       dayLabel: overview ? dateLabel(date, { month: "short", day: "numeric" }) : undefined }];
   }) : [];
   const hasWalkingRoute = routes.some(route => route.geometry);
-  const routeCaption = hasWalkingRoute ? routes.every(route => route.geometry) ? "Walking routes are estimates" :
+  const hasModes = routes.some(route => route.legs && !route.geometry);
+  const routeCaption = hasModes ? "Dots: walk · Solid: public transport · Grey: drive" : hasWalkingRoute ? routes.every(route => route.geometry) ? "Walking routes are estimates" :
     "Solid lines show walking routes. Dashed lines show stop order." : routes.length ? "Dashed lines show stop order" : undefined;
   const visible = activities.filter(item => matches(item, filter, savedNames));
   const previewIds: string[] = [];
@@ -134,27 +171,20 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
       onSelect={onSelect} routes={routes} routeCaption={routeCaption}
       routedLegs={!overview && legs.length > 0 && legs.every(leg => leg.routed)} />
     <div className="tp-map-dock">
-    {readyForRoute && <details className="studio-map-legs" open={activeRoute ? true : undefined}>
-      <summary>Walking route preview</summary>
-      <p>Preview sends the day’s mapped stop coordinates to the OpenStreetMap routing service. The result is an estimate for this stop order.</p>
-      {activeWalk?.error && <p role="alert" className="message error">{activeWalk.error}</p>}
+    {readyForRoute && <div className="map-route-label" role="status">
       {activeRoute ? <>
-        <p>{Math.ceil(activeRoute.duration_seconds / 60)} min estimated · {(activeRoute.distance_meters / 1000).toFixed(1)} km</p>
-        <p><a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noreferrer">Routing by OSRM / FOSSGIS</a> · <a href={`https://www.openstreetmap.org/edit?lat=${orderedPoints[0][1]}&lon=${orderedPoints[0][0]}&zoom=16`} target="_blank" rel="noreferrer">Fix the map</a></p>
-        <button className="button quiet" type="button" onClick={() => setWalks(current => ({ ...current, [day]: { key: routeKey } }))}>Clear route</button>
-      </> : <button className="button secondary" type="button" disabled={routing} onClick={async () => {
-        setRouting(true);
-        setWalks(current => ({ ...current, [day]: { key: routeKey } }));
-        try {
-          const route = await request<WalkingRoute>("/walking-route", "POST", { stops: orderedPoints });
-          setWalks(current => ({ ...current, [day]: { key: routeKey, route } }));
-        } catch (cause) {
-          const error = cause instanceof Error ? cause.message : "Could not load a walking route.";
-          setWalks(current => ({ ...current, [day]: { key: routeKey, error } }));
-        }
-        finally { setRouting(false); }
-      }}>{routing ? "Finding a route…" : "Preview walking route"}</button>}
-    </details>}
+        <strong title="Follows streets for this stop order"><Footprints size={15} aria-hidden="true" /> Walking · {durationLabel(Math.ceil(activeRoute.duration_seconds / 60))} · {(activeRoute.distance_meters / 1000).toFixed(1)} km</strong>
+        <button className="tp-link-button" type="button" onClick={() => setWalks(current => ({ ...current, [day]: { ...current[day], key: routeKey, hidden: true } }))}>Hide route</button>
+        <small><a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noreferrer">OSRM / FOSSGIS</a> · <a href={`https://www.openstreetmap.org/edit?lat=${orderedPoints[0][1]}&lon=${orderedPoints[0][0]}&zoom=16`} target="_blank" rel="noreferrer">Fix the map</a></small>
+      </> : routing ? <small>Finding the walking route…</small> : <>
+        <strong title="Dashed lines join the stops in order">Straight-line estimate</strong>
+        <small>{activeWalk?.error ? "Street route unavailable" : !walkable ? "Too far to walk" : "Route hidden"}</small>
+        {activeWalk?.hidden && activeWalk.route ? <button className="tp-link-button" type="button"
+          onClick={() => setWalks(current => ({ ...current, [day]: { ...current[day], key: routeKey, hidden: false } }))}>Show walking route</button> :
+          (activeWalk?.error || !walkable) && <button className="tp-link-button" type="button" onClick={() => void loadWalk()}>
+            {activeWalk?.error ? "Try again" : "Show walking route"}</button>}
+      </>}
+    </div>}
     {overview && hasWalkingRoute && <p className="studio-map-message tp-route-credit">
       <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noreferrer">Routing by OSRM / FOSSGIS</a>
       {routes.flatMap(route => {

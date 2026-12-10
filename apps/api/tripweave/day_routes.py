@@ -6,6 +6,7 @@ priced at the same weekday and local time in the coming week and marked `typical
 Results are read-only, kept in memory for a few minutes, and charged per leg actually requested.
 """
 
+import calendar
 import math
 import os
 from collections import OrderedDict, defaultdict
@@ -232,10 +233,23 @@ def departure(day: date, leaves: time, zone: ZoneInfo, now: datetime) -> tuple[d
     return datetime.combine(local_now.date() + timedelta(days=ahead), leaves, zone), True
 
 
-def directions_url(a: Stop, b: Stop, mode: Mode) -> str:
-    travel = {"walk": "walking", "transit": "transit", "drive": "driving"}[mode]
-    return ("https://www.google.com/maps/dir/?api=1"
-            f"&origin={a.latitude:.6f},{a.longitude:.6f}&destination={b.latitude:.6f},{b.longitude:.6f}&travelmode={travel}")
+def directions_url(a: Stop, b: Stop, mode: Mode, leaves_at: datetime | None = None) -> str:
+    """A Google Maps directions link. With `leaves_at` (local wall-clock time on the trip date) Google plans for that
+    date and time instead of "leave now"; the documented api=1 link has no time, so that case uses the path form."""
+    if leaves_at is None:
+        travel = {"walk": "walking", "transit": "transit", "drive": "driving"}[mode]
+        return ("https://www.google.com/maps/dir/?api=1"
+                f"&origin={a.latitude:.6f},{a.longitude:.6f}&destination={b.latitude:.6f},{b.longitude:.6f}&travelmode={travel}")
+    # !6e0 = depart at, !8j = local time as seconds (Google reads it as wall-clock), !3e = mode (0 drive, 2 walk, 3 transit).
+    seconds = calendar.timegm(leaves_at.replace(tzinfo=None).timetuple())
+    code = {"drive": 0, "walk": 2, "transit": 3}[mode]
+    return (f"https://www.google.com/maps/dir/{a.latitude:.6f},{a.longitude:.6f}/{b.latitude:.6f},{b.longitude:.6f}"
+            f"/data=!4m6!4m5!2m3!6e0!7e2!8j{seconds}!3e{code}")
+
+
+def _leaves_at(a: Stop, day: date, leaves: time) -> datetime | None:
+    """When the traveller leaves stop `a` on the trip date; None when the stop has no planned time."""
+    return datetime.combine(day, leaves) if a.departs else None
 
 
 def day_routes(provider: RoutesProvider, stops: list[Stop], day: date, zone: ZoneInfo, charge,
@@ -266,7 +280,7 @@ def day_routes(provider: RoutesProvider, stops: list[Stop], day: date, zone: Zon
                 mode = "walk" if mode == "transit" and not found.lines else mode
                 legs.append(RouteLeg(from_id=a.id, to_id=b.id, mode=mode, minutes=found.minutes, meters=found.meters,
                                      lines=found.lines if mode == "transit" else [], typical=typical and mode == "transit",
-                                     directions_url=directions_url(a, b, mode)))
+                                     directions_url=directions_url(a, b, mode, _leaves_at(a, day, leaves))))
                 if not compare_modes:
                     break
     return legs
@@ -378,7 +392,7 @@ def leg_options(provider: RoutesProvider, a: Stop, b: Stop, day: date, zone: Zon
             continue  # a transit answer with no line is a walk Google found faster
         options.append(RouteLeg(from_id=a.id, to_id=b.id, mode=mode, minutes=found.minutes, meters=found.meters,
                                 lines=found.lines if mode == "transit" else [], typical=typical and mode == "transit",
-                                directions_url=directions_url(a, b, mode)))
+                                directions_url=directions_url(a, b, mode, _leaves_at(a, day, leaves))))
     return options
 
 
