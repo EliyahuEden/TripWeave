@@ -68,13 +68,19 @@ def script(request: str, round_number: int):
                  tool("update_itinerary", {"operations": [op("add", 1, "P1", "18:00"), op("add", 1, "P2", "19:35")],
                                            "check_step_free": True}, 2),
                  answer("Here’s your evening plan.")]
+    elif "is still empty" in text:
+        # The follow-up "Plan with AI" sends for a day a planning request left empty.
+        day = int(text.split("plan day ")[1].split()[0])
+        steps = [tool("search_places", {"query": "seafood", "kind": "restaurant", "destination": None}, 1),
+                 tool("update_itinerary", {"operations": [op("add", day, "P4", "12:30")]}, 2),
+                 answer(f"Day {day} is planned now.")]
     elif text.startswith("plan days ") and not text.startswith("plan days 1 to"):
         # "Plan with AI" sends a long trip two days at a time; the scripted plan lives in the first request.
         steps = [answer("Those days are planned too.")]
     elif text.startswith("plan every day") or text.startswith("plan days 1 to"):
         steps = [tool("search_places", {"query": "top sights", "kind": "attraction", "destination": None}, 1),
-                 tool("update_itinerary", {"operations": [op("add", 1, "P1", "10:00"), op("add", 1, "P2", "14:00"),
-                                                          op("add", 2, "P3", "10:00")]}, 2),
+                 tool("update_itinerary", {"operations": [op("add", 1, "P1", "10:00"), op("add", 1, "P2", "14:00")]}, 2),
+                 tool("update_itinerary", {"operations": [op("add", 2, "P3", "10:00")]}, 3),
                  answer("Your days are planned.", sections=[
                      day_section(1, "Castle and tram museum", [
                          ("morning", "Start at the viewpoint.", ["P1"]),

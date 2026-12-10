@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openTools } from "./studio-tools";
+import { openTools, showView } from "./studio-tools";
 
 test("plans six flexible Bucharest days and confirms dates inside Planner", async ({ page }) => {
   await page.goto("/plan/prompt");
@@ -16,18 +16,17 @@ test("plans six flexible Bucharest days and confirms dates inside Planner", asyn
   await page.getByRole("button", { name: "Plan with AI" }).click();
   await expect(page.getByRole("heading", { name: "Bucharest trip", exact: true })).toBeVisible();
   const root = new URL(page.url()).pathname.replace(/\/studio$/, "");
-  const draftView = page.getByRole("group", { name: "Studio view" });
   const savedStops = async () => (await (await page.request.get("/api/v1" + root + "/draft")).json()).stops;
   await expect(page.getByText("Suggestions ready")).toBeVisible();
   await expect(page.getByRole("button", { name: "Add proposed visits" })).toBeVisible();
   expect(await savedStops()).toHaveLength(0);
   await page.getByRole("button", { name: "Map Cișmigiu Gardens" }).click();
   await expect(page.getByRole("button", { name: "Preview Cișmigiu Gardens suggestion" })).toHaveAttribute("aria-pressed", "true");
-  if (await draftView.isVisible()) await draftView.getByRole("button", { name: "AI", exact: true }).click();
+  await showView(page, "AI");
   await page.getByRole("button", { name: "Dismiss Carol Park" }).click();
   await page.getByRole("button", { name: "Add Cișmigiu Gardens" }).click();
   await expect.poll(async () => (await savedStops()).length).toBe(1);
-  if (await draftView.isVisible()) await draftView.getByRole("button", { name: "List", exact: true }).click();
+  await showView(page, "List");
   await page.getByRole("button", { name: "Add a stop" }).click();
   const add = page.getByRole("dialog", { name: "Add a draft stop" });
   await add.getByLabel("Stop name").fill("Therme Spa");
@@ -38,8 +37,8 @@ test("plans six flexible Bucharest days and confirms dates inside Planner", asyn
   await expect(therme).toHaveCount(0);
   await page.getByRole("button", { name: "Redo", exact: true }).click();
   await expect(therme).toBeVisible();
-  expect(await savedStops()).toHaveLength(2);
-  if (await draftView.isVisible()) await draftView.getByRole("button", { name: "Map", exact: true }).click();
+  await expect.poll(async () => (await savedStops()).length).toBe(2);  // the redo saves after the card reappears
+  await showView(page, "Map");
   await expect(page.getByRole("button", { name: /Show Cișmigiu Gardens/ })).toBeVisible();
   await page.getByRole("button", { name: "Share draft" }).click();
   const share = page.getByRole("dialog", { name: "Share draft" });
@@ -57,8 +56,7 @@ test("plans six flexible Bucharest days and confirms dates inside Planner", asyn
   await calendar.getByRole("button", { name: "Confirm dates" }).click();
   await expect(page.getByRole("button", { name: /^Therme Spa/ }).first()).toBeVisible();
 
-  const switcher = page.getByRole("group", { name: "Studio view" });
-  if (await switcher.isVisible()) await switcher.getByRole("button", { name: "AI", exact: true }).click();
+  await showView(page, "AI");
   const assistant = page.getByRole("region", { name: "Planning assistant" });
   await openTools(page);
   await assistant.getByLabel("What should TripWeave check or change?").fill("Move our spa visit to Thursday morning");
@@ -71,7 +69,7 @@ test("plans six flexible Bucharest days and confirms dates inside Planner", asyn
   await page.route("**/api/v1/trip-briefs/place-references", route => route.fulfill({json: { anchor: "Bucharest", places: [
     { name: "Caru cu Bere", latitude: 44.432, longitude: 26.098, category: "Other", article_id: 123456 },
   ] }}));
-  if (await switcher.isVisible()) await switcher.getByRole("button", { name: "List", exact: true }).click();
+  await showView(page, "List");
   await page.getByRole("group", { name: "Itinerary panel" }).getByRole("button", { name: "Ideas", exact: true }).click();
   await page.getByText("Find nearby places", { exact: true }).click();
   await page.getByLabel("Place type").selectOption("Food");
@@ -80,7 +78,7 @@ test("plans six flexible Bucharest days and confirms dates inside Planner", asyn
   await expect(page.getByRole("button", { name: "Preview Caru cu Bere suggestion" })).toBeVisible();
   await page.getByRole("button", { name: "Add Caru cu Bere to day" }).click();
   await expect.poll(async () => (await (await page.request.get("/api/v1" + root)).json()).activities.some((row: {place: {name: string}}) => row.place.name === "Caru cu Bere")).toBeTruthy();
-  if (await switcher.isVisible()) await switcher.getByRole("button", { name: "List", exact: true }).click();
+  await showView(page, "List");
   await page.getByRole("button", { name: "Undo edit", exact: true }).click();
   await expect.poll(async () => (await (await page.request.get("/api/v1" + root)).json()).activities.some((row: {place: {name: string}}) => row.place.name === "Caru cu Bere")).toBeFalsy();
   await page.getByRole("button", { name: "Redo edit", exact: true }).click();

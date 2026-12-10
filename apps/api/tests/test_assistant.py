@@ -14,6 +14,13 @@ from tripweave.provider_http import ProviderUnavailable
 from test_place_search import FakeProvider, RAW
 
 
+class TwoPlaces(FakeProvider):
+    def search(self, *args):
+        return [place_search.parse_place(RAW, args[1]),
+                place_search.parse_place(RAW | {"id": "second", "displayName": {"text": "Cervejaria Ramiro"},
+                                                "location": {"latitude": 38.721, "longitude": -9.135}}, args[1])]
+
+
 def call(name, args, call_id=None):
     return {"type": "function_call", "name": name, "arguments": json.dumps(args), "call_id": call_id or f"c-{name}"}
 
@@ -360,14 +367,14 @@ def test_capabilities_tell_the_plan_page_whether_ai_planning_is_on(app, monkeypa
 
 def test_trip_list_counts_places_and_reports_when_it_changed(app, monkeypatch):
     use(monkeypatch, FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
-                               [call("update_itinerary", {"operations": [add("P1"), add("P1", day=2)]})], [reply()]), FakeProvider())
+                               [call("update_itinerary", {"operations": [add("P1")]})], [reply()]), FakeProvider())
     with TestClient(app) as client:
         trip = start_trip(client)
         [card] = client.get("/api/v1/trips").json()
         assert card["place_count"] == 0 and card["updated_at"]
-        ask(client, trip["id"], "Seafood twice")
+        ask(client, trip["id"], "Seafood")
         [card] = client.get("/api/v1/trips").json()
-        assert card["place_count"] == 2 and card["updated_at"].endswith("+00:00")
+        assert card["place_count"] == 1 and card["updated_at"].endswith("+00:00")
 
 
 def test_unknown_tools_and_broken_arguments_are_answered_not_fatal(app, monkeypatch):
@@ -446,25 +453,25 @@ def test_undo_is_refused_once_the_trip_changed_again(app, monkeypatch):
 
 def test_long_free_stretches_are_reported_back_to_the_model(app, monkeypatch):
     model = FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
-                      [call("update_itinerary", {"operations": [add("P1", start="10:00"), add("P1", day=2, start="10:00")]})],
+                      [call("update_itinerary", {"operations": [add("P1", start="10:00")]})],
                       [reply()])
     use(monkeypatch, model, FakeProvider())
     with TestClient(app) as client:
         trip = start_trip(client)
         ask(client, trip["id"], "Plan lunch")
         [_, result] = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"]
-        assert result["applied"] and "free_time_over_an_hour" not in result  # one timed stop a day, both before 10:30, leaves no gap
+        assert result["applied"] and "free_time_over_an_hour" not in result  # one timed stop before 10:30 leaves no gap
 
-    model = FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
-                      [call("update_itinerary", {"operations": [add("P1", start="10:00"), add("P1", start="14:00")]})],
+    model = FakeModel([call("search_places", {"query": "seafood halls", "kind": "restaurant", "destination": None})],
+                      [call("update_itinerary", {"operations": [add("P1", start="10:00"), add("P2", start="14:00")]})],
                       [reply()])
-    use(monkeypatch, model, FakeProvider())
+    use(monkeypatch, model, TwoPlaces())
     with TestClient(app) as client:
         trip = start_trip(client)
         ask(client, trip["id"], "Plan day 1")
         [_, result] = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"]
         [gap] = result["free_time_over_an_hour"]
-        assert gap == "Day 1 (Monday): 2 h 45 min free between Time Out Market and Time Out Market"
+        assert gap == "Day 1 (Monday): 2 h 45 min free between Time Out Market and Cervejaria Ramiro"
         assert "free time" in result["note"]
 
 
@@ -477,10 +484,13 @@ def test_ai_plan_reorders_and_reports_long_travel_then_undoes_the_whole_plan(app
                 "location": {"latitude": lat, "longitude": -9.14},
             }) for index, (name, lat) in enumerate((("Tower", 38.74), ("Museum", 38.711), ("Garden", 38.75)))]
 
+    asked = []
+
     class Routes:
         name = day_routes.SOURCE
 
         def matrix(self, origins, destinations, mode, departs, timeout):
+            asked.append(len(origins) * len(destinations))
             return {(i, j): 7 if mode == "walk" else 32
                     for i in range(len(origins)) for j in range(len(destinations))}
 
@@ -499,11 +509,13 @@ def test_ai_plan_reorders_and_reports_long_travel_then_undoes_the_whole_plan(app
             "place": {"name": "Castle", "category": "Sightseeing", "latitude": 38.71, "longitude": -9.14}}).json()
 
         message = ask(client, trip["id"], "Plan day 1")[-1]["message"]
-        assert "Reordered day 1 to cut travel from 1 h 36 min to 46 min" in message["content"]["changes"][0]
+        assert message["content"]["changes"][0].startswith("Reordered day 1 to cut travel from")
+        assert message["content"]["changes"][0].endswith("(Travel estimates)")  # ordered by free estimates
+        assert sum(asked) == 3  # Google is asked only for the three legs of the new order, not all 12 pairs
         saved = client.get(path).json()
         assert saved["revision"] == previous["revision"] + 1
         assert [(row["place"]["name"], row["start_time"]) for row in saved["activities"]] == [
-            ("Castle", "09:00:00"), ("Museum", "10:10:00"), ("Tower", "12:15:00"), ("Garden", "13:55:00"),
+            ("Castle", "09:00:00"), ("Museum", "10:10:00"), ("Tower", "12:35:00"), ("Garden", "14:25:00"),
         ]
         result = next(json.loads(item["output"]) for item in reversed(model.seen[-1])
                       if item.get("type") == "function_call_output")
@@ -545,7 +557,7 @@ def test_places_added_on_a_closing_day_are_reported(app, monkeypatch):
             return [place_search.parse_place(raw, args[1])]
 
     model = FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
-                      [call("update_itinerary", {"operations": [add("P1", day=1), add("P1", day=2, start="19:00")]})],
+                      [call("update_itinerary", {"operations": [add("P1", day=2, start="19:00")]})],
                       [reply()])
     use(monkeypatch, model, TuesdayClosed())
     with TestClient(app) as client:
@@ -625,7 +637,8 @@ def test_visit_checks_report_hours_travel_and_step_free_access(app, monkeypatch)
     assert checks == next(json.loads(item["output"])["visit_checks"] for item in reversed(model.seen[-1])
                           if item.get("type") == "function_call_output")
     assert any("Time Out Market does not fit its opening hours" in item for item in checks)
-    assert any("Allow about 20 min" in item for item in checks)
+    assert "Moved Dinner stop to 19:35 to leave time to get there" in content["changes"]  # 18:00 + 75 min + 20 min walk
+    assert not any("Allow about 20 min" in item for item in checks)
     assert any("no wheelchair-accessible entrance for Time Out Market" in item for item in checks)
     assert any("access is unverified for Dinner stop" in item for item in checks)
     assert content["step_free_check"] is True
@@ -692,7 +705,7 @@ def test_multi_city_days_get_a_city_and_far_places_are_refused(app, monkeypatch)
                                                     "location": {"latitude": 34.967, "longitude": 135.773}}, args[1])]
 
     model = FakeModel([call("get_itinerary", {}), call("search_places", {"query": "shrine", "kind": "attraction", "destination": None})],
-                      [call("update_itinerary", {"operations": [add("P1", day=1), add("P1", day=3)]})], [reply()])
+                      [call("update_itinerary", {"operations": [add("P1", day=1)]})], [reply()])
     use(monkeypatch, model, Sights())
     with TestClient(app) as client:
         assert client.post("/api/v1/auth/guest").status_code == 201
@@ -758,6 +771,106 @@ def test_a_place_already_in_the_itinerary_is_not_added_again_in_a_later_change(a
         assert first["applied"] is True
         assert second["applied"] is False and "Already in the itinerary: Time Out Market" in second["error"]
         assert len(client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]) == 1
+
+
+def test_a_place_added_twice_in_one_change_is_refused(app, monkeypatch):
+    model = FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+                      [call("update_itinerary", {"operations": [add("P1", day=1), add("P1", day=1, start="19:00")]})], [reply()])
+    use(monkeypatch, model, FakeProvider())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Plan lunch and dinner")
+        result = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"][-1]
+        assert result["applied"] is False and "Added more than once in this change: Time Out Market" in result["error"]
+        assert client.get(f"/api/v1/trips/{trip['id']}").json()["activities"] == []
+
+
+def test_one_change_may_add_stops_to_only_one_day(app, monkeypatch):
+    model = FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+                      [call("update_itinerary", {"operations": [add("P1", day=1), add("P2", day=2)]})],
+                      [call("update_itinerary", {"operations": [add("P1", day=1)]})], [reply()])
+    use(monkeypatch, model, FakeProvider())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Plan days 1 and 2")
+        _, split, single = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"]
+        assert split["applied"] is False and "adds stops to days 1, 2" in split["error"]
+        assert single["applied"] is True
+        assert len(client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]) == 1
+
+
+def test_a_timed_add_takes_its_place_in_clock_order(app, monkeypatch):
+    model = FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+                      [call("update_itinerary", {"operations": [add("P1", start="19:00"), add("P2", start="12:30")]})], [reply()])
+    use(monkeypatch, model, TwoPlaces())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Plan lunch and dinner")
+        result = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"][-1]
+        assert result["applied"] and "timeline_out_of_order" not in result["schedule_warnings"]
+        stops = sorted(client.get(f"/api/v1/trips/{trip['id']}").json()["activities"], key=lambda stop: stop["position"])
+        assert [stop["start_time"][:5] for stop in stops] == ["12:30", "19:00"]
+
+
+def test_a_stop_that_starts_too_soon_is_moved_after_the_one_before(app, monkeypatch):
+    model = FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+                      [call("update_itinerary", {"operations": [add("P1", start="12:00"), add("P2", start="12:30")]})], [reply()])
+    use(monkeypatch, model, TwoPlaces())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Plan lunch and a second stop")
+        result = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"][-1]
+        assert result["applied"] and "overlap" not in result["schedule_warnings"]
+        assert any(line.startswith("Moved Cervejaria Ramiro to ") for line in result["changes"])
+        first, second = sorted(client.get(f"/api/v1/trips/{trip['id']}").json()["activities"], key=lambda stop: stop["position"])
+        end = int(first["start_time"][:2]) * 60 + int(first["start_time"][3:5]) + first["duration_minutes"]
+        assert int(second["start_time"][:2]) * 60 + int(second["start_time"][3:5]) >= end
+
+
+def test_a_day_that_is_mostly_food_or_missing_a_meal_is_reported(app, monkeypatch):
+    class Restaurants(FakeProvider):
+        def search(self, *args):
+            names = ["Time Out Market", "Cervejaria Ramiro", "Taberna da Rua das Flores", "Café Nicola", "Tasca do Chico",
+                     "A Cevicheria"]
+            return [place_search.parse_place(RAW | {"id": f"food{index}", "displayName": {"text": name},
+                                                    "location": {"latitude": 38.707 + index * 0.002, "longitude": -9.146}}, args[1])
+                    for index, name in enumerate(names)]
+
+    busy = [add("P1", start="09:00"), add("P2", start="11:30"), add("P3", start="12:45"), add("P4", start="15:00")]
+    model = FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+                      [call("update_itinerary", {"operations": busy})],
+                      [call("update_itinerary", {"operations": [add("P5", day=2, start="12:30"), add("P6", day=2, start="19:00")]})],
+                      [reply()])
+    use(monkeypatch, model, Restaurants())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Plan our food")
+        _, crowded, simple = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"]
+        checks = crowded["meal_checks"]
+        assert "Day 1 has 4 food stops; keep one lunch, one dinner and at most one café or snack" in checks
+        assert any(line.startswith("Day 1 has two lunches: Cervejaria Ramiro and") for line in checks)
+        assert "Day 1 has no dinner between 17:30 and 21:30" in checks
+        assert simple["applied"] and "meal_checks" not in simple  # one lunch and one dinner
+
+
+def test_warnings_cover_only_the_days_a_change_touched(app, monkeypatch):
+    class ThreePlaces(TwoPlaces):
+        def search(self, *args):
+            return super().search(*args) + [place_search.parse_place(
+                RAW | {"id": "third", "displayName": {"text": "Taberna da Rua das Flores"},
+                       "location": {"latitude": 38.711, "longitude": -9.143}}, args[1])]
+
+    late = {"operations": [add("P1", day=2, start="23:30")]}  # runs past midnight
+    model = FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+                      [call("update_itinerary", late)],
+                      [call("update_itinerary", {"operations": [add("P3", day=1, start="12:30")]})], [reply()])
+    use(monkeypatch, model, ThreePlaces())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Plan lunches")
+        _, day_two, day_one = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"]
+        assert "activity_past_day_end" in day_two["schedule_warnings"]
+        assert day_one["applied"] is True and "activity_past_day_end" not in day_one["schedule_warnings"]
 
 
 def test_a_late_first_stop_is_reported_and_a_second_turn_cannot_overlap(app, monkeypatch):

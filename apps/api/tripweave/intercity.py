@@ -143,7 +143,9 @@ class LiveResearch:
 
 
 def research(provider: day_routes.RoutesProvider, destinations: list[str], day: date, mode: Mode | None,
-             now: datetime, charge) -> LiveResearch:
+             now: datetime, charge, leaves_on: dict[tuple[str, str], date] | None = None) -> LiveResearch:
+    """Live estimates between every pair of cities. `leaves_on` gives the travel day of the planned moves, so their
+    Google Maps links open at the same 09:00 departure a transfer block uses instead of "leave now"."""
     modes: list[tuple[Mode, day_routes.Mode]] = [("transit", "transit"), ("road", "drive")]
     selected = [(kind, method) for kind, method in modes if mode is None or mode == kind]
     if not selected:
@@ -168,7 +170,8 @@ def research(provider: day_routes.RoutesProvider, destinations: list[str], day: 
             estimates.append(Estimate(origin=origin, destination=destination, mode=kind, minutes=minutes,
                                       source=provider.name, checked_on=now.date(), valid_through=now.date(),
                                       recorded_at=now, directions_url=day_routes.directions_url(
-                                          points[origin], points[destination], method)))
+                                          points[origin], points[destination], method,
+                                          _leaves(leaves_on, origin, destination))))
     if not estimates:
         if failure is not None:
             raise failure
@@ -177,6 +180,25 @@ def research(provider: day_routes.RoutesProvider, destinations: list[str], day: 
     if failure is not None or len(cities) < len(destinations):
         message += " Some routes could not be checked."
     return LiveResearch(estimates, message)
+
+
+def _leaves(leaves_on: dict[tuple[str, str], date] | None, origin: str, destination: str) -> datetime | None:
+    day = (leaves_on or {}).get((origin, destination))
+    return datetime.combine(day, DEPART_AT) if day else None
+
+
+def move_days(trip: Trip, destinations: list[str]) -> dict[tuple[str, str], date]:
+    """The day the traveller moves between consecutive cities: the next stay's first day, from saved stages or an even split."""
+    if trip.start_date is None or trip.end_date is None:
+        return {}
+    saved = sorted((stage for stage in trip.stages or [] if stage.get("kind", "stay") == "stay"), key=lambda stage: stage["start_date"])
+    if saved and [stage["destination"] for stage in saved] == destinations:
+        starts = [date.fromisoformat(str(stage["start_date"])) for stage in saved]
+    elif not saved and (ranges := split_days(trip.start_date, trip.end_date, destinations)):
+        starts = [first for first, _ in ranges]
+    else:
+        return {}
+    return {(before, after): starts[index + 1] for index, (before, after) in enumerate(zip(destinations, destinations[1:]))}
 
 
 def store_research(trip_id: str, revision: int, actor_id: str, result: LiveResearch) -> str:

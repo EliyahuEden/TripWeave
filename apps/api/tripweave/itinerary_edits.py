@@ -215,14 +215,17 @@ def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: 
                 drop(row)
             renumber(day)
             changes.append(f"Cleared {len(removed)} stops from day {op['day']}")
+    for day in touched:
+        _order_by_time(trips.activity_rows(db, trip.id, day))
     db.flush()
     plan = evidence.snapshot(db, trip)
     places = assistant_checks.place_evidence(db, plan, touched) if review is not None else {}
     if long_travel is not None:
         travel = {}
         route_changes = _review_routes(db, plan, days, touched, added_ids, long_travel, travel)
-        if route_changes:
-            changes = route_changes + changes
+        shifted = [line for day in touched for line in _make_room(db, trip.id, day, travel)]
+        if route_changes or shifted:
+            changes = route_changes + changes + shifted
             openings = plan.openings
             plan = evidence.snapshot(db, trip)
             plan.openings.update(openings)
@@ -233,8 +236,45 @@ def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: 
     result = validate(plan.stops, plan.zone, **plan.options())
     if review is not None:
         review.update(assistant_checks.schedule_review(plan, result, places, days, touched, step_free))
-    warnings = sorted({item.code for item in result.diagnostics if item.severity in ("conflict", "preference")})
+    # Only the days this change touched: warnings left on other days would send the assistant back to them on every save.
+    warnings = sorted({item.code for item in result.diagnostics if item.severity in ("conflict", "preference")
+                       and (item.day is None or item.day in touched)})
     return changes, warnings
+
+
+def _order_by_time(rows: list[Activity]):
+    """Put a fully timed day in clock order. A retime or a timed add otherwise leaves the list order and the times
+    disagreeing, and no further retime can fix that."""
+    if rows and all(row.start_time is not None for row in rows):
+        for position, row in enumerate(sorted(rows, key=lambda row: (row.start_time, row.position))):
+            row.position = position
+
+
+def _make_room(db: Session, trip_id: str, day: date, travel: dict[tuple[str, str, date], Fact[int]]) -> list[str]:
+    """Push unlocked stops later so each starts after the one before it ends plus the travel between them.
+
+    Fixing this on the server saves the assistant a round of retimes for every tight leg. A stop is never moved past
+    the end of the day; the schedule check reports what still does not fit.
+    """
+    rows = trips.activity_rows(db, trip_id, day)
+    lines = []
+    for before, row in zip(rows, rows[1:]):
+        if before.start_time is None or row.start_time is None or row.locked:
+            continue
+        fact = travel.get((before.place_id, row.place_id, day)) if before.place_id != row.place_id else None
+        ready = _clock_minutes(before.start_time) + before.duration_minutes + (fact.value if fact else 0)
+        ready = -(-ready // 5) * 5  # round up to five minutes, like a planned time
+        if ready <= _clock_minutes(row.start_time) or ready + row.duration_minutes > 24 * 60:
+            continue
+        row.start_time = time(ready // 60, ready % 60)
+        place = db.get(Place, row.place_id)
+        lines.append(f"Moved {place.name if place else 'a stop'} to {row.start_time:%H:%M} to leave time to get there")
+    db.flush()
+    return lines
+
+
+def _clock_minutes(value: time) -> int:
+    return value.hour * 60 + value.minute
 
 
 def _travel_time(minutes: int) -> str:
@@ -249,12 +289,11 @@ def _review_routes(db, plan, days, touched, added_ids, long_travel, travel: dict
         if day not in touched:
             continue
         stops = tuple(stop for stop in plan.stops if stop.day == day)
-        matrix, places = route_planning.day_matrix(db, plan, stops, editing=True)
+        # Order by free straight-line estimates, then buy Google times only for the legs of the final order:
+        # n - 1 legs instead of every pair of stops, which made AI planning cost dollars per day.
+        matrix, places = route_planning.day_matrix(db, plan, stops, editing=True, live=frozenset())
         if not matrix:
             continue
-        ids = {stop.id: stop.place_id for stop in stops}
-        travel.update({(ids[first], ids[second], day): fact for (first, second), fact in matrix.items()
-                       if ids[first] != ids[second]})
         new_stops = frozenset(stop.id for stop in stops if stop.id in added_ids)
         if len(new_stops) >= 3 and day not in plan.protected_days and len(matrix) == len(stops) * (len(stops) - 1):
             route = route_planning.reorder(plan, stops, day, matrix, places, flexible_ids=new_stops)
@@ -267,6 +306,11 @@ def _review_routes(db, plan, days, touched, added_ids, long_travel, travel: dict
                 credit = route_planning.source_label(route.sources)
                 route_changes.append(f"Reordered day {number} to cut travel from {_travel_time(route.before_minutes)} "
                                      f"to {_travel_time(route.after_minutes)} ({credit or 'estimates'})")
+        legs = frozenset((first.id, second.id) for first, second in zip(stops, stops[1:]))
+        matrix, places = route_planning.day_matrix(db, plan, stops, editing=True, live=legs)
+        ids = {stop.id: stop.place_id for stop in stops}
+        travel.update({(ids[first], ids[second], day): fact for (first, second), fact in matrix.items()
+                       if (first, second) in legs and ids[first] != ids[second]})
         for first, second in zip(stops, stops[1:]):
             fact = matrix.get((first.id, second.id))
             if fact is not None and fact.value > 25:

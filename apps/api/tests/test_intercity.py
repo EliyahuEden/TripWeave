@@ -1,3 +1,4 @@
+import calendar
 from datetime import UTC, date, datetime
 from itertools import permutations
 
@@ -6,6 +7,7 @@ from fastapi import HTTPException
 
 from tripweave import day_routes, intercity
 from tripweave.intercity import Estimate, route_orders
+from tripweave.models import Trip
 
 
 def test_city_matrix_charges_for_both_modes_and_reuses_cached_elements():
@@ -34,6 +36,37 @@ def test_city_matrix_charges_for_both_modes_and_reuses_cached_elements():
         intercity.load_research("trip", 4, "editor", token)
     with pytest.raises(HTTPException, match="expired"):
         intercity.load_research("trip", 3, "different-editor", token)
+
+
+def test_planned_moves_link_to_google_maps_at_the_transfer_departure():
+    class Provider:
+        name = "Test matrix"
+
+        def matrix(self, origins, destinations, mode, depart, timeout):
+            return {(i, j): 180 for i in range(len(origins)) for j in range(len(destinations)) if i != j}
+
+    day_routes.cache.clear()
+    cities = ["Lisbon, Portugal", "Porto, Portugal"]
+    trip = Trip(start_date=date(2027, 5, 10), end_date=date(2027, 5, 13), stages=None)
+    leaves_on = intercity.move_days(trip, cities)
+    assert leaves_on == {("Lisbon, Portugal", "Porto, Portugal"): date(2027, 5, 12)}  # two nights each, move on day 3
+    research = intercity.research(Provider(), cities, date(2027, 5, 10), None, datetime(2027, 5, 1, tzinfo=UTC),
+                                  lambda cost, units: None, leaves_on)
+    links = {(item.origin, item.mode): item.directions_url for item in research.estimates}
+    nine = calendar.timegm(datetime(2027, 5, 12, 9, 0).timetuple())  # 09:00 local on the move day, as Google reads it
+    assert links["Lisbon, Portugal", "transit"].endswith(f"!8j{nine}!3e3")
+    assert links["Lisbon, Portugal", "road"].endswith(f"!8j{nine}!3e0")
+    assert "api=1" in links["Porto, Portugal", "transit"]  # not a planned move, so no date to plan for
+
+
+def test_move_days_follow_saved_stages_and_skip_a_different_order():
+    stages = [{"destination": "Porto, Portugal", "start_date": "2027-05-10", "end_date": "2027-05-10", "kind": "stay"},
+              {"destination": "Lisbon, Portugal", "start_date": "2027-05-11", "end_date": "2027-05-13", "kind": "stay"}]
+    trip = Trip(start_date=date(2027, 5, 10), end_date=date(2027, 5, 13), stages=stages)
+    assert intercity.move_days(trip, ["Porto, Portugal", "Lisbon, Portugal"]) == {
+        ("Porto, Portugal", "Lisbon, Portugal"): date(2027, 5, 11)}
+    assert intercity.move_days(trip, ["Lisbon, Portugal", "Porto, Portugal"]) == {}
+    assert intercity.move_days(Trip(start_date=None, end_date=None, stages=None), ["Porto, Portugal", "Lisbon, Portugal"]) == {}
 
 
 @pytest.mark.parametrize("keep_endpoints", [False, True])

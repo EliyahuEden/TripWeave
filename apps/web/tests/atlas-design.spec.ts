@@ -29,9 +29,10 @@ async function capture(page: Page, width: number, name: string) {
 }
 
 test("reviews all atlas screens using a private sample journey", async ({ page, browserName }, info) => {
-  // The journey audits eighteen screens. Keep element deadlines short even on slower engines.
+  // The journey audits eighteen screens while other workers share the one API, so a single page can be slow; the
+  // per-action limit stays well under the test's own.
   test.setTimeout(browserName === "chromium" ? 120_000 : 240_000);
-  page.setDefaultTimeout(7000);
+  page.setDefaultTimeout(15_000);
   const mobile = info.project.name === "mobile";
   const width = Number(process.env.TRIPWEAVE_REVIEW_WIDTH ?? (mobile ? 390 : 1440));
   await page.setViewportSize({ width, height: width < 600 ? 844 : 900 });

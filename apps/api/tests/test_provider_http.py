@@ -71,3 +71,39 @@ def test_walking_route_requires_complete_nearby_geometry(monkeypatch):
     payload["waypoints"][1]["distance"] = 900
     with pytest.raises(ProviderUnavailable):
         walking_routes.preview(stops)
+
+
+def test_walking_route_retries_a_busy_router_but_not_a_definite_error(monkeypatch):
+    from tripweave import walking_routes
+    from tripweave.provider_http import ProviderUnavailable
+
+    payload = {"code": "Ok", "waypoints": [{"distance": 1}, {"distance": 3}], "routes": [{
+        "geometry": {"type": "LineString", "coordinates": [[26.088, 44.437], [26.0972, 44.4413]]},
+        "duration": 610, "distance": 970}]}
+    answers, waits = [], []
+
+    def respond(request, timeout):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(walking_routes, "read_json", respond)
+    monkeypatch.setattr(walking_routes, "sleep", waits.append)
+    stops = [(26.088, 44.437), (26.0972, 44.4413)]
+
+    answers[:] = [ProviderUnavailable(http_status=503), ProviderUnavailable(), payload]  # busy, then a dropped connection
+    assert walking_routes.preview(stops).distance_meters == 970
+    assert waits == list(walking_routes.RETRY_WAITS)
+
+    waits.clear()
+    answers[:] = [ProviderUnavailable(http_status=503)] * 3
+    with pytest.raises(ProviderUnavailable):
+        walking_routes.preview(stops)
+    assert waits == list(walking_routes.RETRY_WAITS) and not answers
+
+    waits.clear()
+    answers[:] = [ProviderUnavailable(http_status=400), payload]
+    with pytest.raises(ProviderUnavailable):
+        walking_routes.preview(stops)
+    assert waits == [] and answers == [payload]

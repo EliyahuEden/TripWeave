@@ -65,7 +65,8 @@ test("shows opening-hours, travel and accessible-entrance checks for an AI edit"
   const panel = await ask(page, "Plan a step-free evening");
   await panel.getByText(/Schedule checks ·/).click();
   await expect(panel.getByText(/Castle Viewpoint does not fit its opening hours/)).toBeVisible();
-  await expect(panel.getByText(/Allow about .* min from Castle Viewpoint to Old Tram Museum/)).toBeVisible();
+  // The second stop started before the first ended plus the walk, so the server moved it instead of warning.
+  await expect(panel.getByText(/Moved Old Tram Museum to \d\d:\d\d to leave time to get there/)).toBeVisible();
   await expect(panel.getByText(/no wheelchair-accessible entrance for Castle Viewpoint/)).toBeVisible();
   await expect(panel.getByText(/entrance access is unverified for Old Tram Museum/)).toBeVisible();
 });
@@ -102,10 +103,12 @@ test("plans the trip from the prompt page hand-off and keeps the new version", a
   const trip = await newTrip(page);
   await page.goto(`/trips/${trip.id}/studio?ai=plan`);
   const decision = page.getByRole("region", { name: "Itinerary updated by AI" });
-  await expect(decision).toContainText("3 changes", { timeout: 20_000 });
+  // Day 3's request saved nothing, so the planner asked once more for that day alone.
+  await expect(decision).toContainText("1 change", { timeout: 20_000 });
   await expect.poll(() => stops(page, trip.id)).toEqual([
-    "2027-05-10 Castle Viewpoint", "2027-05-10 Old Tram Museum", "2027-05-11 Riverside Garden"]);
+    "2027-05-10 Castle Viewpoint", "2027-05-10 Old Tram Museum", "2027-05-11 Riverside Garden", "2027-05-12 Harbour Fish House"]);
   const log = page.getByRole("log", { name: "Conversation" });
+  await expect(log).toContainText("Day 3 of my 3-day trip to Lisbon is still empty.");
   await expect(log.getByRole("heading", { name: "Day 1 · Castle and tram museum" })).toBeVisible();
   await expect(log.getByRole("region", { name: "Afternoon", exact: true })).toContainText("Old Tram Museum");
   await expect(log.getByRole("region", { name: "Evening", exact: true })).toContainText("Keep the evening flexible.");
@@ -115,7 +118,7 @@ test("plans the trip from the prompt page hand-off and keeps the new version", a
   await expect(decision).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toHaveCount(0);
-  expect(await stops(page, trip.id)).toHaveLength(3);
+  expect(await stops(page, trip.id)).toHaveLength(4);
 });
 
 test("selects a unique exact city from the prompt and starts planning with AI", async ({ page }) => {
@@ -125,7 +128,8 @@ test("selects a unique exact city from the prompt and starts planning with AI", 
   await expect(page.getByRole("button", { name: "Remove Rome, Lazio, Italy" })).toBeVisible();
   await expect(page.getByLabel("Time zone for destination 1")).toHaveValue("Europe/Rome");
   await page.getByRole("button", { name: "Plan with AI", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toContainText("3 changes", { timeout: 20_000 });
+  // Days left empty get a follow-up request each, so the latest change count depends on how many there were.
+  await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toContainText(/\d+ changes?/, { timeout: 20_000 });
   await expect(page).toHaveURL(/\/trips\/[^/]+\/studio/);
 });
 
@@ -162,15 +166,17 @@ test("clears a day on request and returns to the previous version", async ({ pag
   await expect(page.getByText("1 change undone: previous version restored")).toBeVisible();
 });
 
-test("reorders an AI-planned day using Google travel times and restores it in one undo", async ({ page }) => {
+test("keeps an AI-planned day in order when estimates find no real saving and restores it in one undo", async ({ page }) => {
   const trip = await newTrip(page);
   await page.goto(`/trips/${trip.id}/studio`);
   const panel = await ask(page, "Plan a zigzag day");
-  await expect(panel.getByText("Reordered day 1 to cut travel from 1 h 14 min to 39 min (Google Maps)")).toBeVisible();
+  // The stops are about 500 m apart, so free straight-line estimates find no 10-minute saving to reorder for.
+  await expect(panel.getByText("Added Riverside Garden to day 1")).toBeVisible();
+  await expect(panel.getByText(/Reordered day/)).toHaveCount(0);
   await expect.poll(async () => {
     const saved = await (await page.request.get(`/api/v1/trips/${trip.id}`)).json() as Trip;
     return saved.activities.map(stop => [stop.place.name, stop.start_time]);
-  }).toEqual([["Castle Viewpoint", "09:00:00"], ["Riverside Garden", "10:40:00"], ["Old Tram Museum", "12:45:00"]]);
+  }).toEqual([["Castle Viewpoint", "09:00:00"], ["Old Tram Museum", "12:00:00"], ["Riverside Garden", "15:00:00"]]);
 
   const decision = page.getByRole("region", { name: "Itinerary updated by AI" });
   await decision.getByRole("button", { name: "Return to previous version" }).click();

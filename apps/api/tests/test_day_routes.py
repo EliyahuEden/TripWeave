@@ -285,6 +285,25 @@ def test_matrix_charges_requested_elements_and_caches_reversed_order(monkeypatch
     assert day_routes.travel_matrix(provider, stops[::-1], NOW.date(), LISBON, pytest.fail, NOW) == matrix
 
 
+def test_adding_a_stop_pays_only_for_the_pairs_it_adds(monkeypatch):
+    class Provider:
+        name = "Counted routes"
+
+        def matrix(self, origins, destinations, mode, departs, timeout):
+            return {(i, j): 12 for i in range(len(origins)) for j in range(len(destinations))}
+
+    day_routes.cache.clear()
+    charged = []
+    count = lambda key, units: charged.append(units)
+    walk = [stop("a", 0, 0), stop("b", 0.004, 0), stop("c", 0.008, 0)]  # all within walking distance of each other
+    day_routes.travel_matrix(Provider(), walk, NOW.date(), LISBON, count, NOW)
+    assert sum(charged) == 6
+    charged.clear()
+    day_routes.travel_matrix(Provider(), walk + [stop("d", 0.012, 0)], NOW.date(), LISBON, count, NOW)
+    assert sum(charged) == 6  # d to a, b, c and back; the first six pairs come from the cache
+    day_routes.travel_matrix(Provider(), walk + [stop("d", 0.012, 0)], NOW.date(), LISBON, pytest.fail, NOW)
+
+
 def test_route_proposal_previews_and_applies_to_mapped_unscheduled_stops(app, monkeypatch):
     monkeypatch.setattr(day_routes, "configured", lambda: None)
     with TestClient(app) as client:

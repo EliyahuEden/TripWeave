@@ -300,7 +300,15 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     onAutoPlanned?.();
     // A long trip is planned a few days at a time, so each request finishes and no day (or city) is left empty.
     void (async () => {
-      for (const request of planRequests(trip, days.length)) if (!await send(request)) break;
+      for (const { text, numbers } of planRequests(trip, days.length)) {
+        if (!await send(text)) break;
+        // The model can run out of rounds before the last day of a request; ask once more for each day still empty.
+        const saved = await request<Trip>(`/trips/${tripId}`).catch(() => null);
+        const filled = new Set(saved?.activities.map(item => item.day) ?? []);
+        for (const number of numbers.filter(number => saved && !filled.has(days[number - 1]))) {
+          if (!await send(emptyDayRequest(trip, number, days.length))) return;
+        }
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoPlan, status, editable, trip, days.length, onAutoPlanned]);
@@ -444,14 +452,23 @@ function planRequests(trip: Trip, days: number) {
     p?.instructions,
   ].filter(Boolean).join(" ");
   const stay = `Include lunch and dinner each day${p?.accommodation ? ` and suggest a ${p.accommodation.toLowerCase()} to stay in` : " and suggest where to stay"}.`;
-  if (days <= CHUNK_DAYS) return [`Plan every day of my ${days}-day trip to ${trip.destinations.join(" and ")} with plenty to do each day. ${wishes} ${stay}`.slice(0, 1900)];
-  const requests: string[] = [];
+  const range = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => first + index);
+  if (days <= CHUNK_DAYS) return [{ numbers: range(1, days),
+    text: `Plan every day of my ${days}-day trip to ${trip.destinations.join(" and ")} with plenty to do each day. ${wishes} ${stay}`.slice(0, 1900) }];
+  const requests: { text: string; numbers: number[] }[] = [];
   for (let first = 1; first <= days; first += CHUNK_DAYS) {
     const last = Math.min(days, first + CHUNK_DAYS - 1);
-    requests.push(`Plan days ${first} to ${last} of my ${days}-day trip to ${trip.destinations.join(", ")}, using each day's city from the itinerary. `
-      + `Fill those days completely and leave the other days alone. ${wishes} ${stay}`.slice(0, 1800));
+    requests.push({ numbers: range(first, last),
+      text: `Plan days ${first} to ${last} of my ${days}-day trip to ${trip.destinations.join(", ")}, using each day's city from the itinerary. `
+        + `Fill those days completely and leave the other days alone. ${wishes} ${stay}`.slice(0, 1800) });
   }
   return requests;
+}
+
+/** The follow-up for a day a planning request left empty. */
+function emptyDayRequest(trip: Trip, number: number, days: number) {
+  return `Day ${number} of my ${days}-day trip to ${trip.destinations.join(", ")} is still empty. Plan day ${number} completely, `
+    + `using its city from the itinerary, with lunch and dinner, and leave the other days alone.`;
 }
 
 function dayList(start: string, end: string) {

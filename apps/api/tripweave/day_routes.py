@@ -32,7 +32,7 @@ WALK_DETOUR = 1.3
 WALK_METERS_PER_MINUTE = 75
 TIMEOUT = 5.0
 CACHE_SECONDS = 600
-CACHE_SIZE = 512
+CACHE_SIZE = 8192  # single matrix cells: a 12-stop day is up to 132 pairs per mode
 SCHEDULE_DAYS = 60
 
 Mode = Literal["walk", "transit", "drive"]
@@ -309,40 +309,56 @@ def intercity_matrix(provider: RoutesProvider, stops: list[Stop], mode: Mode, de
 
 def _matrix_mode(provider: RoutesProvider, stops: list[Stop], pairs: set[tuple[int, int]], mode: Mode,
                  departs: datetime | None, charge, found: dict[tuple[int, int], int], deadline: float):
-    # Group origins with the same destinations to avoid paying for diagonal or wrong-mode cells.
+    # Each pair is cached on its own, so adding a stop to a day pays only for the pairs it adds, not the whole day again.
+    slot = (departs.weekday(), departs.utcoffset()) if departs else None
+
+    def key(origin: int, destination: int) -> tuple:
+        return "cell", provider.name, mode, _coordinates(stops[origin]), _coordinates(stops[destination]), slot
+
+    missing = set()
+    for pair in pairs:
+        cell = cache.get(key(*pair))
+        if cell is None:
+            missing.add(pair)
+        elif cell is not False:  # False: Google found no route in this mode
+            found[pair] = cell
+    # Group origins with the same destinations to avoid paying for diagonal, wrong-mode or already known cells.
     groups = defaultdict(list)
     for origin in range(len(stops)):
-        destinations = tuple(dest for dest in range(len(stops)) if (origin, dest) in pairs)
+        destinations = tuple(dest for dest in range(len(stops)) if (origin, dest) in missing)
         if destinations:
             groups[destinations].append(origin)
     for destinations, origins in groups.items():
         limit = MATRIX_TRANSIT_LIMIT // len(destinations) if mode == "transit" else len(origins)
         for offset in range(0, len(origins), limit):
             batch = origins[offset:offset + limit]
-            start = [stops[i] for i in batch]
-            end = [stops[i] for i in destinations]
-            slot = (departs.weekday(), departs.utcoffset()) if departs else None
-            key = ("matrix", provider.name, mode, tuple(map(_coordinates, start)), tuple(map(_coordinates, end)), slot)
-            cells = cache.get(key)
-            if cells is None:
-                timeout = deadline - monotonic()
-                if timeout <= 0:
-                    raise ProviderUnavailable()
-                charge(LEG_COST, len(start) * len(end))
-                cells = provider.matrix(start, end, mode, departs, timeout)
-                cache.put(key, cells)
-            found.update({(batch[i], destinations[j]): minutes for (i, j), minutes in cells.items()})
+            timeout = deadline - monotonic()
+            if timeout <= 0:
+                raise ProviderUnavailable()
+            charge(LEG_COST, len(batch) * len(destinations))
+            cells = provider.matrix([stops[i] for i in batch], [stops[j] for j in destinations], mode, departs, timeout)
+            for i, origin in enumerate(batch):
+                for j, destination in enumerate(destinations):
+                    minutes = cells.get((i, j))
+                    cache.put(key(origin, destination), False if minutes is None else minutes)
+                    if minutes is not None:
+                        found[origin, destination] = minutes
 
 
 def travel_matrix(provider: RoutesProvider | None, stops: list[Stop], day: date, zone: ZoneInfo, charge,
-                  now: datetime | None = None) -> dict[tuple[str, str], Fact[int]]:
-    """Compare directional travel at a common local time so candidate orders share the same costs."""
+                  now: datetime | None = None, live: frozenset[tuple[str, str]] | None = None
+                  ) -> dict[tuple[str, str], Fact[int]]:
+    """Compare directional travel at a common local time so candidate orders share the same costs.
+
+    `live` limits the provider to those (from id, to id) pairs; every other pair gets a free straight-line estimate.
+    """
     if not 2 <= len(stops) <= MAX_MATRIX_STOPS:
         return {}
     ordered = sorted(stops, key=_coordinates)
     distances = {(i, j): meters_between(a, b) for i, a in enumerate(ordered) for j, b in enumerate(ordered) if i != j}
-    short = {pair for pair, meters in distances.items() if 0 < meters <= WALK_METERS}
-    long = {pair for pair, meters in distances.items() if meters > WALK_METERS}
+    asked = {pair for pair in distances if live is None or (ordered[pair[0]].id, ordered[pair[1]].id) in live}
+    short = {pair for pair in asked if 0 < distances[pair] <= WALK_METERS}
+    long = {pair for pair in asked if distances[pair] > WALK_METERS}
     found: dict[tuple[int, int], int] = {}
     if provider is not None:
         departs, _ = departure(day, time(12), zone, now or datetime.now(UTC))

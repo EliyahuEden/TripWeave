@@ -1543,6 +1543,7 @@ def test_shared_provider_budget_is_atomic_and_fails_closed(studio, monkeypatch):
     engine = make_engine(url)
     monkeypatch.setenv("TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS", "30")
     monkeypatch.setenv("TRIPWEAVE_MODEL_CALL_MAX_MICROS", "5")
+    monkeypatch.setattr(provider_budget, "spent", provider_budget.Counter())
     monkeypatch.delenv("TRIPWEAVE_ROUTE_ELEMENT_MAX_MICROS", raising=False)
     with pytest.raises(ProviderUnavailable):
         provider_budget.reserve(engine, "TRIPWEAVE_ROUTE_ELEMENT_MAX_MICROS", 4)
@@ -1558,6 +1559,7 @@ def test_shared_provider_budget_is_atomic_and_fails_closed(studio, monkeypatch):
         assert sum(pool.map(reserve, range(12))) == 6
     with Session(engine) as db:
         assert db.scalar(select(ProviderDailyBudget.reserved_micros)) == 30
+    assert provider_budget.spent == {"TRIPWEAVE_MODEL_CALL_MAX_MICROS": 30}  # refused charges are not counted
 
 
 def test_paste_import_reviews_infeasibility_and_preserves_approval_boundary(studio):

@@ -768,12 +768,12 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
             review = intercity.compare(db, trip, role, cities, data, at.date())
             review.live_message = "Google Maps estimates are unavailable. Showing your saved estimates."
             return review
-        actor, start = user.id, trip.start_date
+        actor, start, leaves_on = user.id, trip.start_date, intercity.move_days(trip, cities)
         db.rollback()
         operations.rate_limit(redis, "day_routes", actor)
         try:
             result = intercity.research(provider, cities, start, data.mode, at,
-                                        lambda key, units: provider_budget.reserve(engine, key, units))
+                                        lambda key, units: provider_budget.reserve(engine, key, units), leaves_on)
         except provider_budget.DailyLimitReached as exc:
             raise HTTPException(503, "Live route estimates are paused until tomorrow. The daily limit was reached.") from exc
         except ProviderUnavailable as exc:

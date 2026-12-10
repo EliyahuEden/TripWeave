@@ -79,6 +79,8 @@ How to work:
     with a confirmed accessible entrance. Entrance accessibility alone cannot confirm the route or public transit.
   * Don't repeat a place across days unless asked. Every planned day starts with a sight by 10:00 (never with lunch);
     free_time_over_an_hour also lists days whose first stop is late: fix them before replying.
+  * update_itinerary returns meal_checks when a saved day has too many food stops, two lunches or dinners, or no lunch
+    (11:00-14:30) or dinner (17:30-21:30). Fix that day with replace, remove or retime before planning the next one.
 - Plan at most 4 days per request. If asked for more, plan the first 4 and say which days remain in the reply suggestions.
 - After planning a day, call get_day_routes for it, fix any leg that is too long or too tight, and mention the recommended
   way to get between stops (walk, metro, bus, train or car) in that day's reply section. On a multi-city trip call
@@ -324,6 +326,31 @@ def _repeated_places(turn: Turn, operations: list) -> list[str]:
         if pid in known:
             found.append(ref.name)
     return found
+
+
+def _doubled_places(turn: Turn, operations: list) -> list[str]:
+    """Places added more than once in this one change. Hotels are not counted: one stay can span several nights."""
+    seen, found = set(), []
+    for ref in _added_refs(turn, operations):
+        pid = ref.provider_place_id
+        if not pid or ref.kind == "hotel":
+            continue
+        if pid in seen and ref.name not in found:
+            found.append(ref.name)
+        seen.add(pid)
+    return found
+
+
+def _added_refs(turn: Turn, operations: list) -> list[itinerary_edits.PlaceRef]:
+    return [ref for op in operations if isinstance(op, dict) and op.get("action") == "add"
+            and (ref := turn.refs.get(str(op.get("place_ref")))) is not None]
+
+
+def _days_added_to(turn: Turn, operations: list) -> list[int]:
+    """Days that get new non-hotel stops, so each planned day can be saved, and shown, on its own."""
+    days = {op.get("day") for op in operations if isinstance(op, dict) and op.get("action") == "add"
+            and not ((ref := turn.refs.get(str(op.get("place_ref")))) and (ref.kind == "hotel" or ref.category == "Stay"))}
+    return sorted(day for day in days if type(day) is int)
 
 
 def _far_places(turn: Turn, operations: list) -> list[str]:
@@ -604,6 +631,32 @@ def _gaps(turn: Turn) -> list[str]:
     return found[:12]
 
 
+MEAL_MINUTES = 45  # a shorter food stop is a café or snack, not a meal
+LUNCH, DINNER = ("11:00", "14:30"), ("17:30", "21:30")
+MAX_FOOD_STOPS = 3  # lunch, dinner and one café or snack
+
+
+def _meal_checks(turn: Turn, operations: list) -> list[str]:
+    """Meal problems on the days this change added to, so a plan is not mostly food or missing a meal."""
+    touched = {op.get("day") for op in operations if isinstance(op, dict) and op.get("action") in ("add", "move")}
+    found = []
+    for day in _get_itinerary(turn)["days"]:
+        if day["day"] not in touched:
+            continue
+        food = [stop for stop in day["stops"] if stop["category"] == "Food"]
+        meals = [stop for stop in food if stop["start_time"] and (stop["duration_minutes"] or 0) >= MEAL_MINUTES]
+        label = f"Day {day['day']}"
+        if len(food) > MAX_FOOD_STOPS:
+            found.append(f"{label} has {len(food)} food stops; keep one lunch, one dinner and at most one café or snack")
+        for name, plural, (first, last) in (("lunch", "lunches", LUNCH), ("dinner", "dinners", DINNER)):
+            within = [stop["name"] for stop in meals if first <= stop["start_time"] <= last]
+            if len(within) > 1:
+                found.append(f"{label} has two {plural}: {' and '.join(within[:2])}; keep one")
+            elif not within and len(day["stops"]) >= 4:
+                found.append(f"{label} has no {name} between {first} and {last}")
+    return found[:10]
+
+
 def _today() -> date:
     return trips.now().date()
 
@@ -647,7 +700,15 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
     if repeated:
         return {"error": "Nothing was changed. Already in the itinerary: " + "; ".join(repeated[:8]) + ". Choose different places "
                          "(search again) instead of repeating them, unless the traveller asked for a repeat.", "applied": False}
-    far = _far_places(turn, operations)
+    doubled = _doubled_places(turn, operations)
+    if doubled:
+        return {"error": "Nothing was changed. Added more than once in this change: " + "; ".join(doubled[:8]) + ". Use each "
+                         "place once and choose different places for the other stops.", "applied": False}
+    days = _days_added_to(turn, operations)
+    if len(days) > 1:
+        return {"error": f"Nothing was changed. This change adds stops to days {', '.join(map(str, days))}. Save one day per "
+                         f"update_itinerary call: call it for day {days[0]} now, then for each other day.", "applied": False}
+    far =_far_places(turn, operations)
     if far:
         return {"error": "Nothing was changed. " + "; ".join(far[:6]) + ". Search with destination set to that day's city and use only "
                          "places from there.", "applied": False}
@@ -686,6 +747,9 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
     closed = _closures(turn, operations)
     if closed:
         result["closed_that_day"] = closed
+    meals = _meal_checks(turn, operations)
+    if meals:
+        result["meal_checks"] = meals
     gaps = _gaps(turn)
     if gaps:
         result["free_time_over_an_hour"] = gaps

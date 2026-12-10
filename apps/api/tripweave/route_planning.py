@@ -10,7 +10,8 @@ from .models import Place
 from .optimizer import Optimization, optimize_day
 
 
-def day_matrix(db: Session, plan: PlanningSnapshot, stops: tuple[Stop, ...], *, editing: bool = False
+def day_matrix(db: Session, plan: PlanningSnapshot, stops: tuple[Stop, ...], *, editing: bool = False,
+               live: frozenset[tuple[str, str]] | None = None
                ) -> tuple[dict[tuple[str, str], Fact[int]], dict[str, Place]]:
     if not 2 <= len(stops) <= day_routes.MAX_MATRIX_STOPS:
         return {}, {}
@@ -21,7 +22,7 @@ def day_matrix(db: Session, plan: PlanningSnapshot, stops: tuple[Stop, ...], *, 
     day = stops[0].day
     if not editing and len(mapped) != len(stops):
         return {}, places
-    needs_live = editing or (
+    needs_live = live != frozenset() and editing or (
         sum(stop.start is None for stop in stops) >= 2 and any(
             a.place_id != b.place_id and not usable_travel(plan.travel.get((a.place_id, b.place_id, day)), plan.at)
             for a in stops for b in stops
@@ -31,7 +32,7 @@ def day_matrix(db: Session, plan: PlanningSnapshot, stops: tuple[Stop, ...], *, 
     # SQLite permits only one writer, so an assistant edit reserves matrix costs on its own connection.
     budget = db.connection() if editing and engine.dialect.name == "sqlite" else engine
     matrix = day_routes.travel_matrix(day_routes.configured() if needs_live else None, mapped, day, plan.zone_for(day),
-                                     lambda key, units: provider_budget.reserve(budget, key, units), plan.at)
+                                     lambda key, units: provider_budget.reserve(budget, key, units), plan.at, live)
     return matrix, places
 
 

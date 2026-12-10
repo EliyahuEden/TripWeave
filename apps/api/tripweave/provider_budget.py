@@ -1,4 +1,7 @@
+import logging
 import os
+from collections import Counter
+from threading import Lock
 from contextlib import nullcontext
 from datetime import UTC, datetime
 
@@ -8,6 +11,12 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .models import ProviderDailyBudget
 from .provider_http import ProviderUnavailable
+
+
+LOG = logging.getLogger("uvicorn.error")
+# Totals per cost key since the server started, logged so a run's spending can be split by provider.
+spent: Counter[str] = Counter()
+_spent_lock = Lock()
 
 
 class DailyLimitReached(ProviderUnavailable):
@@ -35,3 +44,7 @@ def reserve(engine: Engine | Connection, cost_key: str, units: int = 1):
                                     .values(reserved_micros=table.c.reserved_micros + cost))
         if result.rowcount != 1:
             raise DailyLimitReached()
+    with _spent_lock:
+        spent[cost_key] += cost
+        total = spent[cost_key]
+    LOG.info("Budget: %s x%d = %d micros (%d since start)", cost_key, units, cost, total)

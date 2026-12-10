@@ -31,7 +31,7 @@ new computer. Everything below is committed on `main` (latest: "Improve AI trip 
 
 ## Where things stand
 
-Done and tested (backend 287 tests, main browser 104, AI browser 26):
+Done and tested (backend 297 tests, main browser 104, AI browser 26):
 
 - **AI planning.** `/plan` and `/plan/prompt` hand off to the studio with `?ai=plan`.
   - Flexible-date trips also plan with AI; they get a start date a month out (or the first of the chosen month).
@@ -61,23 +61,92 @@ Done and tested (backend 287 tests, main browser 104, AI browser 26):
 
 ## Next tasks (in order)
 
-1. **Check a long multi-city plan end to end.** Plan 15 days in Tokyo, Kyoto and Osaka from `/plan` with the real AI.
-   Confirm every day is filled in the right city, days appear as they finish, nothing repeats, and the run time and cost
-   are acceptable. The 2-days-per-request change has only been checked on 3-day trips.
-2. **Save truly one day at a time.** In a real Tokyo run the AI still saved two days in one `update_itinerary`. Consider
-   rejecting or splitting an update that adds stops to more than one day when planning, so each day shows up on its own.
-3. **No repeats within one request.** `_repeated_places` only blocks places saved by an earlier change; two days in the
-   same update can still share a restaurant. Extend the check to the same batch (hotels excepted).
-4. **Tight timings.** Some plans put stops back to back (e.g. a 40-minute stop at 16:30 and the next at 17:00). Make the
-   server reject or fix overlaps using visit length + travel time before saving.
-5. **Intercity directions with a time.** `intercity.py` still builds "leave now" links; pass the chosen departure time
-   to `day_routes.directions_url` like the day plan does.
+1. **Long multi-city plan: checked twice on December 10, 2026.**
+   - First run: 4 of 15 days stayed empty. `retime` and timed `add` never re-sorted a day, so stop order and clock times
+     disagreed (`timeline_out_of_order`). No retime could clear that, and the warning was reported for the whole trip
+     on every save, so the model kept retiming (about 70 retimes) and ran out of rounds before the second day.
+   - **Fixed** in `itinerary_edits.apply`: a fully timed day is put back in clock order after each change
+     (`_order_by_time`), and warnings now cover only the days the change touched.
+   - Second run: 14 of 15 days filled, no warnings, 17 retimes, no repeats, every day in its own city; 7 min, $0.29.
+     Day 4 was still skipped once (the model saved day 3 and ran out of rounds). Watch for this; it may need a larger
+     `MAX_ROUNDS` or one day per request.
+   - Third run, after the tight-timings fix (task 4): 13 of 15 days filled, no warnings, 8 retimes, 8 stops moved by the
+     server, no repeats; 6.5 min, $0.25. Days 4 and 12 were empty: the model again ran out of rounds on the second day of a
+     2-day request (day 4 was skipped in both later runs).
+   - **Fixed** in `trip-assistant.tsx`: after each planning request the app reloads the trip and, once, asks again for
+     each requested day that is still empty ("Day N of my ... trip is still empty. Plan day N completely ...").
+   - Fourth run: **all 15 days filled**, no warnings, no repeats; 4 follow-ups (days 2, 6, 12, 14), 12 requests, 8.5 min,
+     $0.30. Twice the model said both days were planned when the second was empty; the follow-up caught both.
+   - **Cost warning:** the dollar figures above are OpenAI only (the reply `usage`). Google Places and Routes calls are
+     reserved separately in `provider_daily_budget`, and five 15-day runs on December 10 reserved $99.98, hitting the
+     $100 daily cap (about $20 per run, at the configured maximum prices). The likely main cost is the route matrix
+     checked on every save (`_review_routes`: n x (n-1) elements at `TRIPWEAVE_ROUTE_ELEMENT_MAX_MICROS`, $0.015 each).
+     **Partly fixed:** the matrix was cached as whole blocks, so adding one stop re-bought every pair of the day on each
+     save. `_matrix_mode` in `day_routes.py` now caches each pair (including "no route") and charges only new pairs, so
+     adding a stop to an n-stop day costs about 2n elements instead of (n+1) x n. `CACHE_SIZE` is now 8192 cells.
+     Not yet measured on a real run (the cap was spent); compare `provider_daily_budget.reserved_micros` before and
+     after the next run. Place searches and `get_day_routes` calls are still charged as before.
+   - Daily cap lifted locally (December 10): `TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS=999999999999` in `.env.local`, the
+     largest value `configured_micros` accepts (removing the key turns every provider off). Restore a real cap before
+     any shared or production use.
+   - Sixth run (after per-pair route caching, cap lifted): 15/15 days, 97 stops, 13 requests, no warnings, 9 minutes.
+     Meals: no day over 3 food stops, no double lunch or dinner, no missing lunch, one day without dinner. 3 repeated
+     places. OpenAI reported $0.36 (3.4M input tokens). The shared budget reserved $23.92 for the run (all providers at
+     configured maximum prices, OpenAI included), so per-pair caching did not cut the total much. The budget table
+     keeps no per-provider split; log `reserve` by cost key to find the main cost before cutting further.
+   - Spending is now logged: `provider_budget.reserve` writes `Budget: <cost key> xN = M micros (T since start)` to the
+     API log, with a running total per key since the server started. Seventh run (15/15 days, 107 stops, 15 requests,
+     no repeats, 11 minutes) reserved $27.16:
+     - Google route elements: $18.51 (68%). Most is the per-day travel matrix checked on saves (every pair of stops,
+       in transit and, where transit has no route, drive); about $2.80 is single legs from `get_day_routes`.
+     - Google place searches: $5.08 (127 searches).
+     - OpenAI assistant calls: $3.52 reserved (176 calls at $0.02); OpenAI itself reported $0.47.
+     - Place photos: $0.05.
+     Each pair is now bought once, so the matrix cost is about n x (n-1) elements per day per mode. Next cut: check only
+     consecutive legs on AI saves (n-1 per day) and keep the full matrix for "Optimize route". Prices are the configured
+     maximums; check Google Cloud billing for the real figure.
+   - **Done (December 10): AI saves buy only the legs.** `_review_routes` in `itinerary_edits.py` orders a day by free
+     straight-line estimates (`day_matrix(..., live=frozenset())`), then asks Google only for the n - 1 legs of the final
+     order (`live=legs`); `travel_matrix` takes a `live` set of pairs and estimates the rest. "Optimize route" still buys
+     the full matrix. A reorder note now credits "Travel estimates"; close stops (under a 10-minute saving) are no longer
+     reordered. Eighth run (15/15 days, 101 stops, 13 requests, no warnings, 9 minutes) reserved **$10.08**, down from
+     $27.16: routes $2.90 (was $18.51), place searches $4.04, OpenAI calls $3.10 reserved ($0.40 actual), photos $0.05.
+     Meals this run: one day over 3 food stops, two days with two lunches, four without dinner (runs vary).
+   - Fifth run, with meal checks (see below): days 1-11 planned with no extra lunches, no missing lunch and one missing
+     dinner (run 4: three double lunches, five days without dinner). It stopped at day 12 when the daily cap was hit;
+     the planner stops cleanly on that error.
+   - Plan quality to improve: some days have 3-4 food stops (day 8: lunch, a 16:00 meal and a 18:00 dinner; day 12:
+     four), a sight after dinner (Fushimi Inari at 18:35), a zigzag on day 15 (Nakanoshima, Abeno Harukas, then Umeda),
+     and a tourist information center added as a stop.
+2. ~~Save truly one day at a time~~ **Done.** `update_itinerary` now refuses a change that adds non-hotel stops to more
+   than one day, and tells the model to save each day in its own call (`_days_added_to` in `assistant.py`).
+3. ~~No repeats within one request~~ **Done.** A place added twice in one change is refused (`_doubled_places`; hotels
+   excepted).
+4. ~~Tight timings~~ **Done.** When the AI saves a day, an unlocked stop that starts before the previous stop ends plus
+   the travel between them is moved later (`_make_room` in `itinerary_edits.py`), and the change list says "Moved X to
+   HH:MM to leave time to get there". Stops are never pushed past midnight or moved when locked; those still get a
+   schedule warning. Not yet checked with the real AI.
+5. ~~Intercity directions with a time~~ **Done.** Live intercity estimates now link to Google Maps leaving at 09:00
+   (`DEPART_AT`, the transfer block's departure) on the day of each planned move (`intercity.move_days`: saved stages,
+   or the even split). City pairs that are not a planned move keep the untimed `api=1` link. The city-pair route check
+   already passed its chosen time.
 6. **Verify the timed Google Maps link on a phone.** It uses Google's undocumented `data=!…!8j<seconds>!3e<mode>` path
    form. If it stops working, fall back to the `api=1` link (no time).
-7. **Walking routes.** The public OSRM server (routing.openstreetmap.de) sometimes answers 503, so the map shows
-   "Street route unavailable · Try again". Consider retry with backoff, or another free router.
-8. **Flaky tests to stabilise:** `v3-journey.spec.ts` "plans six flexible Bucharest days", `atlas-design.spec.ts`
-   "reviews all atlas screens", and the mobile viewer test in `travel-management.spec.ts`. They pass on re-run.
+7. ~~Walking routes~~ **Done.** `walking_routes.preview` retries a busy router (429, 502-504) or a dropped connection
+   twice, after 0.5 s and 1.5 s; a definite error (such as a 400) is not retried. Worst case is about 17 s before
+   "Street route unavailable". Not tried against the live FOSSGIS server while it was failing.
+8. ~~Flaky tests~~ **Hardened; could not reproduce here.** On this computer all three passed 48 times in a row alone,
+   and the full suite passed 3x, 2x and once with 8 workers. Likely causes fixed anyway:
+   - `v3-journey.spec.ts`: the phone view switch used `isVisible()`, which does not wait, so a slow render skipped the
+     switch; it now uses `showView` (in `studio-tools.ts`), which decides from the viewport. The draft stop count after
+     Redo is polled instead of read once.
+   - `atlas-design.spec.ts`: the 7 s per-action limit is now 15 s; one slow screen of 18 failed it under parallel load.
+   - `travel-management.spec.ts` viewer test: waits 20 s (was 12 s) for the editor's 8-second shortlist refresh.
+   Other tests still use `if (await x.isVisible())` for the view switch; move them to `showView` if they flake.
+
+9. **Meal checks (added December 10).** After each AI save, `_meal_checks` in `assistant.py` reports days with more
+   than 3 food stops, two lunches or dinners, or no lunch (11:00-14:30) or dinner (17:30-21:30) as `meal_checks`, and
+   the instructions tell the model to fix them. Food stops under 45 minutes count as a café or snack, not a meal.
 
 ## Not now
 
@@ -90,6 +159,7 @@ Don't start these unless asked:
 
 - The design Stop hook flags `.ta-add-button` in `planner.css` as a "side-tab". It is the divider inside the "Add to
   day" split button, a false positive, and was left as is.
+- The browser suites serve the built app in `apps/web/.next`. Run `npm run build` first, or they test a stale build.
 - After merging someone else's work, run `npx tsc --noEmit -p .` in `apps/web`: a past merge left broken JSX that only
   showed up at runtime.
 

@@ -35,7 +35,8 @@ test("lets an invited viewer suggest and vote before an editor adds a visit", as
     await friend.getByRole("button", { name: "Prefer (0)", exact: true }).click();
     await expect(friend.getByRole("button", { name: "Prefer (1)", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(friend.getByRole("button", { name: "Add to day", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Riverside garden" })).toBeVisible({ timeout: 12000 });
+    // The editor's shortlist refreshes every 8 s; allow a full cycle plus a slow request under parallel load.
+    await expect(page.getByRole("heading", { name: "Riverside garden" })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole("button", { name: "Prefer (1)", exact: true })).toHaveAttribute("aria-pressed", "false");
     await page.getByLabel("Day for new visits").selectOption("2027-05-11");
     await page.getByRole("button", { name: "Add to day", exact: true }).click();
