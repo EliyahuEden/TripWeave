@@ -12,11 +12,11 @@ from datetime import date, time
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import evidence, route_planning, trips
-from .feasibility import validate
+from . import assistant_checks, evidence, route_planning, trips
+from .feasibility import Fact, usable_travel, validate
 from .models import Activity, Place, Trip, TripDay
 
-ACTIONS = ("add", "remove", "move", "retime", "clear_day")
+ACTIONS = ("add", "replace", "remove", "move", "retime", "clear_day")
 DEFAULT_MINUTES = {"attraction": 90, "museum": 120, "park": 75, "restaurant": 75, "cafe": 40,
                    "nightlife": 90, "shopping": 60, "hotel": 30}
 CATEGORY = {"attraction": "Sightseeing", "museum": "Culture", "park": "Nature", "restaurant": "Food", "cafe": "Food",
@@ -30,8 +30,8 @@ OPERATION_SCHEMA = {
     "properties": {
         "action": {"type": "string", "enum": list(ACTIONS)},
         "day": {"type": ["integer", "null"], "description": "1-based trip day. Needed for add, move and clear_day."},
-        "place_ref": {"type": ["string", "null"], "description": "A ref returned by search_places. Needed for add."},
-        "activity_id": {"type": ["string", "null"], "description": "Existing activity id for remove, move and retime."},
+        "place_ref": {"type": ["string", "null"], "description": "A ref returned by search_places. Needed for add or replace."},
+        "activity_id": {"type": ["string", "null"], "description": "Existing activity id for replace, remove, move and retime."},
         "position": {"type": ["integer", "null"], "description": "0-based position in the day; null adds at the end."},
         "start_time": {"type": ["string", "null"], "description": "Local 24-hour time HH:MM, or null."},
         "duration_minutes": {"type": ["integer", "null"]},
@@ -75,7 +75,8 @@ def trip_days(db: Session, trip: Trip) -> list[date]:
 
 
 def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: dict[str, PlaceRef], *,
-          long_travel: list[str] | None = None) -> tuple[list[str], list[str]]:
+          long_travel: list[str] | None = None, review: dict[str, list[str]] | None = None,
+          step_free: bool = False) -> tuple[list[str], list[str]]:
     """Apply `operations` in order. Returns (what changed, schedule warnings). Raises EditError on a bad edit."""
     if not operations:
         raise EditError("No changes were given.")
@@ -123,13 +124,26 @@ def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: 
         notes = op.get("notes")
         if notes is not None and (not isinstance(notes, str) or len(notes) > 400):
             raise EditError("Notes must be under 400 characters.")
-        if action == "add":
+        if action in ("add", "replace"):
             ref = refs.get(op.get("place_ref") or "")
             if ref is None:
                 raise EditError(f"Unknown place_ref {op.get('place_ref')!r}. Use a ref returned by search_places in this conversation.")
-            day = day_of(op.get("day"))
+            previous = activity(op.get("activity_id")) if action == "replace" else None
+            if previous and previous.locked:
+                raise EditError(f"{place_name(previous)} is locked and cannot be replaced.")
+            day = previous.day if previous else day_of(op.get("day"))
+            position = previous.position if previous else op.get("position")
+            duration = previous.duration_minutes if previous else ref.duration_minutes or DEFAULT_MINUTES.get(ref.kind, 60)
+            start = previous.start_time if previous and op.get("start_time") is None else _clock(op.get("start_time"))
+            if previous:
+                old_name = place_name(previous)
+                old_place = db.get(Place, previous.place_id)
+                if old_place and (old_place.name, old_place.latitude, old_place.longitude) == (
+                    ref.name, ref.latitude, ref.longitude,
+                ):
+                    raise EditError("Choose a different place to replace this stop.")
+                drop(previous)
             ordered = trips.activity_rows(db, trip.id, day)
-            position = op.get("position")
             position = len(ordered) if position is None else position
             if type(position) is not int or not 0 <= position <= len(ordered):
                 raise EditError(f"Position must be between 0 and {len(ordered)} on day {op.get('day')}.")
@@ -139,15 +153,18 @@ def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: 
             }, "manual" if ref.provider_place_id else "sample")
             place.provider_place_id = ref.provider_place_id
             row = Activity(trip_id=trip.id, place_id=place.id, day=day, position=position,
-                           duration_minutes=_minutes(op.get("duration_minutes"), ref.duration_minutes or DEFAULT_MINUTES.get(ref.kind, 60)),
-                           start_time=_clock(op.get("start_time")), locked=False, notes=(notes or "").strip())
+                           duration_minutes=_minutes(op.get("duration_minutes"), duration),
+                           start_time=start, locked=False, notes=(notes or "").strip())
             db.add(row)
             db.flush()
             ordered.insert(position, row)
             renumber(day, ordered)
             touched.add(day)
-            added_ids.add(row.id)
-            changes.append(f"Added {ref.name} to day {op['day']}")
+            if previous:
+                changes.append(f"Replaced {old_name} with {ref.name}")
+            else:
+                added_ids.add(row.id)
+                changes.append(f"Added {ref.name} to day {op['day']}")
         elif action == "remove":
             row = activity(op.get("activity_id"))
             if row.locked:
@@ -200,12 +217,22 @@ def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: 
             changes.append(f"Cleared {len(removed)} stops from day {op['day']}")
     db.flush()
     plan = evidence.snapshot(db, trip)
+    places = assistant_checks.place_evidence(db, plan, touched) if review is not None else {}
     if long_travel is not None:
-        route_changes = _review_routes(db, plan, days, touched, added_ids, long_travel)
+        travel = {}
+        route_changes = _review_routes(db, plan, days, touched, added_ids, long_travel, travel)
         if route_changes:
             changes = route_changes + changes
+            openings = plan.openings
             plan = evidence.snapshot(db, trip)
+            plan.openings.update(openings)
+        if review is not None:
+            for key, fact in travel.items():
+                if not usable_travel(plan.travel.get(key), plan.at):
+                    plan.travel[key] = fact
     result = validate(plan.stops, plan.zone, **plan.options())
+    if review is not None:
+        review.update(assistant_checks.schedule_review(plan, result, places, days, touched, step_free))
     warnings = sorted({item.code for item in result.diagnostics if item.severity in ("conflict", "preference")})
     return changes, warnings
 
@@ -215,7 +242,7 @@ def _travel_time(minutes: int) -> str:
     return f"{hours} h {rest:02d} min" if hours else f"{rest} min"
 
 
-def _review_routes(db, plan, days, touched, added_ids, long_travel):
+def _review_routes(db, plan, days, touched, added_ids, long_travel, travel: dict[tuple[str, str, date], Fact[int]]):
     rows = {row.id: row for row in plan.rows}
     route_changes = []
     for number, day in enumerate(days, 1):
@@ -225,6 +252,9 @@ def _review_routes(db, plan, days, touched, added_ids, long_travel):
         matrix, places = route_planning.day_matrix(db, plan, stops, editing=True)
         if not matrix:
             continue
+        ids = {stop.id: stop.place_id for stop in stops}
+        travel.update({(ids[first], ids[second], day): fact for (first, second), fact in matrix.items()
+                       if ids[first] != ids[second]})
         new_stops = frozenset(stop.id for stop in stops if stop.id in added_ids)
         if len(new_stops) >= 3 and day not in plan.protected_days and len(matrix) == len(stops) * (len(stops) - 1):
             route = route_planning.reorder(plan, stops, day, matrix, places, flexible_ids=new_stops)

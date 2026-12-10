@@ -26,6 +26,7 @@ def place(index, entry, kind, base=LISBON):
         "location": {"latitude": base[0] + index * 0.004, "longitude": base[1] + index * 0.003},
         "formattedAddress": f"{index + 1} Rua Exemplo, Lisbon", "rating": rating, "userRatingCount": 120 + index,
         "priceLevel": ["PRICE_LEVEL_FREE", "PRICE_LEVEL_INEXPENSIVE", "PRICE_LEVEL_MODERATE"][price],
+        "regularOpeningHours": {"weekdayDescriptions": ["Tuesday: 10:00 AM – 8:00 PM"]},
         "editorialSummary": {"text": f"A test place called {name}."},
     }
 
@@ -39,22 +40,46 @@ def op(action, day, ref=None, start=None):
             "start_time": start, "duration_minutes": None, "notes": None}
 
 
-def answer(text, refs=(), suggestions=("Make day 2 more relaxed",)):
-    sections = [{"title": "Suggestions", "body": "Picked for this test.", "place_refs": list(refs)}] if refs else []
+def answer(text, refs=(), suggestions=("Make day 2 more relaxed",), sections=None):
+    if sections is None:
+        sections = [{"title": "Suggestions", "body": "Picked for this test.", "place_refs": list(refs),
+                     "day": None, "time_blocks": []}] if refs else []
     return tool("reply", {"text": text, "sections": sections, "suggestions": list(suggestions)}, "reply")
+
+
+def day_section(day, title, blocks):
+    return {"title": title, "body": "", "day": day, "place_refs": [], "time_blocks": [
+        {"period": period, "body": body, "place_refs": refs} for period, body, refs in blocks
+    ]}
 
 
 def script(request: str, round_number: int):
     """The next model output for this request, after `round_number` rounds of tool results."""
     text = request.casefold()
-    if "seafood" in text:
+    if "find alternatives to" in text:
+        steps = [tool("get_itinerary", {}, 1),
+                 tool("search_places", {"query": "top sights", "kind": "attraction", "destination": None}, 2),
+                 answer("Here are some nearby alternatives.", ["P1", "P2"])]
+    elif "seafood" in text:
         steps = [tool("search_places", {"query": "seafood", "kind": "restaurant", "destination": None}, 1),
                  answer("Two seafood spots near the river.", ["P1", "P2"])]
+    elif "step-free evening" in text:
+        steps = [tool("search_places", {"query": "accessible sights", "kind": "attraction", "destination": None}, 1),
+                 tool("update_itinerary", {"operations": [op("add", 1, "P1", "18:00"), op("add", 1, "P2", "19:35")],
+                                           "check_step_free": True}, 2),
+                 answer("Here’s your evening plan.")]
     elif text.startswith("plan every day"):
         steps = [tool("search_places", {"query": "top sights", "kind": "attraction", "destination": None}, 1),
                  tool("update_itinerary", {"operations": [op("add", 1, "P1", "10:00"), op("add", 1, "P2", "14:00"),
                                                           op("add", 2, "P3", "10:00")]}, 2),
-                 answer("Your days are planned.")]
+                 answer("Your days are planned.", sections=[
+                     day_section(1, "Castle and tram museum", [
+                         ("morning", "Start at the viewpoint.", ["P1"]),
+                         ("afternoon", "Spend the afternoon at the tram museum.", ["P2"]),
+                         ("evening", "Keep the evening flexible.", []),
+                     ]),
+                     day_section(2, "Riverside walk", [("morning", "Explore the garden.", ["P3"])]),
+                 ])]
     elif text.startswith("plan a zigzag day"):
         steps = [tool("search_places", {"query": "top sights", "kind": "attraction", "destination": None}, 1),
                  tool("update_itinerary", {"operations": [op("add", 1, "P1", "09:00"), op("add", 1, "P2", "12:00"),
@@ -93,9 +118,18 @@ class Handler(BaseHTTPRequestHandler):
             center = (body.get("locationBias") or {}).get("circle", {}).get("center") or {}
             base = (center["latitude"], center["longitude"]) if "latitude" in center else LISBON
             BASES.add(base)
-            group = "seafood" if "seafood" in body.get("textQuery", "").casefold() else "sights"
+            query = body.get("textQuery", "").casefold()
+            group = "seafood" if "seafood" in query else "sights"
             kind = body.get("includedType") or "tourist_attraction"
-            return self.send(200, {"places": [place(i, e, kind, base) for i, e in enumerate(PLACES[group])]})
+            matches = [place(i, e, kind, base) for i, e in enumerate(PLACES[group])]
+            if "accessible sights" in query:
+                for match in matches:
+                    match["id"] = "stepfree-" + match["id"]
+                matches[0]["regularOpeningHours"]["periods"] = [
+                    {"open": {"day": 1, "hour": 9}, "close": {"day": 1, "hour": 19}},
+                ]
+                matches[0]["accessibilityOptions"] = {"wheelchairAccessibleEntrance": False}
+            return self.send(200, {"places": matches})
         if self.path == "/routes/directions/v2:computeRoutes":
             if body.get("travelMode") == "TRANSIT":
                 line = {"nameShort": "28", "vehicle": {"type": "TRAM"}}
@@ -103,15 +137,25 @@ class Handler(BaseHTTPRequestHandler):
                     {"travelMode": "WALK"}, {"travelMode": "TRANSIT", "transitDetails": {"transitLine": line}}]}]}]})
             return self.send(200, {"routes": [{"duration": "380s", "distanceMeters": 520}]})
         if self.path == "/routes/distanceMatrix/v2:computeRouteMatrix":
+            def latitude(point):
+                return point["waypoint"]["location"]["latLng"]["latitude"]
+
             def index(point):
-                latitude = point["waypoint"]["location"]["latLng"]["latitude"]
+                latitude_value = point["waypoint"]["location"]["latLng"]["latitude"]
                 for base in BASES:
-                    step = round((latitude - base[0]) / 0.004)
-                    if 0 <= step <= 5 and abs(latitude - base[0] - step * 0.004) < 1e-6:
+                    step = round((latitude_value - base[0]) / 0.004)
+                    if 0 <= step <= 5 and abs(latitude_value - base[0] - step * 0.004) < 1e-6:
                         return step
-                return 0
+                return round((latitude_value - LISBON[0]) / 0.004)
 
             times = {(0, 1): 42, (1, 2): 32, (0, 2): 7}
+            if max(map(latitude, body["origins"])) - min(map(latitude, body["origins"])) > 1:
+                # Faro, Lisbon, Coimbra, Porto are in ascending latitude order.
+                def index(point):
+                    city_latitudes = [37.02, 38.72, 40.21, 41.15]
+                    return min(range(len(city_latitudes)), key=lambda i: abs(latitude(point) - city_latitudes[i]))
+
+                times = {(1, 2): 80, (2, 3): 65, (0, 3): 180, (1, 3): 190, (0, 2): 200}
             return self.send(200, [
                 {"originIndex": i, "destinationIndex": j, "status": {}, "condition": "ROUTE_EXISTS",
                  "duration": f"{60 * times.get(tuple(sorted((index(origin), index(dest)))), 18)}s"}

@@ -42,10 +42,60 @@ test("finds real places and adds one to a chosen day", async ({ page }) => {
   await expect(log.getByRole("heading", { name: "Harbour Fish House" })).toBeVisible();
   await expect(log.getByText("4.6")).toBeVisible();
   await log.getByLabel("Day for Harbour Fish House").selectOption("2027-05-11");
+  await log.getByRole("button", { name: "Show Harbour Fish House on map" }).click();
+  const map = page.getByRole("region", { name: "Interactive map" });
+  await expect(map.getByRole("button", { name: "Preview Harbour Fish House suggestion" })).toBeVisible();
+  expect(await stops(page, trip.id)).toEqual([]);
+  await assistant(page);
   await log.getByRole("listitem").filter({ hasText: "Harbour Fish House" }).getByRole("button", { name: "Add" }).click();
   await expect.poll(() => stops(page, trip.id)).toEqual(["2027-05-11 Harbour Fish House"]);
   // Only a search, so nothing to keep or undo.
   await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toHaveCount(0);
+  const views = page.getByRole("group", { name: "Studio view" });
+  if (await views.isVisible()) await views.getByRole("button", { name: "List", exact: true }).click();
+  await page.getByRole("button", { name: /Day 2, Tue/ }).click();
+  const card = page.getByRole("button", { name: /Harbour Fish House.*Suggested visit/ });
+  await expect(card).toContainText("Typical hours: 10:00 AM – 8:00 PM · Google Maps");
+  await expect(card).toContainText("Price level: Moderate · Google Maps");
+});
+
+test("shows opening-hours, travel and accessible-entrance checks for an AI edit", async ({ page }) => {
+  const trip = await newTrip(page);
+  await page.goto(`/trips/${trip.id}/studio`);
+  const panel = await ask(page, "Plan a step-free evening");
+  await panel.getByText(/Schedule checks ·/).click();
+  await expect(panel.getByText(/Castle Viewpoint does not fit its opening hours/)).toBeVisible();
+  await expect(panel.getByText(/Allow about .* min from Castle Viewpoint to Old Tram Museum/)).toBeVisible();
+  await expect(panel.getByText(/no wheelchair-accessible entrance for Castle Viewpoint/)).toBeVisible();
+  await expect(panel.getByText(/entrance access is unverified for Old Tram Museum/)).toBeVisible();
+});
+
+test("finds alternatives for a selected stop and replaces it in one undoable edit", async ({ page }) => {
+  const trip = await newTrip(page);
+  const api = `/api/v1/trips/${trip.id}`;
+  const added = await page.request.post(api + "/activities", { data: {
+    day: "2027-05-11", duration_minutes: 45, start_time: "15:30", revision: trip.revision,
+    place: { name: "My first stop", category: "Sightseeing", latitude: 38.7139, longitude: -9.1394 },
+  } });
+  expect(added.status()).toBe(201);
+  await page.goto(`/trips/${trip.id}/studio`);
+  await page.getByRole("button", { name: /Day 2, Tue/ }).click();
+  await page.getByRole("button", { name: /My first stop.*Suggested visit/ }).click();
+  await page.getByRole("button", { name: "Find alternatives" }).click();
+  const panel = page.getByRole("region", { name: "AI trip assistant" });
+  const replace = panel.getByRole("button", { name: "Replace My first stop with Castle Viewpoint" });
+  await expect(replace).toBeVisible();
+  expect(await stops(page, trip.id)).toEqual(["2027-05-11 My first stop"]);
+  await replace.click();
+  const decision = page.getByRole("region", { name: "Itinerary updated by AI" });
+  await expect(decision).toContainText("1 change");
+  const changed = await (await page.request.get(api)).json() as Trip;
+  expect(changed.activities).toHaveLength(1);
+  expect(changed.activities[0]).toMatchObject({
+    day: "2027-05-11", position: 0, start_time: "15:30:00", duration_minutes: 45, place: { name: "Castle Viewpoint" },
+  });
+  await decision.getByRole("button", { name: "Return to previous version" }).click();
+  await expect.poll(() => stops(page, trip.id)).toEqual(["2027-05-11 My first stop"]);
 });
 
 test("plans the trip from the prompt page hand-off and keeps the new version", async ({ page }) => {
@@ -55,6 +105,11 @@ test("plans the trip from the prompt page hand-off and keeps the new version", a
   await expect(decision).toContainText("3 changes", { timeout: 20_000 });
   await expect.poll(() => stops(page, trip.id)).toEqual([
     "2027-05-10 Castle Viewpoint", "2027-05-10 Old Tram Museum", "2027-05-11 Riverside Garden"]);
+  const log = page.getByRole("log", { name: "Conversation" });
+  await expect(log.getByRole("heading", { name: "Day 1 · Castle and tram museum" })).toBeVisible();
+  await expect(log.getByRole("region", { name: "Afternoon", exact: true })).toContainText("Old Tram Museum");
+  await expect(log.getByRole("region", { name: "Evening", exact: true })).toContainText("Keep the evening flexible.");
+  await expect(log.getByLabel("Day for Riverside Garden")).toHaveValue("2027-05-11");
   await expect(page).not.toHaveURL(/ai=plan/);
   await decision.getByRole("button", { name: "Keep new version" }).click();
   await expect(decision).toHaveCount(0);

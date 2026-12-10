@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { DraftPlaces } from "../../draft-places";
 import { DestinationMap } from "../../destination-map";
 import { destinationPresets, type WorldPoint } from "../../destination-presets";
+import { guideCity, journeyGuides } from "../../journey-guides";
 import { PhotoCredit } from "../../public-shell";
 import { PlannerShell } from "../../planner-shell";
 import { TripShelf } from "../../trips/trip-library";
@@ -474,6 +475,10 @@ export function PromptPlanner({ structured = false, initialDestination }: {
   const photoCity = !reviewing || (names.length === 1 && names[0].toLowerCase() === cover.title.toLowerCase());
   if (structured && brief) {
     const named = route.filter(stop => stop.name.trim());
+    const guide = named.length === 1 ? journeyGuides.find(item => {
+      const city = guideCity(item);
+      return cityName(named[0].name.split(",")[0]) === cityName(city.name) && named[0].timezone === city.zone;
+    }) : undefined;
     const text = query.trim();
     const found = lookup?.query === text ? lookup : undefined;
     const searching = text.length >= 2 && (!found || found.status === "busy");
@@ -570,6 +575,10 @@ export function PromptPlanner({ structured = false, initialDestination }: {
           {[1, 2, 3, 4, 5, 6, 7].map(days => <button key={days} type="button" className="tp-chip" aria-pressed={draftLength === days} onClick={() => setDraftLength(days)}>
             {days} {days === 1 ? "day" : "days"}</button>)}
         </div>
+        {guide && <button type="button" className="tp-chip tp-duration-tip" aria-pressed={draftLength === guide.days.length}
+          onClick={() => setDraftLength(guide.days.length)}>
+          <Compass size={15} aria-hidden="true" /> Recommended for {guideCity(guide).name} · {guide.days.length} days
+        </button>}
         <h3 id="plan-month-title">Month <small>optional</small></h3>
         <div className="tp-chip-grid" role="group" aria-label="Preferred travel month (optional)">
           <button type="button" className="tp-chip" aria-pressed={!travelMonth} onClick={() => setTravelMonth("")}>Any month</button>
@@ -586,49 +595,50 @@ export function PromptPlanner({ structured = false, initialDestination }: {
     </div>;
 
     const prefsPanel = <div className="tp-pop tp-pop-prefs" id="plan-prefs-panel" role="dialog" aria-label="Travel preferences">
-      {choiceSet("Travel companions", ["Solo", "Couple", "Family", "Friends"] as const, preferences.companions, companions => {
-        setPreferences({ ...preferences, companions });
-        // Solo and Couple fix the headcount; Family and Friends need at least three, and keep a larger group.
-        const count = { Solo: 1, Couple: 2 }[companions as string];
-        if (count) update({ travelers: count });
-        else if (companions && (brief.travelers ?? 1) < 3) update({ travelers: 3 });
-      })}
-      <div className="tp-pop-row">
-        <h3>Travelers</h3>
-        <div className="tp-stepper">
-          <button type="button" className="tp-icon-button" aria-label="Fewer travelers" disabled={(brief.travelers ?? 1) <= 1} onClick={() => update({ travelers: Math.max(1, (brief.travelers ?? 1) - 1) })}><Minus size={15} aria-hidden="true" /></button>
-          <label className="sr-only" htmlFor="plan-travelers">Travelers</label>
-          <input id="plan-travelers" type="number" min={1} max={20} value={brief.travelers ?? ""} onChange={event => update({ travelers: event.target.valueAsNumber || null })} />
-          <button type="button" className="tp-icon-button" aria-label="More travelers" disabled={(brief.travelers ?? 1) >= 20} onClick={() => update({ travelers: Math.min(20, (brief.travelers ?? 0) + 1) })}><Plus size={15} aria-hidden="true" /></button>
+      <div className="tp-prefs-options">
+        {choiceSet("Travel companions", ["Solo", "Couple", "Family", "Friends"] as const, preferences.companions, companions => {
+          setPreferences({ ...preferences, companions });
+          // Solo and Couple fix the headcount; Family and Friends need at least three, and keep a larger group.
+          const count = { Solo: 1, Couple: 2 }[companions as string];
+          if (count) update({ travelers: count });
+          else if (companions && (brief.travelers ?? 1) < 3) update({ travelers: 3 });
+        })}
+        <div className="tp-pop-row">
+          <h3>Travelers</h3>
+          <div className="tp-stepper">
+            <button type="button" className="tp-icon-button" aria-label="Fewer travelers" disabled={(brief.travelers ?? 1) <= 1} onClick={() => update({ travelers: Math.max(1, (brief.travelers ?? 1) - 1) })}><Minus size={15} aria-hidden="true" /></button>
+            <label className="sr-only" htmlFor="plan-travelers">Travelers</label>
+            <input id="plan-travelers" type="number" min={1} max={20} value={brief.travelers ?? ""} onChange={event => update({ travelers: event.target.valueAsNumber || null })} />
+            <button type="button" className="tp-icon-button" aria-label="More travelers" disabled={(brief.travelers ?? 1) >= 20} onClick={() => update({ travelers: Math.min(20, (brief.travelers ?? 0) + 1) })}><Plus size={15} aria-hidden="true" /></button>
         </div>
+        <fieldset className="tp-choice"><legend>Travel style</legend><div className="tp-chips">
+          {visualInterests.map(({ value, label, icon: Icon }) => <label key={value} className="tp-chip"><input type="checkbox" checked={brief.interests.includes(value)}
+            onChange={event => update({ interests: event.target.checked ? [...brief.interests, value] : brief.interests.filter(item => item !== value) })} />
+            <Icon size={15} aria-hidden="true" />{label}</label>)}
+          {(Object.keys(travelThemes) as TravelTheme[]).map(theme => <label key={theme} className="tp-chip">
+            <input type="checkbox" checked={preferences.themes?.includes(theme) ?? false} onChange={event => {
+              const selected = preferences.themes ?? [];
+              setPreferences({ ...preferences, themes: event.target.checked ? [...selected, theme] : selected.filter(item => item !== theme) });
+            }} />{theme}</label>)}
+        </div></fieldset>
+        <fieldset className="tp-choice"><legend>Travel pace</legend><div className="tp-chips">
+          {([["relaxed", "Relaxed"], ["balanced", "Balanced"], ["active", "Active"]] as const).map(([value, label]) =>
+            <button key={value} type="button" className="tp-chip" aria-pressed={(brief.pace ?? "balanced") === value} onClick={() => update({ pace: value })}>{label}</button>)}
+        </div></fieldset>
+        {choiceSet("Accommodation", ["Hotel", "Apartment", "Hostel"] as const, preferences.accommodation, accommodation => setPreferences({ ...preferences, accommodation }))}
+        {choiceSet("Day’s rhythm", ["Early starts", "Later starts", "Flexible"] as const, preferences.rhythm, rhythm => setPreferences({ ...preferences, rhythm }))}
+        <label className="tp-check"><input type="checkbox" checked={brief.protect_arrival} onChange={event => update({ protect_arrival: event.target.checked })} /> Leave arrival day open</label>
+        {!!cityPlaces.length && <fieldset className="tp-choice"><legend>Must-visit places <small>up to 3</small></legend><div className="tp-chips">
+          {cityPlaces.map(place => <label key={place.id} className="tp-chip"><input type="checkbox" checked={brief.must_visit.includes(place.id)}
+            disabled={brief.must_visit.length >= 3 && !brief.must_visit.includes(place.id)}
+            onChange={event => update({ must_visit: event.target.checked ? [...brief.must_visit, place.id] : brief.must_visit.filter(id => id !== place.id) })} />{place.name}</label>)}
+        </div></fieldset>}
+        <label className="tp-field-stack">Budget range and currency<input value={preferences.budget} maxLength={120} placeholder="e.g. 900–1,200 EUR"
+          onChange={event => setPreferences({ ...preferences, budget: event.target.value })} /></label>
+        <label className="tp-field-stack">Other needs<textarea value={preferences.instructions} maxLength={600} rows={3} placeholder="Accessibility, dietary needs, anything else"
+          onChange={event => setPreferences({ ...preferences, instructions: event.target.value })} />
+          <small className="tp-count">{preferences.instructions.length}/600</small></label>
       </div>
-      <fieldset className="tp-choice"><legend>Travel style</legend><div className="tp-chips">
-        {visualInterests.map(({ value, label, icon: Icon }) => <label key={value} className="tp-chip"><input type="checkbox" checked={brief.interests.includes(value)}
-          onChange={event => update({ interests: event.target.checked ? [...brief.interests, value] : brief.interests.filter(item => item !== value) })} />
-          <Icon size={15} aria-hidden="true" />{label}</label>)}
-        {(Object.keys(travelThemes) as TravelTheme[]).map(theme => <label key={theme} className="tp-chip">
-          <input type="checkbox" checked={preferences.themes?.includes(theme) ?? false} onChange={event => {
-            const selected = preferences.themes ?? [];
-            setPreferences({ ...preferences, themes: event.target.checked ? [...selected, theme] : selected.filter(item => item !== theme) });
-          }} />{theme}</label>)}
-      </div></fieldset>
-      <fieldset className="tp-choice"><legend>Travel pace</legend><div className="tp-chips">
-        {([["relaxed", "Relaxed"], ["balanced", "Balanced"], ["active", "Active"]] as const).map(([value, label]) =>
-          <button key={value} type="button" className="tp-chip" aria-pressed={(brief.pace ?? "balanced") === value} onClick={() => update({ pace: value })}>{label}</button>)}
-      </div></fieldset>
-      {choiceSet("Accommodation", ["Hotel", "Apartment", "Hostel"] as const, preferences.accommodation, accommodation => setPreferences({ ...preferences, accommodation }))}
-      {choiceSet("Day’s rhythm", ["Early starts", "Later starts", "Flexible"] as const, preferences.rhythm, rhythm => setPreferences({ ...preferences, rhythm }))}
-      <label className="tp-check"><input type="checkbox" checked={brief.protect_arrival} onChange={event => update({ protect_arrival: event.target.checked })} /> Leave arrival day open</label>
-      {!!cityPlaces.length && <fieldset className="tp-choice"><legend>Must-visit places <small>up to 3</small></legend><div className="tp-chips">
-        {cityPlaces.map(place => <label key={place.id} className="tp-chip"><input type="checkbox" checked={brief.must_visit.includes(place.id)}
-          disabled={brief.must_visit.length >= 3 && !brief.must_visit.includes(place.id)}
-          onChange={event => update({ must_visit: event.target.checked ? [...brief.must_visit, place.id] : brief.must_visit.filter(id => id !== place.id) })} />{place.name}</label>)}
-      </div></fieldset>}
-      <label className="tp-field-stack">Budget range and currency<input value={preferences.budget} maxLength={120} placeholder="e.g. 900–1,200 EUR"
-        onChange={event => setPreferences({ ...preferences, budget: event.target.value })} /></label>
-      <label className="tp-field-stack">Other needs<textarea value={preferences.instructions} maxLength={600} rows={3} placeholder="Accessibility, dietary needs, anything else"
-        onChange={event => setPreferences({ ...preferences, instructions: event.target.value })} />
-        <small className="tp-count">{preferences.instructions.length}/600</small></label>
       <div className="tp-pop-foot">
         <button type="button" className="tp-link-button" onClick={() => {
           setPreferences(current => ({ ...blankTripPreferences, origin: current.origin, themes: [] }));

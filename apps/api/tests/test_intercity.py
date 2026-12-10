@@ -2,8 +2,38 @@ from datetime import UTC, date, datetime
 from itertools import permutations
 
 import pytest
+from fastapi import HTTPException
 
+from tripweave import day_routes, intercity
 from tripweave.intercity import Estimate, route_orders
+
+
+def test_city_matrix_charges_for_both_modes_and_reuses_cached_elements():
+    class Provider:
+        name = "Test matrix"
+
+        def matrix(self, origins, destinations, mode, depart, timeout):
+            return {(i, j): 75 if mode == "transit" else 90 for i in range(len(origins))
+                    for j in range(len(destinations)) if i != j}
+
+    day_routes.cache.clear()
+    cities = ["Lisbon, Portugal", "Porto, Portugal", "Coimbra, Portugal"]
+    now = datetime(2027, 5, 1, tzinfo=UTC)
+    charges = []
+    check = lambda cost, units: charges.append((cost, units))
+    research = intercity.research(Provider(), cities, date(2027, 5, 10), None, now, check)
+    assert len(research.estimates) == 12
+    assert [(item.mode, item.minutes) for item in research.estimates[::6]] == [("transit", 75), ("road", 90)]
+    assert all(item.directions_url for item in research.estimates)
+    assert intercity.research(Provider(), cities, date(2027, 5, 10), None, now, check) == research
+    assert charges == [(day_routes.LEG_COST, 9)] * 2
+
+    token = intercity.store_research("trip", 3, "editor", research)
+    assert intercity.load_research("trip", 3, "editor", token) == research.estimates
+    with pytest.raises(HTTPException, match="expired"):
+        intercity.load_research("trip", 4, "editor", token)
+    with pytest.raises(HTTPException, match="expired"):
+        intercity.load_research("trip", 3, "different-editor", token)
 
 
 @pytest.mark.parametrize("keep_endpoints", [False, True])

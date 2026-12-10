@@ -192,14 +192,20 @@ test("shows the walking route by default, labelled, and lets the traveller hide 
   await page.route("**/api/v1/walking-route", route => {
     requests++;
     const body = route.request().postDataJSON();
-    if (requests === 1) expect(body.stops).toHaveLength(2);
-    return route.fulfill({json: { coordinates: body.stops, duration_seconds: 600, distance_meters: 900 }});
+    expect(body.stops).toHaveLength(2);
+    return route.fulfill({json: { coordinates: body.stops, duration_seconds: 600, distance_meters: 900,
+      legs: [{ duration_seconds: 600, distance_meters: 900 }] }});
   });
-  await page.goto(`/trips/${trip.id}/studio`);
-  await expect(page.getByRole("heading", { name: "Two days in Lisbon" })).toBeVisible();
-  const switcher = page.getByRole("group", { name: "Studio view" });
-  if (await switcher.isVisible()) await switcher.getByRole("button", { name: "Map", exact: true }).click();
-  await expect(page.getByText("Walking · 10 min · 0.9 km")).toBeVisible();
+  await page.getByText("Walking route preview", { exact: true }).click();
+  expect(requests).toBe(0);
+  await page.getByRole("button", { name: "Preview walking route", exact: true }).click();
+  await expect(page.getByText("10 min estimated · 0.9 km")).toBeVisible();
+  await page.getByLabel("Map day").selectOption({label: "Day 2 · May 11"});
+  await expect(page.getByText("10 min estimated · 0.9 km")).toHaveCount(0);
+  await page.getByLabel("Map day").selectOption({label: "Trip overview"});
+  await expect(page.getByRole("link", { name: "Fix the map · May 10" })).toBeVisible();
+  await page.getByLabel("Map day").selectOption({label: "Day 1 · May 10"});
+  await expect(page.getByText("10 min estimated · 0.9 km")).toBeVisible();
   expect(requests).toBe(1);
   await page.getByRole("button", { name: "Hide route", exact: true }).click();
   await expect(page.getByText("Straight-line estimate", { exact: true })).toBeVisible();

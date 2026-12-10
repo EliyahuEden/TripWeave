@@ -507,6 +507,7 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
 
     class AssistantAsk(schemas.Payload):
         text: Annotated[str, Field(min_length=1, max_length=2000)]
+        stop_context: assistant.StopContext | None = None
 
     class AssistantState(BaseModel):
         available: bool
@@ -527,6 +528,10 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     @app.post("/api/v1/trips/{trip_id}/assistant/messages")
     def ask_assistant(trip_id: str, data: AssistantAsk, user: Actor, db: DB):
         trips.trip_access(db, trip_id, user.id, write=True, allow_draft=True)
+        if data.stop_context:
+            target = trips.get_activity(db, trip_id, data.stop_context.activity_id)
+            if data.stop_context.intent == "alternatives" and target.locked:
+                raise HTTPException(422, "This stop is locked and cannot be replaced.")
         actor = user.id
         db.rollback()
         model = assistant.configured()
@@ -534,7 +539,7 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
             raise HTTPException(503, "The AI assistant is not set up on this server yet.")
         operations.rate_limit(redis, "assistant", actor)
         events = assistant.run_turn(engine, trip_id, actor, data.text.strip(), model, place_search.configured(),
-                                  routes=day_routes.configured())
+                                  routes=day_routes.configured(), context=data.stop_context)
 
         def lines():
             for event in events:
@@ -557,11 +562,12 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
 
     class AddFoundPlace(schemas.Revision):
         day: date
+        message_id: Annotated[str, Field(min_length=1, max_length=80)] | None = None
 
     @app.post("/api/v1/trips/{trip_id}/assistant/places/{ref}/add")
     def add_found_place(trip_id: str, ref: str, data: AddFoundPlace, user: Actor, db: DB) -> schemas.TripView:
         trip, role = trips.trip_access(db, trip_id, user.id, write=True)
-        card = assistant.find_card(db, trip_id, ref.upper())
+        card = assistant.find_card(db, trip_id, ref.upper(), data.message_id)
         if card is None:
             raise HTTPException(404, "This place is no longer in the conversation.")
         if trip.revision != data.revision:
@@ -576,6 +582,35 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         except itinerary_edits.EditError as exc:
             raise HTTPException(422, str(exc)) from exc
         return finish(db, trip, role)
+
+    class ReplaceFoundPlace(schemas.Revision):
+        message_id: Annotated[str, Field(min_length=1, max_length=80)]
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/places/{ref}/replace")
+    def replace_found_place(trip_id: str, ref: str, data: ReplaceFoundPlace, user: Actor, db: DB):
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        if trip.revision != data.revision:
+            raise HTTPException(409, "Trip changed. Reload before replacing this stop.")
+        answer = db.get(AssistantMessage, data.message_id)
+        if answer is None or answer.trip_id != trip_id or answer.role != "assistant":
+            raise HTTPException(404, "These recommendations were not found.")
+        context = (answer.content or {}).get("stop_context") or {}
+        card = assistant.find_card(db, trip_id, ref.upper(), data.message_id)
+        if context.get("intent") != "alternatives" or card is None:
+            raise HTTPException(422, "Find alternatives for the stop before replacing it.")
+        checks: dict[str, list[str]] = {}
+        before = trip.revision
+        try:
+            changes, warnings = itinerary_edits.apply(
+                db, trip, user.id, [{"action": "replace", "activity_id": context["activity_id"], "place_ref": "selected"}],
+                {"selected": assistant._ref_from_card(card)}, review=checks,
+            )
+        except itinerary_edits.EditError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        updated = assistant.save_answer(db, trip.id, user.id, {
+            "changes": changes, "warnings": warnings, "visit_checks": [issue for day in checks.values() for issue in day],
+        }, before, trip.revision)
+        return {"message": assistant.view(updated), "trip": finish(db, trip, role)}
 
     @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/keep")
     def keep_assistant_edit(trip_id: str, message_id: str, user: Actor, db: DB) -> assistant.MessageView:
@@ -654,6 +689,13 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     def get_trip(trip_id: str, user: Actor, db: DB) -> schemas.TripView:
         return trips.detail(db, *trips.trip_access(db, trip_id, user.id))
 
+    @app.put("/api/v1/trips/{trip_id}/notes")
+    def update_trip_notes(trip_id: str, data: schemas.TripNotesUpdate, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        trips.bump(db, trip, data.revision, user.id, "trip.notes_updated")
+        trip.notes = data.notes
+        return finish(db, trip, role)
+
     @app.put("/api/v1/trips/{trip_id}/stages")
     def update_stages(trip_id: str, data: schemas.TripStagesUpdate, user: Actor, db: DB) -> schemas.TripView:
         trip, role = trips.trip_access(db, trip_id, user.id, write=True)
@@ -683,6 +725,26 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         cities = trips.summary(db, trip, role).destinations
         return intercity.view(trip, cities, trips.now().date())
 
+    @app.post("/api/v1/trips/{trip_id}/intercity/routes")
+    def intercity_routes(trip_id: str, data: intercity.CityRoutesInput, user: Actor, db: DB) -> day_routes.DayRoutes:
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        if not trip.start_date <= data.day <= trip.end_date:
+            raise HTTPException(422, "Choose a departure within the trip dates.")
+        provider = day_routes.configured()
+        if provider is None:
+            return day_routes.DayRoutes(available=False, message="Live route estimates are not set up on this server.")
+        stops, zone = intercity.city_route_pair(data, trips.summary(db, trip, role).destinations)
+        actor = user.id
+        db.rollback()
+        operations.rate_limit(redis, "day_routes", actor)
+        try:
+            legs = day_routes.day_routes(provider, stops, data.day, zone, lambda key: provider_budget.reserve(engine, key),
+                                          compare_modes=True)
+        except ProviderUnavailable as exc:
+            raise HTTPException(503, "Route estimates are temporarily unavailable. Try again in a moment.") from exc
+        return day_routes.DayRoutes(available=True, source=provider.name, legs=sorted(legs, key=lambda leg: leg.minutes),
+                                    message=None if legs else "No road or public transit route was found for these cities.")
+
     @app.put("/api/v1/trips/{trip_id}/intercity/evidence")
     def save_intercity_evidence(trip_id: str, data: intercity.EvidenceUpdate, user: Actor, db: DB) -> intercity.EvidenceView:
         trip, role = trips.trip_access(db, trip_id, user.id, write=True)
@@ -696,12 +758,40 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
     @app.post("/api/v1/trips/{trip_id}/intercity/compare")
     def compare_intercity(trip_id: str, data: intercity.ReviewInput, user: Actor, db: DB) -> intercity.Review:
         trip, role = trips.trip_access(db, trip_id, user.id)
-        return intercity.compare(db, trip, role, trips.summary(db, trip, role).destinations, data, trips.now().date())
+        cities = trips.summary(db, trip, role).destinations
+        at = trips.now().replace(tzinfo=UTC)
+        if not data.include_live_estimates:
+            return intercity.compare(db, trip, role, cities, data, at.date())
+        intercity.require_review(trip, cities, data.revision)
+        provider = day_routes.configured()
+        if provider is None:
+            review = intercity.compare(db, trip, role, cities, data, at.date())
+            review.live_message = "Google Maps estimates are unavailable. Showing your saved estimates."
+            return review
+        actor, start = user.id, trip.start_date
+        db.rollback()
+        operations.rate_limit(redis, "day_routes", actor)
+        try:
+            result = intercity.research(provider, cities, start, data.mode, at,
+                                        lambda key, units: provider_budget.reserve(engine, key, units))
+        except provider_budget.DailyLimitReached as exc:
+            raise HTTPException(503, "Live route estimates are paused until tomorrow. The daily limit was reached.") from exc
+        except ProviderUnavailable as exc:
+            raise HTTPException(503, "Live route estimates are temporarily unavailable.") from exc
+        trip, role = trips.trip_access(db, trip_id, actor)
+        review = intercity.compare(db, trip, role, cities, data, at.date(), result.estimates)
+        review.live_message = result.message
+        if result.estimates:
+            review.research_id = intercity.store_research(trip_id, data.revision, actor, result)
+        return review
 
     @app.post("/api/v1/trips/{trip_id}/intercity/apply")
     def apply_intercity(trip_id: str, data: intercity.ApplyOrder, user: Actor, db: DB) -> schemas.TripView:
         trip, role = trips.trip_access(db, trip_id, user.id, write=True)
-        review = intercity.compare(db, trip, role, trips.summary(db, trip, role).destinations, data, trips.now().date())
+        cities = trips.summary(db, trip, role).destinations
+        intercity.require_review(trip, cities, data.revision)
+        live = intercity.load_research(trip_id, trip.revision, user.id, data.research_id) if data.research_id else []
+        review = intercity.compare(db, trip, role, cities, data, trips.now().date(), live)
         if not review.can_apply:
             raise HTTPException(409, "Changing the city order requires a trip without saved stages, activities or commitments.")
         order = next((order for order in review.alternatives if order.id == data.order_id), None)

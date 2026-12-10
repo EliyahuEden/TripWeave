@@ -54,6 +54,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setenv(place_search.SEARCH_COST, "32000")
     monkeypatch.setenv(place_search.PHOTO_COST, "7000")
     place_search.cache.clear()
+    place_search._cards.clear()
     return create_app(url, embedded_planner=False)
 
 
@@ -75,6 +76,70 @@ def ask(client, trip_id, text):
     assert response.status_code == 200, response.text
     assert response.headers["content-type"].startswith("application/x-ndjson")
     return [json.loads(line) for line in response.text.splitlines() if line]
+
+
+def test_reply_groups_grounded_places_in_time_order():
+    turn = assistant.Turn(None, "trip", "actor", None)
+    turn.cards = {"P1": {"name": "Market"}}
+    result = assistant._clean_reply(turn, {"sections": [{
+        "day": 2, "title": "Market day", "place_refs": ["P1"],
+        "time_blocks": [
+            {"period": "evening", "body": "Keep the evening free."},
+            {"period": "morning", "body": "Explore the market.", "place_refs": ["P1", "P1", "P99"]},
+        ],
+    }]})
+    section, = result["sections"]
+    assert section["day"] == 2 and section["place_refs"] == []
+    assert [block["period"] for block in section["time_blocks"]] == ["morning", "evening"]
+    assert section["time_blocks"][0]["place_refs"] == ["P1"]
+    assert result["places"] == {"P1": {"name": "Market"}}
+
+
+def test_selected_stop_scopes_food_search_and_disallows_edits(app, monkeypatch):
+    class Restaurants(FakeProvider):
+        def search(self, query, kind, center, radius, limit, timeout):
+            assert (kind, radius) == ("restaurant", 2500)
+            assert (center.latitude, center.longitude) == (38.710, -9.146)
+            return [place_search.parse_place(RAW, kind), place_search.parse_place(RAW | {
+                "id": "far-away", "displayName": {"text": "Far Restaurant"},
+                "location": {"latitude": 39.707, "longitude": -9.146},
+            }, kind)]
+
+    model = FakeModel(
+        [call("get_itinerary", {})],
+        [call("search_places", {"query": "food", "kind": None, "destination": None})],
+        [call("update_itinerary", {"operations": [add("P1")]})],
+        [reply("Nearby options.", [{"title": "Food", "body": "", "place_refs": ["P1", "P2"]}])],
+    )
+    use(monkeypatch, model, Restaurants())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        base = f"/api/v1/trips/{trip['id']}"
+        added = client.post(base + "/activities", json={
+            "revision": trip["revision"], "day": "2027-05-11", "duration_minutes": 45,
+            "place": {"name": "Anchor", "category": "Sightseeing", "latitude": 38.710, "longitude": -9.146},
+        }).json()
+        target = added["activities"][0]
+        response = client.post(base + "/assistant/messages", json={
+            "text": "Find food near my stop",
+            "stop_context": {"activity_id": target["id"], "intent": "nearby_food"},
+        })
+        assert response.status_code == 200
+        events = [json.loads(line) for line in response.text.splitlines()]
+        answer = events[-1]["message"]
+        assert list(answer["content"]["places"]) == ["P1"]
+        assert answer["content"]["stop_context"]["activity_id"] == target["id"]
+        assert answer["state"] is None and len(client.get(base).json()["activities"]) == 1
+        outputs = [json.loads(item["output"]) for item in model.seen[-1] if item.get("type") == "function_call_output"]
+        assert outputs[0]["focused_stop"]["day"] == 2 and outputs[2]["applied"] is False
+        blocked = client.post(base + "/assistant/places/p1/replace", json={
+            "revision": added["revision"], "message_id": answer["id"],
+        })
+        assert blocked.status_code == 422
+        wrong_message = client.post(base + "/assistant/places/p1/add", json={
+            "revision": added["revision"], "message_id": events[0]["message"]["id"], "day": "2027-05-11",
+        })
+        assert wrong_message.status_code == 404
 
 
 def test_assistant_searches_adds_a_real_place_and_the_edit_can_be_undone(app, monkeypatch):
@@ -525,6 +590,47 @@ def _route_result(model):
     return next(json.loads(item["output"]) for item in reversed(model.seen[-1]) if item.get("type") == "function_call_output")
 
 
+def test_visit_checks_report_hours_travel_and_step_free_access(app, monkeypatch):
+    class Places(FakeProvider):
+        def search(self, *args):
+            return [
+                place_search.parse_place(RAW | {
+                    "regularOpeningHours": {"periods": [{"open": {"day": 1, "hour": 9}, "close": {"day": 1, "hour": 19}}]},
+                    "accessibilityOptions": {"wheelchairAccessibleEntrance": False},
+                }, "restaurant"),
+                place_search.parse_place(RAW | {"id": "next", "displayName": {"text": "Dinner stop"},
+                                               "location": {"latitude": 38.709, "longitude": -9.14}}, "restaurant"),
+            ]
+
+    class Routes:
+        name = day_routes.SOURCE
+
+        def matrix(self, origins, destinations, mode, departs, timeout):
+            return {(i, j): 20 for i in range(len(origins)) for j in range(len(destinations))}
+
+    model = FakeModel(
+        [call("search_places", {"query": "dinner", "kind": "restaurant", "destination": None})],
+        [call("update_itinerary", {"operations": [add("P1", start="18:00"), add("P2", start="19:20")],
+                                   "check_step_free": True})],
+        [reply()],
+    )
+    use(monkeypatch, model, Places())
+    monkeypatch.setattr(day_routes, "configured", lambda: Routes())
+    monkeypatch.setenv(day_routes.LEG_COST, "100")
+    day_routes.cache.clear()
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        content = ask(client, trip["id"], "Plan a step-free evening")[-1]["message"]["content"]
+    checks = content["visit_checks"]
+    assert checks == next(json.loads(item["output"])["visit_checks"] for item in reversed(model.seen[-1])
+                          if item.get("type") == "function_call_output")
+    assert any("Time Out Market does not fit its opening hours" in item for item in checks)
+    assert any("Allow about 20 min" in item for item in checks)
+    assert any("no wheelchair-accessible entrance for Time Out Market" in item for item in checks)
+    assert any("access is unverified for Dinner stop" in item for item in checks)
+    assert content["step_free_check"] is True
+
+
 def test_assistant_reads_day_routes_with_slack_and_names_the_source(app, monkeypatch):
     class Routes:
         name = day_routes.SOURCE
@@ -668,3 +774,4 @@ def test_a_late_first_stop_is_reported_and_a_second_turn_cannot_overlap(app, mon
             assert ask(client, trip["id"], "More")[-1]["message"].startswith("The assistant is still working")
         finally:
             assistant._active_trips.discard(trip["id"])
+

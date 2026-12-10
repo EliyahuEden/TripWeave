@@ -157,6 +157,8 @@ class PlaceView(PlaceInput):
     provider_place_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     hours_status: Literal["unknown", "estimated", "stale"] = "unknown"
     recorded_at: str | None = None
+    typical_hours: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    price_level: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ActivityView(ActivityDetails):
@@ -185,11 +187,16 @@ class TripStagesUpdate(Revision):
     stages: list[TripStage] = Field(max_length=60)
 
 
+class TripNotesUpdate(Revision):
+    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+
+
 class TripView(TripSummary):
     preferences: TripPreferences | None = None
     stages: list[TripStage] = Field(default_factory=list)
     activity_starts: dict[str, datetime] = Field(default_factory=dict)
     activities: list[ActivityView]
+    notes: str = ""
     travel_time_status: Literal["unknown", "estimated", "partially_estimated", "stale"] = "unknown"
 
 

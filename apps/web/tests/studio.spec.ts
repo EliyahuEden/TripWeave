@@ -61,6 +61,33 @@ test("resizes and focuses workspace panels, filters pins, and adds a mapped sugg
   expect(updated.activities.some(item => item.day === trip.start_date && item.place.name === "Jinli Ancient Street")).toBeTruthy();
 });
 
+test("shows untimed stops in the overview and saves private trip notes", async ({ page }) => {
+  await page.request.post("/api/v1/auth/guest");
+  const trip = await (await page.request.post("/api/v1/trips/sample/lisbon")).json() as Trip;
+  const path = "/api/v1/trips/" + trip.id;
+  const added = await page.request.post(path + "/activities", { data: {
+    day: trip.start_date, duration_minutes: 30, revision: trip.revision,
+    place: { name: "Walk by the river", category: "Nature", latitude: null, longitude: null },
+  } });
+  expect(added.ok()).toBeTruthy();
+  await page.goto("/trips/" + trip.id + "/studio");
+  const overview = page.getByRole("button", { name: "Overview", exact: true });
+  await overview.click();
+  await page.getByRole("region", { name: "To be planned" }).getByRole("button", { name: /Walk by the river/ }).click();
+  await expect(page.getByRole("button", { name: /Walk by the river.*Any time/ })).toHaveAttribute("aria-expanded", "true");
+
+  await overview.click();
+  const notes = page.getByRole("region", { name: "Notes" });
+  await notes.getByRole("button", { name: "Add notes" }).click();
+  await notes.getByLabel("Trip notes").fill("Meet at the station.");
+  await notes.getByRole("button", { name: "Save notes" }).click();
+  await expect(notes.getByRole("button", { name: "Edit notes" })).toBeVisible();
+  await expect(notes.getByText("Meet at the station.")).toBeVisible();
+  await page.reload();
+  await overview.click();
+  await expect(notes.getByText("Meet at the station.")).toBeVisible();
+});
+
 test("creates a trip, adds an activity, syncs the map, moves and persists it", async ({ page }) => {
   await page.goto("/samples/chengdu");
   await expect(page.getByRole("heading", { name: "Four days in Chengdu" })).toBeVisible();
