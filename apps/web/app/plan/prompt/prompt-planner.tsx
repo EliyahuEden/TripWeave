@@ -45,6 +45,12 @@ const destinations = {
   chengdu: { title: "Chengdu", country: "China", image: "/chengdu.jpg",
     example: "Plan 4 days in Chengdu starting May 12, 2027 for 2 travelers. I want a balanced pace, street food and Chengdu Panda Base." },
 } as const;
+/** "Beijing, China" → "Beijing" for the trip name, unless dropping the country makes two places look the same. */
+function shortNames(names: string[]) {
+  const short = names.map(name => name.split(",")[0].trim() || name);
+  return new Set(short.map(name => name.toLowerCase())).size === short.length ? short : names;
+}
+
 // Example trips shown as cards. Each sets the prompt, and the photo follows the city it names.
 const ideas = [
   { city: "Tokyo", title: "Tokyo, Kyoto and Osaka", meta: "10 days · trains between cities",
@@ -419,7 +425,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
     setError("");
     setNeedsAccount(false);
     const input = {
-      name: (names.join(" · ").slice(0, 115) + " trip").trim(),
+      name: (shortNames(names).join(" · ").slice(0, 115) + " trip").trim(),
       destinations: confirmations,
       ...(flexibleAi ? placeholderDates(draftLength) : { start_date: brief.start_date, end_date: brief.end_date }),
       brief: {

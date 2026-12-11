@@ -118,7 +118,7 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay }: 
   const photo = place?.source === "sample" && placePhoto(place.name);
   return <div className="access-panel trip-day-panel">
     <div className="trip-day-controls">
-      <p className="local-clock"><Clock3 size={16} aria-hidden="true" /><span>Local time<strong>{dateInZone.get(timezoneForDay(trip, day)) ? new Intl.DateTimeFormat(undefined, { timeZone: timezoneForDay(trip, day), hour: "2-digit", minute: "2-digit" }).format(now) : "Unavailable"}</strong></span></p>
+      <p className="local-clock"><Clock3 size={16} aria-hidden="true" /><span>Local time<strong>{dateInZone.get(timezoneForDay(trip, day)) ? new Intl.DateTimeFormat(undefined, { timeZone: timezoneForDay(trip, day), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now) /* 24-hour, like every stop time */ : "Unavailable"}</strong></span></p>
       <label>Day in trip<select value={day} onChange={event => setViewDay(event.target.value)}>
         {dates.map(value => <option key={value} value={value}>{dateLabel(value, longDay)}{activeDates.includes(value) ? " (today)" : ""}</option>)}
       </select></label>

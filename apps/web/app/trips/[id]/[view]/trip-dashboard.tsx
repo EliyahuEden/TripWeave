@@ -27,11 +27,11 @@ const sections = {
   stages: ["Route & stages", "Set which destination each date belongs to and mark travel or rest days."],
   planning: ["AI planning workspace", "Review itinerary suggestions, evidence and the planning trace."],
   alternatives: ["Trip alternatives", "Compare the visits and tradeoffs in each available plan."],
-  conflicts: ["Schedule inspector", "Find timing conflicts and review possible fixes."],
-  commitments: ["Travel commitments", "Keep track of the transfers and reservations you’ve already arranged."],
+  conflicts: ["Schedule check", "Find timing conflicts and review possible fixes."],
+  commitments: ["Commitments", "Keep track of the transfers and reservations you’ve already arranged."],
   sharing: ["People & sharing", "Manage access and share a read-only snapshot."],
-  history: ["Journey history", "Review revisions and see who changed your itinerary."],
-  budget: ["Trip budget & insights", "Track expenses against a target in one currency."],
+  history: ["Trip history", "Review revisions and see who changed your itinerary."],
+  budget: ["Budget", "Track expenses against a target in one currency."],
 };
 
 export function TripDashboard({ id, view }: { id: string; view: TripViewName }) {
@@ -61,14 +61,15 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
   const hasStarter = trip && supportsStarter(trip);
   const blocked = (view === "budget" || view === "history") && !canManage;
   const next = "/trips/" + id + "/" + view;
-  const city = trip ? atlasCity(trip.destinations) : null;
+  // Only the overview gets the city photo; tool pages are work screens and start with a short title bar.
+  const city = trip && view === "overview" ? atlasCity(trip.destinations) : null;
   return <AtlasPage active={view} tripId={trip?.id} canManage={canManage}>
     <AtlasBreadcrumb tripName={trip?.name}>{title}</AtlasBreadcrumb>
     {!trip ? <div className="atlas-panel">
       {failure ? <><p role="alert">{failure}</p>{signIn && <Link className="button primary"
         href={"/sign-in?next=" + encodeURIComponent(next)}>Sign in</Link>}</> : <AtlasLoading>Loading your trip…</AtlasLoading>}
     </div> : <>
-      <header className={"atlas-trip-header" + (city ? " with-photo" : "")}>
+      <header className={"atlas-trip-header" + (city ? " with-photo" : "") + (view === "overview" ? "" : " tool-header")}>
         {city && <Image src={city === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg"} alt="" fill sizes="(max-width: 780px) 100vw, 1000px" />}
         <div>
           <h1>{view === "overview" ? trip.name : title}</h1>

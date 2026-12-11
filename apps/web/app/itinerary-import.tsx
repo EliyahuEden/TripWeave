@@ -43,7 +43,7 @@ export function ItineraryImport({ trip, onTrip, onBusy }: {
 
   return <div className="paste-import">
     <form onSubmit={review}>
-      <label>Itinerary file <small>optional</small><input type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"
+      <label><span className="field-label">Itinerary file <small>Optional</small></span><input type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"
         disabled={readingFile || pending || Boolean(applied)} onChange={async event => {
           const file = event.currentTarget.files?.[0];
           if (!file) return;

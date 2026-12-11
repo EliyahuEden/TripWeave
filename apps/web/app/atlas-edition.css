@@ -44,7 +44,7 @@
 .atlas-page-heading h1, .atlas-trip-header h1 { text-wrap: balance }
 .atlas-panel, .library-list > li, .atlas-start-options > section, .map-panel, .timeline-panel { box-shadow: var(--atlas-shadow) }
 .atlas-trip-header:not(.with-photo), .library-art:not(:has(img)), .start-art-icon, .start-heading { background-image: var(--atlas-contours) }
-.button.primary, .journey-page .button.primary, .journey-header .button.primary { background-color: #154e52; color: #fff }
+.button.primary, .journey-page .button.primary, .journey-header .button.primary { background-color: var(--green); color: #fff }
 .button.primary:hover:not(:disabled) { background-color: #0b3e41 }
 .library-header .button.primary, .atlas-form-actions .button.primary { background-color: var(--atlas-accent) }
 .atlas-loading, .atlas-empty, .library-state, .planner-empty { display: grid; align-content: start; justify-items: start; gap: 12px; overflow-wrap: anywhere }
@@ -215,7 +215,7 @@
 .discovery-map { min-width: 0 }.discovery-map .map-canvas { height: clamp(300px,33vw,520px) }
 .discovery-list { grid-template-columns: repeat(2,minmax(0,1fr)) }
 .discovery-list .result-thumb, .discovery-list .result-symbol { width: clamp(56px,6vw,90px); height: 70px }
-.version-list button[aria-pressed="true"]:hover { background: #154e52; color: white }
+.version-list button[aria-pressed="true"]:hover { background: var(--green); color: white }
 .budget-target { container-type: inline-size }.budget-totals dd { font-size: clamp(1.25rem,8cqi,2rem) }
 .atlas-rail .credit-link { font-weight: 450 }
 .next-stop-image { display: block; width: 100%; height: clamp(90px,16vw,162px); object-fit: cover; margin-block: 10px; border-radius: 6px }
@@ -246,4 +246,12 @@
 }
 @media (prefers-reduced-motion: reduce) {
  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important }
+}
+/* On a phone during the trip the day itself must show first: one row of trip links and a short title, not two navs and a hero. */
+@media (max-width:720px) {
+ .atlas-frame[data-view="today"] .atlas-rail :is(.atlas-primary, .atlas-trip-tools) { display: none }
+ .atlas-frame[data-view="today"] .atlas-rail .atlas-trip-links { padding-top: 0 }
+ .atlas-frame[data-view="today"] .today-view-header { min-height: 0; padding: 14px 16px; margin-bottom: 10px; gap: 8px }
+ .atlas-frame[data-view="today"] .today-view-header h1 { font-size: 1.7rem; margin-bottom: 2px }
+ .atlas-frame[data-view="today"] .today-view-header .button { min-height: 36px; padding-block: 6px }
 }

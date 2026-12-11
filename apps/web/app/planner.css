@@ -105,9 +105,10 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
   border: 1px solid var(--tp-line); border-radius: 12px; box-shadow: 0 12px 40px #101a2c24;
   animation: tp-pop .18s var(--tp-ease) both;
 }
-.tp-menu-panel { inset-inline-start: 0; width: 290px; max-height: calc(100dvh - 72px); overflow: auto; }
+/* minmax(0, 1fr): an auto grid track grows to a long trip name instead of letting it end in an ellipsis. */
+.tp-menu-panel { inset-inline-start: 0; width: 290px; max-height: calc(100dvh - 72px); overflow: hidden auto; grid-template-columns: minmax(0, 1fr); }
 .tp-panels > div { inset-inline-end: 0; min-width: 190px; }
-.tp-menu-panel nav { display: grid; gap: 1px; padding-block: 4px; }
+.tp-menu-panel nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; padding-block: 4px; }
 .tp-menu-panel nav + nav { border-top: 1px solid var(--tp-line); padding-top: 8px; }
 .tp-menu-panel p, .tp-panels > div > p { margin: 2px 8px 4px; color: var(--tp-faint); font-size: 12px; font-weight: 650; }
 .tp-menu-panel :is(a, button), .tp-menu-item {
@@ -380,7 +381,7 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
   width: 100%; height: 46px; min-height: 46px; padding: 0 54px 0 18px; border: 1px solid var(--tp-line-strong); border-radius: 24px; background: #fff;
   color: var(--tp-ink); font: 500 14px/1 var(--title); box-shadow: 0 2px 10px #101a2c0f;
 }
-.tp-studio .tp-chat-composer input::placeholder { color: #7d8a9d; }
+.tp-studio .tp-chat-composer input::placeholder { color: #5f6d80; }
 .tp-studio .tp-chat-composer input:focus { border-color: var(--tp-blue); outline: 0; box-shadow: 0 0 0 3px #245fd82e; }
 .tp-send {
   position: absolute; top: 50%; inset-inline-end: 20px; display: grid; place-items: center; width: 34px; height: 34px; margin-top: 1px; padding: 0;
@@ -417,7 +418,7 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .tp-map-toolbar > * { pointer-events: auto; }
 /* One row that scrolls sideways, so the filters never cover more than a strip of the map. */
 .tp-studio .tp-map-chips {
-  display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;
+  display: flex; flex-wrap: nowrap; gap: 6px; min-width: 0; overflow: auto hidden; scrollbar-width: thin;
   margin: -4px -6px; padding: 4px 6px 8px;
 }
 .tp-studio .tp-map-chips button, .tp-map-pill, .tp-map-day {
@@ -611,7 +612,8 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .tp-field-label svg { color: var(--tp-ink-2); }
 .tp-field-value { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-inline-start: 25px; }
 .tp-field-value input { flex: 1 1 140px; min-width: 120px; height: 30px; padding: 0; border: 0; background: none; color: var(--tp-ink); font: 500 14px/1 var(--title); }
-.tp-field-value input::placeholder { color: #8b97a9; }
+/* #5f6d80 keeps placeholder text at 4.5:1 or better on white. */
+.tp-field-value input::placeholder { color: #5f6d80; }
 .tp-field-value input:focus { outline: 0; }
 .tp-dest-chip {
   display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 10px; border-radius: 6px; background: var(--tp-blue-soft);
@@ -969,3 +971,20 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .map-route-label strong { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .map-route-label small { color: var(--tp-muted); font-size: 11.5px; }
 .map-route-label .tp-link-button { min-height: 24px; font-size: 12.5px; }
+/* The chip strip scrolls sideways, so it takes pointer input itself (its scrollbar must be draggable); it is only one row tall. */
+.tp-studio .tp-map-toolbar > .tp-map-chips.studio-filter-row { pointer-events: auto; }
+/* The route note, the travel-times list and any card below them read as one panel instead of a stack of separate cards. */
+@media (min-width: 721px) {
+  .tp-studio .tp-map-dock { gap: 0; border-radius: 10px; background: #fff; box-shadow: var(--tp-float); }
+  .tp-studio .tp-map-dock > * { box-shadow: none !important; border-radius: 0 !important; background: transparent !important; }
+  .tp-studio .tp-map-dock > * + * { border-top: 1px solid var(--tp-line) !important; }
+}
+/* Photographer credit on the stop thumbnail (12px inset, 64px square): outside the card button so its link is valid. */
+.tp-studio .tp-stop-card .tp-photo-credit-overlay {
+  position: absolute; left: 12px; top: 58px; width: 64px; padding: 2px 4px; border-radius: 0 0 8px 8px;
+  background: #0b1a2ecc; color: #fff; font-size: 9px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tp-studio .tp-stop-card .tp-photo-credit-overlay a { color: inherit; text-decoration: none; }
+.tp-studio .tp-stop-card .tp-photo-credit-overlay a:hover { text-decoration: underline; }
+/* English area under a name Google only has in another script. */
+.tp-studio .tp-stop-card .tp-stop-area { color: var(--tp-ink); opacity: .78; font-size: 12.5px; }

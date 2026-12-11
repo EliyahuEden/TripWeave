@@ -29,6 +29,10 @@ from .provider_http import ProviderUnavailable, base_url, post_json
 
 CALL_COST = "TRIPWEAVE_ASSISTANT_CALL_MAX_MICROS"
 MAX_ROUNDS = 14  # one search round and one save round per day, plus reading and replying
+# A save that went through earns a few more rounds, up to this cap: a two-day request that retimes stops used to run
+# out of rounds just before the second day and leave it empty. TURN_SECONDS still bounds the whole turn.
+SAVE_GRACE_ROUNDS = 4
+MAX_ROUNDS_WITH_SAVES = 24
 TURN_SECONDS = 150.0
 CALL_SECONDS = 60.0
 HISTORY = 12
@@ -858,12 +862,13 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
     usage = Usage()
     final = None
     try:
-        for round_number in range(MAX_ROUNDS):
+        limit = MAX_ROUNDS
+        for round_number in range(MAX_ROUNDS_WITH_SAVES):
             remaining = deadline - monotonic()
-            if remaining < 5:
+            if round_number >= limit or remaining < 5:
                 break
             charge()
-            output, used = model.respond(INSTRUCTIONS, items, TOOLS, round_number == MAX_ROUNDS - 1,
+            output, used = model.respond(INSTRUCTIONS, items, TOOLS, round_number == limit - 1,
                                          min(CALL_SECONDS, remaining))
             usage.input_tokens += used.input_tokens
             usage.output_tokens += used.output_tokens
@@ -896,6 +901,7 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
                         result = {"error": "Place search is temporarily unavailable or its budget is used up."}
                     if name == "update_itinerary" and result.get("applied"):
                         yield {"type": "itinerary", "revision": turn.applied_revision, "changes": result["changes"]}
+                        limit = min(MAX_ROUNDS_WITH_SAVES, max(limit, round_number + 1 + SAVE_GRACE_ROUNDS))
                 items.append({"type": "function_call_output", "call_id": call.get("call_id"),
                               "output": json.dumps(result, ensure_ascii=False)[:60000]})
             if final is not None:

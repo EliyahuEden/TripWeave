@@ -66,11 +66,18 @@ export function TripForm({ trip, onSave, busy, action, defaultZone }: {
     <TripDateFields start={start} end={end} month={preferences.flexible_month} onChange={(start, end, month) => {
       setStart(start); setEnd(end); setPreferences(current => ({ ...current, flexible_month: month }));
     }} />
-    <label>Trip timezone<input name="timezone" defaultValue={trip?.timezone || defaultZone || Intl.DateTimeFormat().resolvedOptions().timeZone}
-      maxLength={80} required placeholder="Asia/Shanghai" /></label>
+    <label>Trip time zone<input name="timezone" defaultValue={trip?.timezone || defaultZone || Intl.DateTimeFormat().resolvedOptions().timeZone}
+      maxLength={80} required placeholder="Asia/Shanghai" list="time-zone-options" autoComplete="off" /></label>
+    <TimeZoneOptions />
     <TripPreferenceFields value={preferences} onChange={setPreferences} includeSchedule />
     <button className="button primary form-submit" disabled={busy}>{action}</button>
   </form>;
+}
+
+/** Suggestions for time zone fields; the field stays free text so an unlisted zone can still be typed. */
+export function TimeZoneOptions() {
+  const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+  return <datalist id="time-zone-options">{zones.map(zone => <option key={zone} value={zone} />)}</datalist>;
 }
 
 export type NewActivity = ActivityDetails & ({ place: PlaceInput } | { sample_id: string });

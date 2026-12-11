@@ -16,9 +16,12 @@ export function StopPhoto({ activity, icon }: { activity: Activity; icon: ReactN
 }
 
 /** Google asks for the photographer's credit wherever its photo is shown. */
-export function StopPhotoCredit({ activity }: { activity: Activity }) {
+export function StopPhotoCredit({ activity, onPhoto = false }: { activity: Activity; onPhoto?: boolean }) {
   const google = usePlacePhoto(activity.place.provider_place_id);
   const credit = google?.credits[0];
   if (!credit) return null;
+  // On a stop card the credit sits on the photo itself, so it stays visible without adding a text line to every stop.
+  if (onPhoto) return <small className="tp-photo-credit-overlay" title={"Photo: " + credit.name}>{credit.url
+    ? <a href={credit.url} target="_blank" rel="noreferrer">© {credit.name}</a> : "© " + credit.name}</small>;
   return <small className="tp-photo-credit">Photo: {credit.url ? <a href={credit.url} target="_blank" rel="noreferrer">{credit.name}</a> : credit.name}</small>;
 }

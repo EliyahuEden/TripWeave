@@ -102,7 +102,7 @@ export function GroupPlanning({ trip, onTrip }: { trip: Trip; onTrip: (trip: Tri
       <label>Place name<input value={name} onChange={event => setName(event.target.value)} required maxLength={120} /></label>
       <label>Visit duration (minutes)<input type="number" min={1} max={1440} value={duration}
         onChange={event => setDuration(event.target.value)} required /></label>
-      <label>Why visit? <small>Optional</small><input value={note}
+      <label><span className="field-label">Why visit? <small>Optional</small></span><input value={note}
         onChange={event => setNote(event.target.value)} maxLength={400} /></label>
       <button className="button secondary" type="submit" disabled={busy}><Plus size={16} aria-hidden="true" /> Suggest place</button>
     </form>}

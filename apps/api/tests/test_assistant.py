@@ -181,6 +181,7 @@ def test_assistant_searches_adds_a_real_place_and_the_edit_can_be_undone(app, mo
         saved = client.get(f"/api/v1/trips/{trip['id']}").json()
         [stop] = saved["activities"]
         assert stop["place"]["name"] == "Time Out Market" and stop["place"]["provider_place_id"] == "abc123"
+        assert "address" not in stop["place"]  # Google's terms allow keeping the place ID, not its details
         assert stop["start_time"] == "12:30:00" and stop["duration_minutes"] == 75
 
         state = client.get(f"/api/v1/trips/{trip['id']}/assistant").json()
@@ -404,6 +405,33 @@ def test_a_model_that_never_replies_is_stopped_and_forced_to_answer(app, monkeyp
         events = ask(client, trip["id"], "Plan everything")
         assert len(forced) == assistant.MAX_ROUNDS and forced[-1] is True and not any(forced[:-1])
         assert events[-1]["message"]["content"]["text"].startswith("I couldn't finish that request")
+
+
+def test_a_save_near_the_round_limit_earns_rounds_to_finish_the_next_day(app, monkeypatch):
+    forced = []
+
+    class SlowPlanner(FakeModel):
+        def respond(self, instructions, items, tools, force_reply, timeout):
+            forced.append(force_reply)
+            return super().respond(instructions, items, tools, force_reply, timeout)
+
+    reads = [[call("get_itinerary", {}, f"r{index}")] for index in range(assistant.MAX_ROUNDS - 3)]
+    model = SlowPlanner(
+        *reads,
+        [call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+        [call("update_itinerary", {"operations": [add("P1", day=1)]})],  # the save lands in the second-to-last base round
+        [call("get_itinerary", {}, "after-day-1")],
+        [call("update_itinerary", {"operations": [add("P2", day=2)]})],
+        [reply("Days 1 and 2 are planned.")],
+    )
+    use(monkeypatch, model, TwoPlaces())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        events = ask(client, trip["id"], "Plan days 1 and 2")
+        days = {stop["day"] for stop in client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]}
+        assert days == {"2027-05-10", "2027-05-11"}
+        assert len(forced) == assistant.MAX_ROUNDS + 2 and not any(forced)
+        assert events[-1]["message"]["content"]["text"] == "Days 1 and 2 are planned."
 
 
 def test_spent_budget_stops_the_turn_but_keeps_edits_already_made(app, monkeypatch):

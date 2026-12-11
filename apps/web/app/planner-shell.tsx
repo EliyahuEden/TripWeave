@@ -3,8 +3,8 @@ import { Compass, Luggage, Plus, Route, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
 
 const links = [
-  { label: "Plan a trip", href: "/plan", key: "plan", icon: Plus },
   { label: "My trips", href: "/trips", key: "trips", icon: Luggage },
+  { label: "Plan a trip", href: "/plan", key: "plan", icon: Plus },
   { label: "Explore", href: "/explore", key: "explore", icon: Compass },
 ];
 
@@ -21,7 +21,7 @@ export function PlannerShell({ active, map, children, className }: {
           {links.map(({ label, href, key, icon: Icon }) => <Link key={key} href={href} aria-current={active === key ? "page" : undefined}>
             <Icon size={16} aria-hidden="true" />{label}</Link>)}
         </nav>
-        <Link className="tp-icon-button tp-start-account" href="/account" aria-label="Account" title="Account"><UserRound size={18} aria-hidden="true" /></Link>
+        <Link className="tp-icon-button tp-start-account" href="/settings" aria-label="Account & settings" title="Account & settings"><UserRound size={18} aria-hidden="true" /></Link>
       </header>
       <main className="tp-start-main" id="planner-content">{children}</main>
     </div>

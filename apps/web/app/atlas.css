@@ -304,9 +304,11 @@
 .today-view .created-link { background: var(--wash); }
 @media (max-width: 720px) { .place-page-layout { grid-template-columns: minmax(0, 1fr); } }
 .version-panel { margin-bottom: 14px; }
-.version-layout { display: grid; grid-template-columns: minmax(130px, .55fr) minmax(0, 2fr); gap: 14px; margin-top: 12px; }
-.version-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; align-content: start; max-height: 360px; overflow: auto; }
-.version-list button { width: 100%; min-height: 42px; justify-content: start; }
+.version-layout { display: grid; grid-template-columns: minmax(190px, .8fr) minmax(0, 1.6fr); gap: 14px; margin-top: 12px; }
+.version-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; align-content: start; max-height: 360px; overflow: hidden auto; }
+.version-list button { width: 100%; min-height: 42px; justify-content: start; text-align: start; }
+.version-label { display: grid; gap: 1px; min-width: 0; }
+.version-label small { font-weight: 500; font-size: 12px; opacity: .8; white-space: normal; }
 .version-list button[aria-pressed=true] { background: var(--green); color: white; }
 .version-review { border: 1px solid var(--line); border-radius: 9px; padding: 12px; min-width: 0; }
 .version-review h3 { font: 610 1.32rem/1 var(--title); margin: 0 0 8px; }

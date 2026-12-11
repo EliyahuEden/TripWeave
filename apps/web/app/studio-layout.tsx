@@ -155,7 +155,7 @@ export function StudioLayout({ view, onView, title, actions, assistant, assistan
       {separator("list")}
       <section className="signature-pane signature-map tp-pane tp-map-pane" aria-label="Interactive map" data-desktop-hidden={!desktopPanes.includes("map") || undefined}>
         <div className="tp-map-corner">
-          {!full && focusButton("map")}
+          {/* No focus button here: next to "Full-screen map" it looked like a second copy of the same control. */}
           <button ref={fullButton} className="tp-icon-button signature-full" type="button" title={full ? "Exit full-screen map" : "Full-screen map"}
             aria-label={full ? "Exit full-screen map" : "Full-screen map"} onClick={() => setFull(value => !value)}>
             {full ? <ScanLine size={16} aria-hidden="true" /> : <Scan size={16} aria-hidden="true" />}

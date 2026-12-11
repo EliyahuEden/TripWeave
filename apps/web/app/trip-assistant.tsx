@@ -427,8 +427,9 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
 
 const PACE: Record<string, string> = { relaxed: "relaxed", balanced: "balanced", active: "packed" };
 
-// Two days per request: each finishes quickly, and every saved day shows up while the rest are still being planned.
-const CHUNK_DAYS = 2;
+// One day per request: with two, the model sometimes replied "days 3-4 are planned" having saved only day 3.
+// Each day still shows up in the itinerary as soon as it is saved.
+const CHUNK_DAYS = 1;
 
 /** A progress line for a saved change, e.g. "Day 2 is ready: 7 stops added". */
 function readyLabel(changes: string[]) {
@@ -455,14 +456,13 @@ function planRequests(trip: Trip, days: number) {
   const range = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => first + index);
   if (days <= CHUNK_DAYS) return [{ numbers: range(1, days),
     text: `Plan every day of my ${days}-day trip to ${trip.destinations.join(" and ")} with plenty to do each day. ${wishes} ${stay}`.slice(0, 1900) }];
-  const requests: { text: string; numbers: number[] }[] = [];
-  for (let first = 1; first <= days; first += CHUNK_DAYS) {
-    const last = Math.min(days, first + CHUNK_DAYS - 1);
-    requests.push({ numbers: range(first, last),
-      text: `Plan days ${first} to ${last} of my ${days}-day trip to ${trip.destinations.join(", ")}, using each day's city from the itinerary. `
-        + `Fill those days completely and leave the other days alone. ${wishes} ${stay}`.slice(0, 1800) });
-  }
-  return requests;
+  // Where to stay is asked on the first day in each city only, so the same hotel search isn't repeated every day.
+  const dates = dayList(trip.start_date, trip.end_date);
+  const arrivals = new Set([dates[0], ...trip.stages.map(stage => stage.start_date)]);
+  const meals = "Include lunch and dinner.";
+  return range(1, days).map(number => ({ numbers: [number],
+    text: `Plan day ${number} of my ${days}-day trip to ${trip.destinations.join(", ")}, using that day's city from the itinerary. `
+      + `Fill day ${number} completely and leave the other days alone. ${wishes} ${arrivals.has(dates[number - 1]) ? stay : meals}`.slice(0, 1800) }));
 }
 
 /** The follow-up for a day a planning request left empty. */

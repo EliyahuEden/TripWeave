@@ -61,7 +61,7 @@ test("signs in to the intended trip and handles missing or unauthorized trips", 
   await page.getByRole("button", { name: "Sign in to this trip" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Email").fill(email);
-  await dialog.getByLabel("Password").fill(password);
+  await dialog.getByLabel("Password", { exact: true }).fill(password);
   await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Private May itinerary" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Tuesday, May 11" })).toBeVisible();
@@ -88,7 +88,7 @@ test("keeps the creation form when a deployment requires sign-in before saving",
   await create.getByRole("button", { name: "Create trip", exact: true }).click();
   const signIn = page.getByRole("dialog", { name: "Sign in" });
   await signIn.getByLabel("Email").fill(email);
-  await signIn.getByLabel("Password").fill(password);
+  await signIn.getByLabel("Password", { exact: true }).fill(password);
   await signIn.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(create.getByLabel("Trip name")).toHaveValue("Save after sign in");
   await expect(create.getByLabel("Destinations")).toHaveValue("Lisbon");

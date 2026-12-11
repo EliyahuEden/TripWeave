@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BookOpen, CalendarDays, ChevronRight, CircleAlert, Clock3, Compass, Ellipsis, GitCompareArrows, History, LayoutGrid, Luggage, Plus, Route, Settings, Sparkles, Ticket, UserRound, Users, Wallet } from "lucide-react";
+import { BookOpen, CalendarDays, ChevronRight, CircleAlert, Clock3, Compass, Ellipsis, GitCompareArrows, History, LayoutGrid, Luggage, Plus, Route, Settings, Ticket, UserRound, Users, Wallet } from "lucide-react";
 import type { ReactNode } from "react";
 
 const primary = [
@@ -8,16 +8,16 @@ const primary = [
   { label: "Explore", href: "/explore", key: "explore", icon: Compass },
 ];
 
+// AI planning has no menu entry: the same planner is in the studio's assistant panel under "Planning tools".
 const tripLinks = [
   { label: "Trip overview", path: "overview", icon: LayoutGrid },
   { label: "Route & stages", path: "stages", icon: Route },
   { label: "Itinerary studio", path: "studio", icon: CalendarDays },
-  { label: "AI planning", path: "planning", icon: Sparkles },
   { label: "Trip alternatives", path: "alternatives", icon: GitCompareArrows },
   { label: "Schedule check", path: "conflicts", icon: CircleAlert },
   { label: "Commitments", path: "commitments", icon: Ticket },
   { label: "People & sharing", path: "sharing", icon: Users },
-  { label: "Journey history", path: "history", icon: History },
+  { label: "Trip history", path: "history", icon: History },
   { label: "Budget", path: "budget", icon: Wallet },
   { label: "Trip mode", path: "today", icon: Clock3 },
 ];
@@ -48,8 +48,7 @@ export function AtlasRail({ active, tripId, canManage = true }: {
     <details className="atlas-utility atlas-profile">
       <summary aria-label="Account"><UserRound size={18} aria-hidden="true" /></summary>
       <div className="atlas-menu">
-        <Link href="/account"><UserRound size={16} aria-hidden="true" />Account</Link>
-        <Link href="/settings" aria-current={active === "settings" ? "page" : undefined}><Settings size={16} aria-hidden="true" />Settings</Link>
+        <Link href="/settings" aria-current={active === "settings" ? "page" : undefined}><Settings size={16} aria-hidden="true" />Account & settings</Link>
         <Link className="credit-link" href="/photography">Photography</Link>
       </div>
     </details>

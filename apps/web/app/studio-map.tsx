@@ -8,6 +8,7 @@ import type { MapSuggestion } from "./place-finder";
 import { dateLabel, request, type Activity, type Category, type Commitment, type PlanningEvidence, type RouteLeg, type SamplePlace } from "./types";
 import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
 import { StopPhoto, StopPhotoCredit } from "./stop-photo";
+import { PlaceArea } from "./place-area";
 
 const filters = ["All stops", "Attractions", "Hotels", "Food", "Shopping", "Airports", "Train stations", "Saved", "Reservations"] as const;
 type Filter = typeof filters[number];
@@ -127,7 +128,7 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   }) : [];
   const hasWalkingRoute = routes.some(route => route.geometry);
   const hasModes = routes.some(route => route.legs && !route.geometry);
-  const routeCaption = hasModes ? "Dots: walk · Solid: public transport · Grey: drive" : hasWalkingRoute ? routes.every(route => route.geometry) ? "Walking routes are estimates" :
+  const routeCaption = hasModes ? "Dots: walk · Solid: public transport · Grey: drive · Times: Google Maps" : hasWalkingRoute ? routes.every(route => route.geometry) ? "Walking routes are estimates" :
     "Solid lines show walking routes. Dashed lines show stop order." : routes.length ? "Dashed lines show stop order" : undefined;
   const visible = activities.filter(item => matches(item, filter, savedNames));
   const previewIds: string[] = [];
@@ -177,12 +178,13 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
         <button className="tp-link-button" type="button" onClick={() => setWalks(current => ({ ...current, [day]: { ...current[day], key: routeKey, hidden: true } }))}>Hide route</button>
         <small><a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noreferrer">OSRM / FOSSGIS</a> · <a href={`https://www.openstreetmap.org/edit?lat=${orderedPoints[0][1]}&lon=${orderedPoints[0][0]}&zoom=16`} target="_blank" rel="noreferrer">Fix the map</a></small>
       </> : routing ? <small>Finding the walking route…</small> : <>
-        <strong title="Dashed lines join the stops in order">Straight-line estimate</strong>
-        <small>{activeWalk?.error ? "Street route unavailable" : !walkable ? "Too far to walk" : "Route hidden"}</small>
+        {/* Say which case this is: the lines are never streets here, and "too far to walk" must not offer a walking route as if it were normal. */}
+        <strong title="Lines join the stops in order">{activeWalk?.error ? "Street route unavailable" : activeWalk?.hidden ? "Walking route hidden" : "Lines show stop order"}</strong>
+        <small>{!activeWalk?.error && !activeWalk?.hidden && !walkable ? "Some stops are too far apart to walk" : "Lines join the stops in order"}</small>
         {activeWalk?.hidden && activeWalk.route ? <button className="tp-link-button" type="button"
           onClick={() => setWalks(current => ({ ...current, [day]: { ...current[day], key: routeKey, hidden: false } }))}>Show walking route</button> :
           (activeWalk?.error || !walkable) && <button className="tp-link-button" type="button" onClick={() => void loadWalk()}>
-            {activeWalk?.error ? "Try again" : "Show walking route"}</button>}
+            {activeWalk?.error ? "Try again" : "Walk it anyway"}</button>}
       </>}
     </div>}
     {overview && hasWalkingRoute && <p className="studio-map-message tp-route-credit">
@@ -205,6 +207,7 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
     {active && !pinnedPlace && <div className="map-stop-card" role="region" aria-label={`Selected stop: ${active.place.name}`}>
       <StopPhoto activity={active} icon={<MapPin size={20} aria-hidden="true" />} />
       <div><strong>{active.place.name}</strong>
+        <PlaceArea activity={active} />
         <small>{[active.start_time?.slice(0, 5), active.duration_minutes ? durationLabel(active.duration_minutes) : null, active.place.category].filter(Boolean).join(" · ")}</small>
         <StopPhotoCredit activity={active} />
       </div>

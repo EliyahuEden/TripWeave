@@ -80,6 +80,9 @@ class PhotoCredit(BaseModel):
 class PlacePhoto(BaseModel):
     name: str
     credits: list[PhotoCredit]
+    # Google's English address, read in the same Place Details call so it costs nothing extra.
+    # Only kept in the short in-memory cache: Google's terms allow storing place IDs, not place details.
+    address: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class PlaceCandidate(BaseModel):
@@ -271,12 +274,14 @@ class GooglePlacesProvider:
         """The first photo (and its required credit) of one saved place, from Place Details."""
         if not PLACE_ID.fullmatch(place_id):
             raise ProviderUnavailable()
-        request = Request(f"{self._base}/places/{place_id}",
-                          headers={"X-Goog-Api-Key": self._key, "X-Goog-FieldMask": "id,photos"})
+        request = Request(f"{self._base}/places/{place_id}?languageCode=en",
+                          headers={"X-Goog-Api-Key": self._key, "X-Goog-FieldMask": "id,photos,formattedAddress"})
         reply = read_json(request, timeout)
         if not isinstance(reply, dict):
             raise ProviderUnavailable()
-        return _first_photo(reply)
+        found = _first_photo(reply)
+        address = _text(reply.get("formattedAddress"))
+        return found.model_copy(update={"address": address[:300]}) if found and address else found
 
 
 def _first_photo(item: object) -> PlacePhoto | None:

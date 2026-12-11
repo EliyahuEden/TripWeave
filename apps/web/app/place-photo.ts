@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-export type PhotoInfo = { name: string; credits: { name: string; url: string | null }[] };
+export type PhotoInfo = { name: string; credits: { name: string; url: string | null }[]; address?: string };
 
 const known = new Map<string, Promise<PhotoInfo | null>>();
 

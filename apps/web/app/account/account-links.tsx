@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { LinkShell, watchLinkChange } from "../link-shell";
 import { tripReturn } from "../journey-routes";
 import { request } from "../types";
+import { PasswordField } from "../password-field";
 
 export function AccountLinks() {
   const router = useRouter();
@@ -47,7 +48,7 @@ export function AccountLinks() {
   return <LinkShell><section className="link-card" aria-labelledby="account-title">
     <h1 id="account-title">{title}</h1>
     <form className="link-form" onSubmit={submit}>
-      {link ? <label>New password<input name="password" type="password" minLength={10} maxLength={128} autoComplete="new-password" required /></label> :
+      {link ? <PasswordField label="New password" isNew /> :
         <label>Account email<input name="email" type="email" autoComplete="email" required /></label>}
       <div className="access-actions">
         <button className="button primary" disabled={busy}>{link ? "Save password and sign in" : "Send account link"}</button>

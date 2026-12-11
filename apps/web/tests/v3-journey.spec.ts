@@ -206,7 +206,7 @@ test("shows the walking route by default, keeps it per day, and lets the travell
   await expect(page.getByText("Walking · 10 min · 0.9 km")).toBeVisible();
   expect(asked.filter(stops => stops === firstDay)).toHaveLength(1);  // kept, not fetched again
   await page.getByRole("button", { name: "Hide route", exact: true }).click();
-  await expect(page.getByText("Straight-line estimate", { exact: true })).toBeVisible();
+  await expect(page.getByText("Walking route hidden", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Show walking route", exact: true }).click();
   await expect(page.getByText("Walking · 10 min · 0.9 km")).toBeVisible();
   expect(asked.filter(stops => stops === firstDay)).toHaveLength(1);

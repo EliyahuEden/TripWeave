@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { UserRound } from "lucide-react";
 import { currencies, type Currency } from "../trip-budget";
+import { TimeZoneOptions } from "../forms";
 import { ApiError, request, type Identity, type StarterPace } from "../types";
 
 type Settings = { display_name: string; bio: string; pace: StarterPace; reuse_pace: boolean; currency: Currency; timezone: string | null };
@@ -115,9 +116,10 @@ export function TravelSettings() {
               {currencies.map(currency => <option key={currency}>{currency}</option>)}
             </select></label>
             <label>Default time zone<input name="timezone" defaultValue={settings.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone} required maxLength={80}
-              placeholder="Europe/Lisbon" aria-describedby="timezone-hint" /></label>
+              placeholder="Europe/Lisbon" aria-describedby="timezone-hint" list="time-zone-options" autoComplete="off" /></label>
           </div>
-          <small id="timezone-hint">Use an IANA time zone, such as Europe/Lisbon.</small>
+          <TimeZoneOptions />
+          <small id="timezone-hint">Start typing a city, such as Lisbon, and pick it from the list.</small>
         </div>
       </section>
     </div>

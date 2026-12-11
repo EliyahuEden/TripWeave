@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { LinkShell, linkToken, watchLinkChange } from "../link-shell";
 import { studioHref } from "../journey-routes";
 import { ApiError, request, type Identity } from "../types";
+import { PasswordField } from "../password-field";
 
 type Invite = { trip_name: string; role: "viewer" | "editor"; expires_at: string };
 
@@ -76,8 +77,7 @@ export function JoinTrip() {
           </div>
         </> : <form className="link-form" onSubmit={authenticate}>
           <label>Email<input name="email" type="email" autoComplete="username" required /></label>
-          <label>Password<input name="password" type="password" minLength={10} maxLength={128} required
-            autoComplete={mode === "signup" ? "new-password" : "current-password"} /></label>
+          <PasswordField key={mode} isNew={mode === "signup"} />
           <div className="access-actions">
             <button className="button primary" disabled={busy}>{mode === "signup" ? "Create account" : "Sign in"}</button>
             <button className="button quiet" type="button" disabled={busy} onClick={() => setMode(mode === "signup" ? "login" : "signup")}>

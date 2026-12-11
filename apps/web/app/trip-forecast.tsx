@@ -23,7 +23,7 @@ export function TripForecast({ tripId, day }: { tripId: string; day: string }) {
 
   if (!forecast) return null;
   const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
-  const time = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Lisbon" });
+  const time = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "Europe/Lisbon" });
   return <div className="trip-forecast">
     <CloudSun size={21} aria-hidden="true" />
     <div><strong>Lisbon forecast at noon · {number.format(forecast.reading.temperature_c)} °C</strong>

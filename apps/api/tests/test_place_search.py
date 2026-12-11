@@ -239,7 +239,8 @@ def test_photo_info_only_for_places_saved_in_your_trips(app, monkeypatch):
     class WithPhoto(FakeProvider):
         def place_photo(self, place_id, timeout):
             self.calls.append(("details", place_id))
-            return place_search.PlacePhoto(name=PHOTO, credits=[place_search.PhotoCredit(name="A. Photographer")])
+            return place_search.PlacePhoto(name=PHOTO, credits=[place_search.PhotoCredit(name="A. Photographer")],
+                                           address="570-120 Gionmachi Minamigawa, Higashiyama Ward, Kyoto, 605-0074, Japan")
 
     provider = WithPhoto()
     monkeypatch.setattr(place_search, "configured", lambda: provider)
@@ -251,21 +252,30 @@ def test_photo_info_only_for_places_saved_in_your_trips(app, monkeypatch):
         from tripweave.models import Place
         from tripweave import trips
         with Session(make_engine(os.environ["DATABASE_URL"])) as db:
-            place = trips.save_place(db, trip, {"name": "Time Out Market", "category": "Food", "latitude": 38.7, "longitude": -9.1}, "manual")
+            place = trips.save_place(db, trip, {"name": "ぎおん刀", "category": "Food", "latitude": 35.0, "longitude": 135.77}, "manual")
             place.provider_place_id = "abc123"
             db.commit()
         info = client.get("/api/v1/places/photo-info", params={"place": "abc123"})
         assert info.status_code == 200 and info.json()["name"] == PHOTO
         assert client.get("/api/v1/places/photo-info", params={"place": "abc123"}).status_code == 200
         assert provider.calls.count(("details", "abc123")) == 1  # cached
+        assert info.json()["address"].endswith("Kyoto, 605-0074, Japan")  # read live with the photo, never saved
         assert outsider.post("/api/v1/auth/guest").status_code == 201
         assert outsider.get("/api/v1/places/photo-info", params={"place": "abc123"}).status_code == 404
 
 
 def test_google_place_photo_reads_details(monkeypatch):
-    monkeypatch.setattr(place_search, "read_json", lambda request, timeout: {"id": "abc123", "photos": RAW["photos"]})
+    seen = []
+
+    def reply(request, timeout):
+        seen.append(request)
+        return {"id": "abc123", "photos": RAW["photos"], "formattedAddress": "Higashiyama Ward, Kyoto, Japan"}
+
+    monkeypatch.setattr(place_search, "read_json", reply)
     found = place_search.GooglePlacesProvider("k").place_photo("abc123", 2)
     assert found.name == PHOTO and found.credits[0].name == "A. Photographer"
+    assert found.address == "Higashiyama Ward, Kyoto, Japan"
+    assert seen[0].full_url.endswith("?languageCode=en") and "formattedAddress" in seen[0].get_header("X-goog-fieldmask")
     monkeypatch.setattr(place_search, "read_json", lambda request, timeout: {"id": "abc123"})
     assert place_search.GooglePlacesProvider("k").place_photo("abc123", 2) is None
 

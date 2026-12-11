@@ -215,7 +215,7 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
           </>}
           {output?.evidence_review && <section className="evidence-coverage" aria-labelledby="evidence-coverage-title">
             <h4 id="evidence-coverage-title">Evidence coverage</h4>
-            <p>Checked {new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(output.evidence_review.checked_at))}.</p>
+            <p>Checked {new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }).format(new Date(output.evidence_review.checked_at))}.</p>
             {stale && <p>The itinerary changed after this check. Run it again for current coverage.</p>}
             {output.evidence_review.rows.length ? <ul>{output.evidence_review.rows.map(row => {
               const places = row.activity_ids.map(id => trip.activities.find(activity => activity.id === id)?.place.name ?? "Removed activity");

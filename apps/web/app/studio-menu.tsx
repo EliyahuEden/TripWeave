@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
 import {
   CalendarDays, CircleAlert, Clock3, Compass, GitCompareArrows, History, LayoutGrid, Luggage, Menu, Plus, Route, Settings,
-  Sparkles, Ticket, UserRound, Users, Wallet,
+  Ticket, Users, Wallet,
 } from "lucide-react";
 
 const workspace = [
@@ -13,15 +13,15 @@ const workspace = [
   { label: "Explore", href: "/explore", icon: Compass },
 ];
 
+// AI planning has no menu entry: the same planner is in the studio's assistant panel under "Planning tools".
 const tripLinks = [
   { label: "Trip overview", path: "overview", icon: LayoutGrid },
   { label: "Route & stages", path: "stages", icon: Route },
-  { label: "AI planning", path: "planning", icon: Sparkles },
   { label: "Trip alternatives", path: "alternatives", icon: GitCompareArrows },
   { label: "Schedule check", path: "conflicts", icon: CircleAlert },
   { label: "Commitments", path: "commitments", icon: Ticket },
   { label: "People & sharing", path: "sharing", icon: Users },
-  { label: "Journey history", path: "history", icon: History },
+  { label: "Trip history", path: "history", icon: History },
   { label: "Budget", path: "budget", icon: Wallet },
   { label: "Trip mode", path: "today", icon: Clock3 },
 ];
@@ -56,8 +56,8 @@ export function StudioMenu({ tripId, canManage = true, children }: { tripId?: st
       </nav>}
       {children}
       <nav aria-label="Account">
-        <Link href="/account"><UserRound size={16} aria-hidden="true" />Account</Link>
-        <Link href="/settings"><Settings size={16} aria-hidden="true" />Settings</Link>
+        {/* /account only recovers an account from an email link, so the menu goes to the profile and settings page. */}
+        <Link href="/settings"><Settings size={16} aria-hidden="true" />Account & settings</Link>
         <Link className="tp-menu-credit" href="/photography">Photography credits</Link>
       </nav>
     </div>

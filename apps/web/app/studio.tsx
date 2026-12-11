@@ -3,7 +3,7 @@
 import {
   ArrowDown, ArrowDownUp, ArrowLeftRight, ArrowRight, ArrowUp, BedDouble, CalendarDays, Car, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Footprints, GripVertical,
   Copy, History, Lightbulb, ListChecks, ListPlus, LockKeyhole, LogOut, MapPin, MoreHorizontal, Pencil, Plus, Redo2, Route, Share2,
-  Ticket, TrainFront, Trash2, Undo2, UserRound, Utensils, Waypoints,
+  Ticket, TrainFront, Trash2, Undo2, UserRound, Utensils,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -20,11 +20,12 @@ import { StudioMap, type DayTravelLeg } from "./studio-map";
 import { StudioDiscovery } from "./studio-discovery";
 import { PlaceFinder, type MapSuggestion } from "./place-finder";
 import { CollaborationPanel } from "./collaboration";
-import { TripMode } from "./trip-mode";
 import { PlanningEvidenceEditor } from "./planning-evidence";
 import { dayLong, ScheduleProposalDetails, ScheduleResult } from "./planning-review";
 import { JourneyDetails } from "./journey-details";
 import { ItineraryImport } from "./itinerary-import";
+import { PasswordField } from "./password-field";
+import { PlaceArea } from "./place-area";
 import { ItineraryVersions } from "./itinerary-versions";
 import { supportsStarter } from "./trip-alternatives";
 import { StarterWorkspace } from "./starter-workspace";
@@ -38,7 +39,7 @@ import { categoryIcons, dayColor } from "./planner-theme";
 import { ApiError, dateLabel, dateRange, placePriceLevels, request, timezoneForDay, tripDays, type Activity, type ActivityDetails,
   type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type DayRoutes, type PlanningEvidence, type RouteLeg, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
-type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "trip-mode" | "history" | null;
+type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "history" | null;
 const icons = categoryIcons;
 const ROUTES_DAILY_LIMIT_DETAIL = "Live travel times are paused until tomorrow (daily limit reached).";
 type Settled<T> = Promise<{ value: T } | { error: unknown }>;
@@ -594,9 +595,9 @@ export default function Studio() {
   }} />;
 
   const dialog = modal && <Dialog key={modal} title={
-      modal === "journey" ? "Journey details" : modal === "import" ? "Import an itinerary" : modal === "create" ? "Create a trip" : modal === "trip" ? "Trip details" :
+      modal === "journey" ? "Commitments" : modal === "import" ? "Import an itinerary" : modal === "create" ? "Create a trip" : modal === "trip" ? "Trip details" :
       modal === "activity" ? editing ? "Edit activity" : "Add an activity" : modal === "limits" ? "Daily planning limits" :
-      modal === "access" ? "People & sharing" : modal === "history" ? "Itinerary history" : modal === "trip-mode" ? "Trip mode" : modal === "sign-up" ? "Create an account" : "Sign in"
+      modal === "access" ? "People & sharing" : modal === "history" ? "Trip history" : modal === "sign-up" ? "Create an account" : "Sign in"
     } onClose={() => {
       setModal(null);
       setError("");
@@ -620,11 +621,12 @@ export default function Studio() {
             setNotice("Trip archived");
           }, true)}>Archive trip</button>}
       </>}
-      {modal === "journey" && trip && <JourneyDetails trip={trip} editable={editable} onTrip={sync} onBusy={setBusy} />}
+      {/* Revision history lives in the History dialog, so this dialog is only the trip's fixed commitments. */}
+      {modal === "journey" && trip && <JourneyDetails trip={trip} editable={editable} onTrip={sync} onBusy={setBusy} view="commitments" />}
       {modal === "import" && trip && <ItineraryImport trip={trip} onTrip={sync} onBusy={setBusy} />}
-      {modal === "trip-mode" && trip && <TripMode trip={trip} selectedDay={day} />}
       {modal === "access" && trip && <CollaborationPanel trip={trip} busy={busy} onBusy={setBusy} refreshTrip={sync} />}
-      {modal === "history" && trip && <ItineraryVersions trip={trip} onTrip={sync} />}
+      {modal === "history" && trip && <><ItineraryVersions trip={trip} onTrip={sync} />
+        <JourneyDetails trip={trip} editable={editable} onTrip={sync} onBusy={setBusy} view="history" /></>}
       {modal === "limits" && trip && <form onSubmit={event => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
@@ -654,17 +656,16 @@ export default function Studio() {
         {signInRequired && <p className="form-description">Sign in or create a verified account to save private trips.</p>}
         {modal === "sign-up" && identity && !identity.email && <p className="form-description">Your guest trips will move to this account.</p>}
         <label>Email<input name="email" type="email" autoComplete="username" required autoFocus /></label>
-        <label>Password<input name="password" type="password" autoComplete={modal === "sign-in" ? "current-password" : "new-password"}
-          minLength={10} maxLength={128} required /></label>
+        <PasswordField key={modal} isNew={modal === "sign-up"} />
         <button className="button primary form-submit" disabled={busy}>{modal === "sign-in" ? "Sign in" : "Create account"}</button>
         <button type="button" className="button quiet" disabled={busy} onClick={() => open(modal === "sign-in" ? "sign-up" : "sign-in")}>
           {modal === "sign-in" ? "Create an account" : "Use an existing account"}
         </button>
-        <a className="button quiet" href="/account" onClick={() => {
+        {modal === "sign-in" && <a className="form-text-link" href="/account" onClick={() => {
           const current = window.location.pathname + window.location.search;
           const target = tripReturn(current) ?? tripReturn(new URL(window.location.href).searchParams.get("next"));
           if (target) sessionStorage.setItem("tripweave-account-return", target);
-        }}>Account recovery</a>
+        }}>Forgot your password?</a>}
       </form>}
     </Dialog>;
 
@@ -737,11 +738,10 @@ export default function Studio() {
   </>;
   const tripActions = <>
     {preview && <button className="button secondary tp-copy-sample" onClick={copySample} disabled={busy}><Copy size={15} aria-hidden="true" /> <span className="tp-new-trip-label">Copy sample trip</span></button>}
-    {!preview && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("journey")} aria-label="Journey details" title="Journey details"><Waypoints size={17} aria-hidden="true" /></button>}
-    {!preview && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("trip-mode")} aria-label="Trip mode" title="Trip mode"><Clock3 size={17} aria-hidden="true" /></button>}
+    {!preview && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("journey")} aria-label="Commitments" title="Commitments"><Ticket size={17} aria-hidden="true" /></button>}
     {editable && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("import")} aria-label="Import visits" title="Import visits"><ListPlus size={17} aria-hidden="true" /></button>}
     {editable && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("trip")} aria-label="Trip details" title="Trip details"><Pencil size={16} aria-hidden="true" /></button>}
-    {editable && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("history")} aria-label="History" title="Itinerary history"><History size={17} aria-hidden="true" /></button>}
+    {editable && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("history")} aria-label="Trip history" title="Trip history"><History size={17} aria-hidden="true" /></button>}
     {editable && trip.role === "owner" && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("access")} aria-label="People & sharing" title="People & sharing"><Share2 size={17} aria-hidden="true" /></button>}
     {trip.archived && trip.role === "owner" && <button className="button secondary" disabled={busy}
       onClick={() => void run(async () => {
@@ -939,6 +939,7 @@ export default function Studio() {
                 onClick={() => selectStop(active ? null : activity.id)}>
                 <StopPhoto activity={activity} icon={<Icon size={22} />} />
                 <span className="activity-label"><strong>{activity.place.name}</strong>
+                  <PlaceArea activity={activity} className="tp-stop-area" />
                   <small className="activity-time"><span className="tp-stop-clock">{activity.start_time?.slice(0, 5) || "Any time"}</span>
                     {activity.locked && <LockKeyhole size={12} aria-label="Locked start" />}<span aria-hidden="true">·</span>{activity.place.category}</small>
                   <small>Suggested visit: {durationLabel(activity.duration_minutes)}</small>
@@ -948,10 +949,10 @@ export default function Studio() {
                     <small className="tp-stop-hours">Typical hours: {activity.place.typical_hours} · Google Maps</small>}
                   {activity.place.price_level !== undefined && activity.place.price_level !== null &&
                     <small>Price level: {placePriceLevels[activity.place.price_level]} · Google Maps</small>}
-                  <StopPhotoCredit activity={activity} />
                 </span>
                 <MoreHorizontal size={18} className="row-chevron" aria-hidden="true" />
               </button>
+              <StopPhotoCredit activity={activity} onPhoto />
               {timelineEditable && <span className="drag-handle" draggable={canEdit} aria-hidden="true"
                 onDragStart={event => {
                   dragId.current = activity.id;

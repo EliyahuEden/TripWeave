@@ -25,8 +25,6 @@ test("resizes and focuses workspace panels, filters pins, and adds a mapped sugg
     await page.mouse.move(bounds.x + 51, bounds.y + bounds.height / 2, { steps: 4 });
     await page.mouse.up();
     await expect.poll(async () => Number(await split.getAttribute("aria-valuenow"))).toBeGreaterThan(28);
-    await page.getByRole("button", { name: "Map focus" }).click();
-    await expect(page.getByRole("region", { name: "Itinerary editor" })).toBeHidden();
   }
   await panel.getByRole("button", { name: "Food", exact: true }).click();
   await expect(panel.getByText("No food on this day.")).toBeVisible();
@@ -41,7 +39,11 @@ test("resizes and focuses workspace panels, filters pins, and adds a mapped sugg
   await page.keyboard.press("Escape");
   await expect(fullscreen).toHaveCount(0);
   if (await mode.isVisible()) await mode.getByRole("button", { name: "List", exact: true }).click();
-  else await page.getByRole("button", { name: "Workspace", exact: true }).click();
+  else {
+    await page.getByRole("button", { name: "Itinerary focus" }).click();
+    await expect(page.getByRole("region", { name: "Interactive map" })).toBeHidden();
+    await page.getByRole("button", { name: "Workspace", exact: true }).click();
+  }
   const editor = page.getByRole("region", { name: "Itinerary editor" });
   await editor.getByRole("group", { name: "Itinerary panel" }).getByRole("button", { name: "Ideas", exact: true }).click();
   await editor.getByText("Explore places", { exact: true }).click();
@@ -103,7 +105,7 @@ test("creates a trip, adds an activity, syncs the map, moves and persists it", a
   await page.getByLabel("Destinations").fill("Chengdu\nDujiangyan");
   await page.getByLabel("Start date").fill("2027-05-10");
   await page.getByLabel("End date").fill("2027-05-12");
-  await page.getByLabel("Trip timezone").fill("Asia/Shanghai");
+  await page.getByLabel("Trip time zone").fill("Asia/Shanghai");
   await page.getByRole("button", { name: "Create trip", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Week in Chengdu" })).toBeVisible();
   await expect(page.getByText("Chengdu · Dujiangyan")).toBeVisible();
@@ -369,7 +371,8 @@ test("builds a pending visit, supports undo, and downloads an offline itinerary"
   await expect(assistant.getByRole("status")).toHaveText("Undone");
   await expect(page.locator(".timeline")).toContainText("Any time");
 
-  await page.getByRole("button", { name: "Trip mode", exact: true }).click();
+  await page.locator(".tp-menu > summary").click();
+  await page.getByRole("navigation", { name: "Trip tools" }).getByRole("link", { name: "Trip mode", exact: true }).click();
   const downloaded = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download itinerary" }).click();
   expect((await downloaded).suggestedFilename()).toBe("tripweave-itinerary.html");

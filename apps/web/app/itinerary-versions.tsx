@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { History, RotateCcw } from "lucide-react";
+import { historyActions, type Change } from "./journey-details";
 import { ScheduleResult, dayLong } from "./planning-review";
 import { dateLabel, request, type Activity, type Feasibility, type Trip } from "./types";
 
@@ -14,6 +15,7 @@ function scheduleLabel(activity: Activity) {
 
 export function ItineraryVersions({ trip, onTrip }: { trip: Trip; onTrip: (trip: Trip) => void }) {
   const [versions, setVersions] = useState<number[]>();
+  const [changes, setChanges] = useState<Map<number, Change>>(new Map());
   const [selected, setSelected] = useState<Version>();
   const [failure, setFailure] = useState("");
   const [status, setStatus] = useState("");
@@ -25,8 +27,11 @@ export function ItineraryVersions({ trip, onTrip }: { trip: Trip; onTrip: (trip:
     let active = true;
     request<number[]>(path).then(revisions => { if (active) setVersions(revisions); },
       cause => { if (active) setFailure(cause instanceof Error ? cause.message : "Could not load itinerary checkpoints."); });
+    // What changed and when makes a checkpoint recognisable; without it the list is only numbers, so a failure here is quiet.
+    request<Change[]>("/trips/" + trip.id + "/history").then(
+      list => { if (active) setChanges(new Map(list.map(change => [change.revision, change]))); }, () => undefined);
     return () => { active = false; };
-  }, [path, trip.revision]);
+  }, [path, trip.id, trip.revision]);
 
   async function view(version: number) {
     setFailure("");
@@ -69,14 +74,19 @@ export function ItineraryVersions({ trip, onTrip }: { trip: Trip; onTrip: (trip:
     <p className="atlas-muted">Review a saved itinerary and restore its activities as a new revision.</p>
     {!versions && !failure && <p role="status">Loading checkpoints…</p>}
     {versions?.length === 0 && <p>Checkpoints appear here after you edit this itinerary.</p>}
-    {(versions?.length ?? 0) > 0 && <div className="version-layout">
+    {(versions?.length ?? 0) > 0 && !selected && !pending && <p className="atlas-muted">Select a revision to see what restoring it would change.</p>}
+    {/* The review column only appears once a revision is picked, so an empty half-width panel never sits beside the list. */}
+    {(versions?.length ?? 0) > 0 && <div className="version-layout" data-reviewing={Boolean(selected) || pending}>
       <ul className="version-list" aria-label="Saved itinerary checkpoints">
         {versions?.map(version => <li key={version}><button type="button" className="button secondary"
           aria-pressed={selected?.revision === version} disabled={pending} onClick={() => void view(version)}>
-          <History size={15} aria-hidden="true" /> Revision {version}
+          <History size={15} aria-hidden="true" /><span className="version-label">Revision {version}
+            {changes.get(version) && <small>{historyActions[changes.get(version)!.action] ?? "Changed the trip"} · {
+              new Date(changes.get(version)!.recorded_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+            }</small>}</span>
         </button></li>)}
       </ul>
-      <div className="version-review" aria-busy={pending}>
+      {(selected || pending) && <div className="version-review" aria-busy={pending}>
         {selected ? <>
           <h3>Revision {selected.revision}</h3>
           {!selected.timezone_matches && <p>This version used a different time zone for an activity day.</p>}
@@ -102,8 +112,8 @@ export function ItineraryVersions({ trip, onTrip }: { trip: Trip; onTrip: (trip:
             </div> : <button type="button" className="button secondary" disabled={pending} onClick={() => setConfirm(true)}>
               <RotateCcw size={16} aria-hidden="true" /> Restore this revision
             </button>)}
-        </> : <p className="atlas-muted">{pending ? "Checking checkpoint…" : "Select a revision to see what restoring it would change."}</p>}
-      </div>
+        </> : <p className="atlas-muted">Checking checkpoint…</p>}
+      </div>}
     </div>}
     {failure && <p className="message error" role="alert">{failure}</p>}
     {status && <p className="message" role="status">{status}</p>}

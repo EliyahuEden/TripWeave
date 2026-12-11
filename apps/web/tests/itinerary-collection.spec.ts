@@ -107,7 +107,7 @@ test("carries exact dates through a complete AI draft even if place lookup fails
   await dialog.getByRole("button", { name: "Preview calendar" }).click();
   await expect(dialog.getByText(/Day 3 · Jun 11, 2027/)).toBeVisible();
   await dialog.getByRole("button", { name: "Confirm dates" }).click();
-  await expect(page.getByRole("button", { name: "Journey details" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "Commitments", exact: true })).toBeVisible({ timeout: 15_000 });
   const switcher = page.getByRole("group", { name: "Studio view" });
   if (await switcher.isVisible()) await switcher.getByRole("button", { name: "AI", exact: true }).click();
   const chat = page.getByRole("region", { name: "Itinerary chat" });

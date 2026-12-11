@@ -87,9 +87,9 @@ test("reviews a pasted fixed visit before applying and shows it in full trip mod
   await dialog.getByRole("button", { name: "Approve import" }).click();
   await expect(dialog.getByText("Imported visits added.")).toBeVisible();
   await dialog.getByRole("button", { name: "Close dialog" }).click();
-  await page.getByRole("button", { name: "Trip mode", exact: true }).click();
-  await page.getByRole("link", { name: "Open full trip mode" }).click();
-  await expect(page).toHaveURL(/\/today\?day=/);
+  await page.locator(".tp-menu > summary").click();
+  await page.getByRole("navigation", { name: "Trip tools" }).getByRole("link", { name: "Trip mode", exact: true }).click();
+  await expect(page).toHaveURL(/\/today/);
   await page.getByLabel("Day in trip").selectOption("2027-05-11");
   await expect(page.getByRole("listitem").filter({ hasText: "Coffee tour" })).toContainText("Locked commitment");
   const exportFile = page.waitForEvent("download");
@@ -101,8 +101,8 @@ test("reviews a pasted fixed visit before applying and shows it in full trip mod
 test("records a cross-zone transfer, shows its revision, and reads it in Trip Mode", async ({ page }) => {
   const trip = await makeTrip(page);
   await page.goto("/trips/" + trip.id + "/studio");
-  await page.getByRole("button", { name: "Journey details" }).click();
-  const details = page.getByRole("dialog", { name: "Journey details" });
+  await page.getByRole("button", { name: "Commitments", exact: true }).click();
+  const details = page.getByRole("dialog", { name: "Commitments" });
   await details.getByText("Add a fixed commitment", { exact: true }).click();
   await details.getByLabel("Commitment name").fill("Flight to New York");
   await details.getByLabel("Start time", { exact: true }).fill("09:00");
@@ -110,9 +110,10 @@ test("records a cross-zone transfer, shows its revision, and reads it in Trip Mo
   await details.getByLabel("End timezone", { exact: true }).fill("America/New_York");
   await details.getByRole("button", { name: "Save commitment" }).click();
   await expect(details.getByText("Flight to New York", { exact: true })).toBeVisible();
-  await details.getByText("Revision history", { exact: true }).click();
-  await expect(details.getByText("Added a fixed commitment", { exact: true })).toBeVisible();
   await details.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: "Trip history", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Trip history" }).getByText("Added a fixed commitment", { exact: true })).toBeVisible();
+  await page.getByRole("dialog", { name: "Trip history" }).getByRole("button", { name: "Close dialog" }).click();
   await page.goto("/trips/" + trip.id + "/today");
   await expect(page.getByText("Flight to New York", { exact: true })).toBeVisible();
   await expect(page.getByText(/America\/New_York/)).toBeVisible();
@@ -187,7 +188,7 @@ test("reviews a saved checkpoint and restores it only after confirmation", async
     revision: saved.revision,
   } })).status()).toBe(200);
   await page.goto("/trips/" + trip.id + "/history");
-  await page.getByRole("button", { name: "Revision " + saved.revision, exact: true }).click();
+  await page.getByRole("button", { name: new RegExp("^Revision " + saved.revision + "\\b") }).click();
   await expect(page.getByText("Restored visits")).toBeVisible();
   await expect(page.getByText("Market visit", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Restore this revision" }).click();
@@ -226,11 +227,11 @@ test("uses the trip's dedicated planning and schedule inspector routes", async (
   await page.goto("/trips/" + trip.id + "/overview");
   await page.locator(".atlas-trip-tools summary").click();
   await page.getByRole("link", { name: "Schedule check", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Schedule inspector" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Schedule check" })).toBeVisible();
   await page.getByRole("button", { name: "Check schedule", exact: true }).click();
   await expect(page.getByText("Partially verified", { exact: true })).toBeVisible();
-  await page.locator(".atlas-trip-tools").getByText("Trip tools", { exact: true }).click();
-  await page.getByRole("link", { name: "AI planning", exact: true }).click();
+  // The planning page has no menu entry (the studio carries the same planner), but its address still works.
+  await page.goto("/trips/" + trip.id + "/planning");
   await expect(page.getByRole("heading", { name: "AI planning workspace" })).toBeVisible();
   await page.getByLabel("What should TripWeave check or change?").fill("Check the schedule");
   await page.getByRole("button", { name: "Run planner" }).click();
@@ -400,4 +401,28 @@ test("imports a CSV with a quoted place name through preview and approval", asyn
   expect((await (await page.request.get("/api/v1/trips/" + trip.id)).json()).activities).toHaveLength(0);
   await dialog.getByRole("button", { name: "Approve import" }).click();
   await expect(dialog.getByText("Imported visits added.")).toBeVisible();
+});
+
+test("shows the English area under a stop Google only names in Japanese", async ({ page }) => {
+  const trip = await makeTrip(page);
+  const added = await page.request.post("/api/v1/trips/" + trip.id + "/activities", { data: {
+    revision: trip.revision, day: trip.start_date, duration_minutes: 60,
+    place: { name: "ぎおん刀", category: "Food", latitude: 35.0037, longitude: 135.7751 },
+  } });
+  expect(added.ok()).toBeTruthy();
+  // Stand in for a Google place: its ID on the saved stop, and the English address its photo details return.
+  await page.route("**/api/v1/trips/" + trip.id, async route => {
+    const reply = await route.fetch();
+    const body = await reply.json() as Trip;
+    for (const activity of body.activities) activity.place.provider_place_id = "gion-katana";
+    await route.fulfill({ response: reply, json: body });
+  });
+  await page.route("**/api/v1/places/photo-info?place=gion-katana", route => route.fulfill({ json: {
+    name: "places/gion-katana/photos/one", credits: [{ name: "A. Photographer", url: null }],
+    address: "Japan, 〒605-0074 Kyoto, Higashiyama Ward, Gionmachi Minamigawa, 570-120",
+  } }));
+  await page.route("**/api/v1/places/photo?**", route => route.fulfill({ status: 404 }));
+  await page.goto("/trips/" + trip.id + "/studio");
+  const stop = page.getByRole("button", { name: /ぎおん刀/ }).first();
+  await expect(stop).toContainText("Higashiyama Ward, Kyoto");
 });

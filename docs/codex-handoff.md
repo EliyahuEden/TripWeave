@@ -118,6 +118,20 @@ Done and tested (backend 297 tests, main browser 104, AI browser 26):
    - Plan quality to improve: some days have 3-4 food stops (day 8: lunch, a 16:00 meal and a 18:00 dinner; day 12:
      four), a sight after dinner (Fushimi Inari at 18:35), a zigzag on day 15 (Nakanoshima, Abeno Harukas, then Umeda),
      and a tourist information center added as a stop.
+   - **December 11: rounds grow with saves.** `MAX_ROUNDS` (14) is now the limit only while nothing is saved; each
+     applied `update_itinerary` raises it to at least 4 rounds past that save, up to `MAX_ROUNDS_WITH_SAVES` (24).
+     `TURN_SECONDS` still bounds the turn. Eighth run (Tokyo/Kyoto/Osaka, 15 days): 15/15 days, 92 stops, no warnings,
+     no repeats, 8 min, OpenAI $0.38; about $10.25 reserved in all (routes $3.95, place search about $3.3, assistant
+     calls $2.94 at the reserve price). Days 4 and 14 were still empty after their 2-day request and were filled by the
+     app's follow-up. Each request took 45-71 s, so the time limit was not the cause; the model replied "days 3-4 are
+     planned" with day 4 unsaved.
+   - **Done (December 11): one day per request.** `CHUNK_DAYS = 1` in `trip-assistant.tsx`; each request reads "Plan day
+     N of my 15-day trip ...". Where to stay is asked only on day 1 and on the first day of each stage, so hotel searches
+     aren't repeated daily. The empty-day follow-up stays as a backup.
+   - Ninth run (one day per request): **15/15 days on the first try, no follow-ups**, 102 stops, no warnings, no repeats,
+     8.3 min (23-57 s per request), OpenAI $0.32; about $11.15 reserved in all (routes $4.17, place search $4.04,
+     assistant calls $2.90, photos $0.05). Quality note: Osaka got okonomiyaki on days 11, 13 (twice) and 14, so a
+     same-cuisine check across nearby days may be worth adding.
 2. ~~Save truly one day at a time~~ **Done.** `update_itinerary` now refuses a change that adds non-hotel stops to more
    than one day, and tells the model to save each day in its own call (`_days_added_to` in `assistant.py`).
 3. ~~No repeats within one request~~ **Done.** A place added twice in one change is refused (`_doubled_places`; hotels
