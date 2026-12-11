@@ -32,9 +32,12 @@ export function commitmentLabel(endpoint: Commitment["start"]) {
   return dateLabel(endpoint.day, { month: "short", day: "numeric" }) + " · " + endpoint.time.slice(0, 5) + " " + endpoint.timezone;
 }
 
-export function JourneyDetails({ trip, editable, onTrip, onBusy, view }: {
+export function JourneyDetails({ trip, editable, onTrip, onBusy, view, headingLevel = 3 }: {
+  /** 2 on a page under its h1; 3 inside a dialog under its h2. */
+  headingLevel?: 2 | 3;
   view?: "commitments" | "history"; trip: Trip; editable: boolean; onTrip: (trip: Trip) => void; onBusy: (value: boolean) => void;
 }) {
+  const Heading = `h${headingLevel}` as const;
   const base = "/trips/" + trip.id;
   const [detail, setDetail] = useState<Detail>();
   const [history, setHistory] = useState<Change[]>();
@@ -87,11 +90,11 @@ export function JourneyDetails({ trip, editable, onTrip, onBusy, view }: {
 
   return <div className="access-panel journey-details" data-section={view}>
     {!view && <section aria-labelledby="journey-details-overview">
-      <h3 id="journey-details-overview">{trip.name}</h3>
+      <Heading id="journey-details-overview">{trip.name}</Heading>
       <p>{trip.destinations.join(" · ")} · {dateRange(trip)}</p>
     </section>}
     {view !== "history" && <section aria-labelledby="commitment-list-title">
-      <h3 id="commitment-list-title">Fixed commitments</h3>
+      <Heading id="commitment-list-title">Fixed commitments</Heading>
       <p>Enter transfers and reservations you already know. Their time windows are protected during schedule checks.</p>
       {!detail && !error && <p role="status">Loading commitments…</p>}
       {detail?.items.length === 0 && <p>No fixed commitments added.</p>}

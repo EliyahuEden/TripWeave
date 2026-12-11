@@ -83,8 +83,10 @@ How to work:
     with a confirmed accessible entrance. Entrance accessibility alone cannot confirm the route or public transit.
   * Don't repeat a place across days unless asked. Every planned day starts with a sight by 10:00 (never with lunch);
     free_time_over_an_hour also lists days whose first stop is late: fix them before replying.
-  * update_itinerary returns meal_checks when a saved day has too many food stops, two lunches or dinners, or no lunch
-    (11:00-14:30) or dinner (17:30-21:30). Fix that day with replace, remove or retime before planning the next one.
+  * update_itinerary returns meal_checks when a saved day has too many food stops, two lunches or dinners, no lunch
+    (11:00-14:30) or dinner (17:30-21:30), or the same dish as another meal that day or the day before or after. Fix that
+    day with replace, remove or retime before planning the next one. Start each meal's notes with its dish ("Okonomiyaki
+    dinner ...") and name no other dish there.
 - Plan at most 4 days per request. If asked for more, plan the first 4 and say which days remain in the reply suggestions.
 - After planning a day, call get_day_routes for it, fix any leg that is too long or too tight, and mention the recommended
   way to get between stops (walk, metro, bus, train or car) in that day's reply section. On a multi-city trip call
@@ -640,11 +642,70 @@ LUNCH, DINNER = ("11:00", "14:30"), ("17:30", "21:30")
 MAX_FOOD_STOPS = 3  # lunch, dinner and one café or snack
 
 
-def _meal_checks(turn: Turn, operations: list) -> list[str]:
-    """Meal problems on the days this change added to, so a plan is not mostly food or missing a meal."""
-    touched = {op.get("day") for op in operations if isinstance(op, dict) and op.get("action") in ("add", "move")}
+# Dishes a meal's name or notes can name. A synonym maps to one label so "eel" and "unagi" count as the same food.
+DISHES = {
+    "okonomiyaki": "okonomiyaki", "takoyaki": "takoyaki", "sushi": "sushi", "sashimi": "sushi", "ramen": "ramen",
+    "tempura": "tempura", "soba": "soba", "udon": "udon", "yakitori": "yakitori", "kushikatsu": "kushikatsu",
+    "sukiyaki": "sukiyaki", "shabu": "shabu-shabu", "yakiniku": "yakiniku", "tonkatsu": "tonkatsu", "gyukatsu": "gyukatsu",
+    "unagi": "eel", "eel": "eel", "kaiseki": "kaiseki", "izakaya": "izakaya", "pizza": "pizza", "pasta": "pasta",
+    "tapas": "tapas", "paella": "paella", "burger": "burgers", "steak": "steak", "dim sum": "dim sum", "hot pot": "hot pot",
+    "hotpot": "hot pot", "curry": "curry", "barbecue": "barbecue", "bbq": "barbecue", "taco": "tacos", "kebab": "kebab",
+    "pho": "pho", "dumpling": "dumplings", "noodle": "noodles", "seafood": "seafood",
+}
+DISH_PATTERN = re.compile(r"\b(" + "|".join(sorted(map(re.escape, DISHES), key=len, reverse=True)) + r")s?\b", re.IGNORECASE)
+# Broad words that only count when nothing more specific is named: "udon noodles" and "ramen noodles" are different meals.
+GENERIC_DISHES = {"noodles", "seafood"}
+
+
+def _dishes(stop: dict) -> set[str]:
+    """The dishes a meal serves: every dish in its name, else the first one in its notes.
+
+    Only the first in the notes, because a note can compare ("a change after yesterday's ramen").
+    """
+    found = {DISHES[match.casefold()] for match in DISH_PATTERN.findall(stop["name"])}
+    if not found:
+        first = DISH_PATTERN.search(stop.get("notes", ""))
+        found = {DISHES[first.group(1).casefold()]} if first else set()
+    return found - GENERIC_DISHES or found
+
+
+def _repeated_dishes(days: list[dict], touched: set) -> list[str]:
+    """The same dish at two meals on one day, or on a day next to it, so a city's food is not one thing all week."""
+    meals = {day["day"]: [(stop, _dishes(stop)) for stop in day["stops"]
+                          if stop["category"] == "Food" and (stop["duration_minutes"] or 0) >= MEAL_MINUTES] for day in days}
     found = []
-    for day in _get_itinerary(turn)["days"]:
+    for number in sorted(touched & meals.keys()):
+        today = meals[number]
+        for index, (stop, dishes) in enumerate(today):
+            for other, other_dishes in today[index + 1:]:
+                for dish in sorted(dishes & other_dishes):
+                    found.append(f"Day {number} has {dish} twice ({stop['name']} and {other['name']}); pick another kind of food for one")
+        for near in (number - 1, number + 1):
+            if near in touched and near < number:
+                continue  # already compared from the other side
+            for stop, dishes in today:
+                for other, other_dishes in meals.get(near, []):
+                    for dish in sorted(dishes & other_dishes):
+                        found.append(f"Day {number} has {dish} ({stop['name']}) and so does day {near} ({other['name']}); "
+                                     f"pick another kind of food for one")
+    return found
+
+
+def _days_of_edited_stops(turn: Turn, operations: list) -> set[int]:
+    """Days of the stops a replace or retime changes. Read before saving, because a replace removes the old stop."""
+    ids = {str(op.get("activity_id")) for op in operations
+           if isinstance(op, dict) and op.get("action") in ("replace", "retime") and op.get("activity_id")}
+    if not ids:
+        return set()
+    return {day["day"] for day in _get_itinerary(turn)["days"] for stop in day["stops"] if str(stop["activity_id"]) in ids}
+
+
+def _meal_checks(turn: Turn, operations: list, edited: set[int] = frozenset()) -> list[str]:
+    """Meal problems on the days this change added to or edited, so a plan is not mostly food or missing a meal."""
+    touched = {op.get("day") for op in operations if isinstance(op, dict) and op.get("action") in ("add", "move")} | edited
+    found = []
+    days = _get_itinerary(turn)["days"]
+    for day in days:
         if day["day"] not in touched:
             continue
         food = [stop for stop in day["stops"] if stop["category"] == "Food"]
@@ -658,7 +719,7 @@ def _meal_checks(turn: Turn, operations: list) -> list[str]:
                 found.append(f"{label} has two {plural}: {' and '.join(within[:2])}; keep one")
             elif not within and len(day["stops"]) >= 4:
                 found.append(f"{label} has no {name} between {first} and {last}")
-    return found[:10]
+    return (found + _repeated_dishes(days, touched))[:10]
 
 
 def _today() -> date:
@@ -716,6 +777,7 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
     if far:
         return {"error": "Nothing was changed. " + "; ".join(far[:6]) + ". Search with destination set to that day's city and use only "
                          "places from there.", "applied": False}
+    edited = _days_of_edited_stops(turn, operations)
     with Session(turn.engine, expire_on_commit=False) as db:
         trip = db.get(Trip, turn.trip_id)
         role = db.scalar(select(TripMember.role).where(TripMember.trip_id == trip.id, TripMember.user_id == turn.actor_id))
@@ -751,7 +813,7 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
     closed = _closures(turn, operations)
     if closed:
         result["closed_that_day"] = closed
-    meals = _meal_checks(turn, operations)
+    meals = _meal_checks(turn, operations, edited)
     if meals:
         result["meal_checks"] = meals
     gaps = _gaps(turn)

@@ -1,7 +1,8 @@
 # Handoff: next steps for TripWeave
 
 Read [AGENTS.md](../AGENTS.md) first for the layout, commands and rules. Updated December 10, 2026, before moving to a
-new computer. Everything below is committed on `main` (latest: "Improve AI trip planning and route guidance").
+new computer, and again December 11 (the UI review, one-day AI planning and the dish check). Check `git log` and
+`git status` to see which of the December 11 work has been committed.
 
 ## Setting up the new computer
 
@@ -22,6 +23,8 @@ new computer. Everything below is committed on `main` (latest: "Improve AI trip 
      `TRIPWEAVE_ENV_FILE` to the old repo path. Change both: put the database somewhere stable, e.g.
      `sqlite:///<repo>/apps/api/tripweave-local.sqlite3` (git-ignored), and point `TRIPWEAVE_ENV_FILE` at the new `apps/api/.env.local`.
    - `tripweave-web-dev` runs the web app on port 3101.
+   - `tripweave-web-prod` serves the built app (`npm run build` first) on port 3102, for checking load times and the
+     home splash. The dev server is much slower: its 6-second splash is compile time, not a real problem.
 4. **Database.** A new database starts empty; old local trips stay on the old computer. Before starting the API, and
    after every pull that adds a migration, run from `apps/api` (with `DATABASE_URL` set):
    `../../.venv/Scripts/python -m alembic upgrade head`. Missing this caused "no such column: trips.notes" and
@@ -31,11 +34,11 @@ new computer. Everything below is committed on `main` (latest: "Improve AI trip 
 
 ## Where things stand
 
-Done and tested (backend 297 tests, main browser 104, AI browser 26):
+Done and tested (backend 299 tests, main browser 106, AI browser 26):
 
 - **AI planning.** `/plan` and `/plan/prompt` hand off to the studio with `?ai=plan`.
   - Flexible-date trips also plan with AI; they get a start date a month out (or the first of the chosen month).
-  - Long trips are planned 2 days per request (`CHUNK_DAYS` in `trip-assistant.tsx`).
+  - Long trips are planned 1 day per request (`CHUNK_DAYS` in `trip-assistant.tsx`); task 1 has the runs that led to this.
   - The AI is told to save one day at a time; the chat shows "Day N is ready in your itinerary".
 - **Assistant rules** (`assistant.py`):
   - each day has a city, and places over 60 km from it are refused;
@@ -54,6 +57,31 @@ Done and tested (backend 297 tests, main browser 104, AI browser 26):
   - the photo follows the city named in the prompt (19 cities have photos);
   - four example trip cards;
   - a "Picked up" line shows days, month, group and interests read from the prompt.
+- **UI review (December 11).** A design pass over the studio, its dialogs and the pages outside it:
+  - *Merged screens:* "Journey details" became **Commitments**; the History dialog is now **Trip history** (revisions
+    plus the journey history); the separate Trip mode dialog and the menu's "AI planning" link are gone (the planner
+    is in the assistant panel). Menu names match page titles.
+  - *Menu* (`studio-menu.tsx`): trip links are Trip overview, Trip mode, Route & stages and Budget; the rest sit
+    under a folded "More trip tools". The account link goes to `/settings` ("Account & settings"); `/account` only
+    handles email recovery links.
+  - *Consistency:* one brand blue everywhere (`--green`, `--wash` and `--atlas-rail` in `travel-experience.css` now
+    point at the travel blue tokens); 24-hour times (`hourCycle: "h23"`); nav order My trips, Plan a trip, Explore;
+    tool pages get a compact `tool-header` instead of the city photo.
+  - *Forms:* Trip details destinations are removable chips plus one add box (Enter or paste adds; a place left in
+    the box still saves). Time zone fields suggest IANA zones (`TimeZoneOptions` in `forms.tsx`). Passwords use
+    `PasswordField` (`password-field.tsx`) with a show/hide toggle. Settings has a sticky Save bar.
+  - *Studio:* revision buttons read "Revision N" (tests match `^Revision N\b`); map chips stay on one row; photo
+    credits sit on the thumbnail; the map caption credits "Times: Google Maps"; the "Map focus" layout button was removed.
+  - *Plan page:* fields are filled grey boxes, not bordered cards inside the card (the design checker is clean there).
+  - *Place areas* (`place-area.tsx`): stops with non-Latin names show their area in English (e.g. "Higashiyama Ward,
+    Kyoto"). The address comes from the photo-info call (`languageCode=en`) and lives only in the in-memory cache;
+    it is never stored, per Google's terms.
+  - Checked on a production build: home globe ready in about 0.6 s, trip overview and studio in about 0.15 s.
+  - Trip pages were scanned signed in (December 11): the checker's `detect --cdp <port> --target <tab id>` reads a
+    Chrome started with `--remote-debugging-port`, after a guest sign-in (`POST /api/v1/auth/guest`) and a sample trip
+    (`POST /api/v1/trips/sample`). That pass fixed skipped headings (`JourneyDetails` and `CollaborationPanel` take
+    `headingLevel`: 2 on pages, 3 in dialogs), 11.7px Trip mode notes, cards inside cards, and the last cream, olive and
+    green fills. Left on purpose: the studio's compact heading sizes, and the brief card in Trip alternatives.
 - **Explore:**
   - shows 9 trips, 3 per row (Bucharest is hidden in `exploreGuides`; the planner still uses it);
   - the "Explore places" section is gone;
@@ -130,8 +158,9 @@ Done and tested (backend 297 tests, main browser 104, AI browser 26):
      aren't repeated daily. The empty-day follow-up stays as a backup.
    - Ninth run (one day per request): **15/15 days on the first try, no follow-ups**, 102 stops, no warnings, no repeats,
      8.3 min (23-57 s per request), OpenAI $0.32; about $11.15 reserved in all (routes $4.17, place search $4.04,
-     assistant calls $2.90, photos $0.05). Quality note: Osaka got okonomiyaki on days 11, 13 (twice) and 14, so a
-     same-cuisine check across nearby days may be worth adding.
+     assistant calls $2.90, photos $0.05). Osaka got okonomiyaki on days 11, 13 (twice) and 14, so `meal_checks`
+     now also flags the same dish at two meals on one day or on neighbouring days. It reads dish words (okonomiyaki, sushi,
+     ramen, tempura, pizza and so on) from the stop's name and notes, so nothing new is stored. Not yet checked with a real run.
 2. ~~Save truly one day at a time~~ **Done.** `update_itinerary` now refuses a change that adds non-hotel stops to more
    than one day, and tells the model to save each day in its own call (`_days_added_to` in `assistant.py`).
 3. ~~No repeats within one request~~ **Done.** A place added twice in one change is refused (`_doubled_places`; hotels
@@ -170,6 +199,9 @@ Don't start these unless asked:
 - drawing Google route lines on the map (Google's terms forbid it on our OpenStreetMap map).
 
 ## Notes
+
+- **The daily spending cap is lifted on this computer** (`TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS` is very high in
+  `.env.local`) so long test runs don't stop. Set a real cap again before anyone else uses this setup.
 
 - The design Stop hook flags `.ta-add-button` in `planner.css` as a "side-tab". It is the divider inside the "Add to
   day" split button, a false positive, and was left as is.

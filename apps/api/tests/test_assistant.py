@@ -881,6 +881,73 @@ def test_a_day_that_is_mostly_food_or_missing_a_meal_is_reported(app, monkeypatc
         assert simple["applied"] and "meal_checks" not in simple  # one lunch and one dinner
 
 
+def test_the_same_dish_on_one_day_or_the_next_is_reported(app, monkeypatch):
+    class Osaka(FakeProvider):
+        def search(self, *args):
+            names = ["Okonomiyaki Sakura", "Konamontaro Okonomiyaki", "Chitose", "Tempura Miya", "Kushikatsu Daruma", "Tempura Daikokuya"]
+            return [place_search.parse_place(RAW | {"id": f"osaka{index}", "displayName": {"text": name},
+                                                    "location": {"latitude": 38.707 + index * 0.002, "longitude": -9.146}}, args[1])
+                    for index, name in enumerate(names)]
+
+    def meal(ref, day, start, notes=None):
+        return add(ref, day=day, start=start) | {"duration_minutes": 60, "notes": notes}
+
+    days = [[meal("P1", 1, "12:30"), meal("P2", 1, "19:00")], [meal("P3", 2, "12:30", "Osaka-style okonomiyaki lunch"),
+            meal("P4", 2, "19:00")], [meal("P5", 3, "12:30"), meal("P6", 3, "19:00")]]
+    model = FakeModel([call("search_places", {"query": "okonomiyaki", "kind": "restaurant", "destination": None})],
+                      *[[call("update_itinerary", {"operations": day})] for day in days], [reply()])
+    use(monkeypatch, model, Osaka())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Plan our meals")
+        outputs = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"]
+        assert len(outputs) == 4, outputs
+        _, first, second, third = outputs
+        assert first.get("meal_checks") == ["Day 1 has okonomiyaki twice (Okonomiyaki Sakura and Konamontaro Okonomiyaki); "
+                                        "pick another kind of food for one"]
+        # Chitose's notes name the dish; day 2 is checked against both of day 1's okonomiyaki meals.
+        assert len(second["meal_checks"]) == 2
+        assert all(line.startswith("Day 2 has okonomiyaki (Chitose) and so does day 1 (") for line in second["meal_checks"])
+        # Day 3 has tempura again after day 2; kushikatsu is new.
+        assert third.get("meal_checks", third) == ["Day 3 has tempura (Tempura Daikokuya) and so does day 2 (Tempura Miya); "
+                                        "pick another kind of food for one"]
+
+
+def test_a_meal_swapped_in_with_replace_is_checked_for_repeats(app, monkeypatch):
+    class Osaka(FakeProvider):
+        def search(self, *args):
+            return [place_search.parse_place(RAW | {"id": "osaka0", "displayName": {"text": "Okonomiyaki Sakura"}}, args[1])]
+
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        revision, ids = trip["revision"], []
+        for day, name in (("2027-05-10", "Okonomiyaki Mizuno"), ("2027-05-11", "Tempura Ten")):
+            saved = client.post(f"/api/v1/trips/{trip['id']}/activities", json={
+                "revision": revision, "day": day, "place": {"name": name, "category": "Food"},
+                "duration_minutes": 60, "start_time": "12:30"})
+            assert saved.status_code == 201, saved.text
+            revision = saved.json()["revision"]
+            ids.append(next(a["id"] for a in saved.json()["activities"] if a["place"]["name"] == name))
+        swap = add("P1", day=None, start=None, action="replace", activity_id=ids[1])
+        model = FakeModel([call("search_places", {"query": "okonomiyaki", "kind": "restaurant", "destination": None})],
+                          [call("update_itinerary", {"operations": [swap]})], [reply()])
+        use(monkeypatch, model, Osaka())
+        ask(client, trip["id"], "Swap the tempura lunch")
+        result = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"][-1]
+        assert result["applied"], result
+        assert result["meal_checks"] == ["Day 2 has okonomiyaki (Okonomiyaki Sakura) and so does day 1 (Okonomiyaki Mizuno); "
+                                         "pick another kind of food for one"]
+
+
+def test_dishes_come_from_the_name_or_the_first_dish_in_the_notes():
+    assert assistant._dishes({"name": "Menya Kaido", "notes": "Tonkotsu ramen noodles"}) == {"ramen"}
+    assert assistant._dishes({"name": "Udon Kikuya", "notes": ""}) == {"udon"}
+    assert assistant._dishes({"name": "Uoshin", "notes": "Seafood lunch by the harbour"}) == {"seafood"}
+    # A note that compares names an earlier meal's dish; the name wins, and otherwise only the first dish counts.
+    assert assistant._dishes({"name": "Kushikatsu Daruma", "notes": "A change after yesterday's tempura"}) == {"kushikatsu"}
+    assert assistant._dishes({"name": "Hanabi", "notes": "Sushi dinner, lighter than yesterday's yakiniku"}) == {"sushi"}
+
+
 def test_warnings_cover_only_the_days_a_change_touched(app, monkeypatch):
     class ThreePlaces(TwoPlaces):
         def search(self, *args):

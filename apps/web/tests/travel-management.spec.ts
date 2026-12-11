@@ -426,3 +426,15 @@ test("shows the English area under a stop Google only names in Japanese", async 
   const stop = page.getByRole("button", { name: /ぎおん刀/ }).first();
   await expect(stop).toContainText("Higashiyama Ward, Kyoto");
 });
+
+test("tool pages put their section headings one level under the page title", async ({ page }) => {
+  // The same panels sit under an h2 in studio dialogs, so they take their level from the page instead of fixing it.
+  const trip = await makeTrip(page);
+  const root = "/trips/" + trip.id;
+  const sections: [string, string][] = [["/commitments", "Fixed commitments"], ["/sharing", "Trip members"], ["/today", "Fixed commitments"]];
+  for (const [path, name] of sections) {
+    await page.goto(root + path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+  }
+});

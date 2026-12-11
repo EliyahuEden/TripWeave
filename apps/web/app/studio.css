@@ -206,7 +206,7 @@ dialog .checkbox input { width: 16px; height: 16px; }
 .form-description { color: var(--muted); font-size: 14px; }
 .access-panel { display: grid; gap: 14px; }
 .access-panel section + section { border-top: 1px solid var(--line); padding-top: 12px; }
-.access-panel h3 { font-size: 16px; margin: 0 0 5px; }
+.access-panel :is(h2, h3) { font-size: 16px; margin: 0 0 5px; }
 .access-panel p, .link-card p { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .access-panel section > p { margin-bottom: 7px; }
 .access-notice:empty { display: none; }

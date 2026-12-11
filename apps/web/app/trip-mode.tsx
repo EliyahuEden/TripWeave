@@ -125,7 +125,7 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay }: 
       {!standalone && <Link className="button secondary" href={`/trips/${trip.id}/today?day=${day}`}>Open full trip mode</Link>}
     </div>
     <section id={standalone ? "travel-day" : undefined}>
-      <h3>{today ? "Today · " : ""}{dateLabel(day, longDay)}</h3>
+      <h2>{today ? "Today · " : ""}{dateLabel(day, longDay)}</h2>
       <p>{stage && stage.destination + " / "}{stage?.kind === "travel" ? "Travel day / " :
         stage?.kind === "rest" ? "Rest day / " : ""}Times shown in {timezoneForDay(trip, day)}</p>
       <TripForecast key={trip.id + day} tripId={trip.id} day={day} />
@@ -147,7 +147,7 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay }: 
       </li>)}</ul>}
     </section>
     <section id={standalone ? "travel-commitments" : undefined}>
-      <h3>Fixed commitments</h3>
+      <h2>Fixed commitments</h2>
       {commitmentStatus === "loading" && <p role="status">Loading commitments…</p>}
       {commitmentStatus === "unavailable" && <p>Commitments could not be loaded.</p>}
       {commitmentStatus === "ready" && fixed.length === 0 &&
@@ -158,7 +158,7 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay }: 
           {item.location && <small>{item.location}</small>}{item.notes && <small className="trip-note">{item.notes}</small>}</span></li>)}</ul>
     </section>
     <section id={standalone ? "travel-offline" : undefined}>
-      <h3>Offline itinerary</h3>
+      <h2>Offline itinerary</h2>
       <p>Save a private copy with all days, your activity notes, and any loaded commitments. It opens in a browser without internet access.</p>
       <button type="button" className="button secondary" disabled={commitmentStatus === "loading"} onClick={() => snapshot(trip, commitments)}>
         <Download size={16} /> Download itinerary

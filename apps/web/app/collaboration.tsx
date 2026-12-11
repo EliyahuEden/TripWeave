@@ -33,10 +33,13 @@ function LinkField({ label, url }: { label: string; url: string }) {
   </div>;
 }
 
-export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover = false, draft = false, refreshDraft }: {
+export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover = false, draft = false, refreshDraft, headingLevel = 3 }: {
   trip: Pick<Trip, "id" | "name" | "destinations" | "revision">; showCover?: boolean; busy: boolean;
+  /** 2 on a page under its h1; 3 inside a dialog under its h2. */
+  headingLevel?: 2 | 3;
   onBusy: (value: boolean) => void; refreshTrip?: (value: Trip) => void; draft?: boolean; refreshDraft?: () => Promise<void>;
 }) {
+  const Heading = `h${headingLevel}` as const;
   const [access, setAccess] = useState<Access | null>(null);
   const [role, setRole] = useState<Role>("viewer");
   const [invitation, setInvitation] = useState<{ id: string; url: string }>();
@@ -96,7 +99,7 @@ export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover 
     {!access ? error ? <button type="button" className="button secondary" disabled={busy}
       onClick={() => void perform(load)}>Retry</button> : <p className="form-description">Loading access settings…</p> : <>
       <section aria-labelledby="members-title">
-        <h3 id="members-title">Trip members</h3>
+        <Heading id="members-title">Trip members</Heading>
         <ul className="access-list">{access.members.map(member => <li key={member.id}>
           <span>{member.email ?? "Guest account"}</span>
           {member.role === "owner" ? <small>Owner</small> : <>
@@ -111,7 +114,7 @@ export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover 
       </section>
 
       <section aria-labelledby="invites-title">
-        <h3 id="invites-title">Invite someone</h3>
+        <Heading id="invites-title">Invite someone</Heading>
         <p>Viewer links grant read access to the private trip. Editors can update the itinerary. Each link works once and expires in seven days.</p>
         <div className="access-actions">
           <label>Invite role<select value={role} onChange={event => setRole(event.target.value as Role)}>
@@ -137,7 +140,7 @@ export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover 
       </section>
 
       {!draft && <section aria-labelledby="share-title">
-        <h3 id="share-title">Share a read-only itinerary</h3>
+        <Heading id="share-title">Share a read-only itinerary</Heading>
         {showCover && <div className="share-cover">{city && <Image src={city === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg"} alt="" width={520} height={120} />}<div><strong>{trip.name}</strong><small>{trip.destinations.join(" · ")}</small></div></div>}
         <p>Anyone with the link can see the trip name, destinations, and scheduled stops. The snapshot stays as published and excludes private notes and planning history.</p>
         {access.share && <p>Published {dateText(access.share.published_at)}. Publishing again replaces the current link.</p>}

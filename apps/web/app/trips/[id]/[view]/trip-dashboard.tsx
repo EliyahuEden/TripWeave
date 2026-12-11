@@ -121,11 +121,11 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
         </>}
         {view === "history" && <ItineraryVersions trip={trip} onTrip={setTrip} />}
         {(view === "commitments" || view === "history") && <section className="atlas-panel">
-          <JourneyDetails trip={trip} editable={canManage && !trip.archived} onTrip={setTrip} onBusy={setBusy} view={view} />
+          <JourneyDetails trip={trip} editable={canManage && !trip.archived} onTrip={setTrip} onBusy={setBusy} view={view} headingLevel={2} />
         </section>}
         {view === "sharing" && <>
           {trip.role === "owner" && <section className="atlas-panel">
-            <CollaborationPanel showCover trip={trip} busy={busy} onBusy={setBusy} refreshTrip={setTrip} />
+            <CollaborationPanel showCover headingLevel={2} trip={trip} busy={busy} onBusy={setBusy} refreshTrip={setTrip} />
           </section>}
           <GroupPlanning key={trip.id} trip={trip} onTrip={setTrip} />
         </>}

@@ -201,6 +201,8 @@ a.button.primary, a.button.secondary { text-decoration: none; }
 }
 .trip-day-panel .access-list small { display: block; margin-top: 3px; color: var(--atlas-muted); }
 .trip-day-panel .trip-note { white-space: pre-wrap; }
+/* A <small> inside the 14px list came out under 12px; notes are read on the move, so keep them at 13px. */
+.trip-day-panel li .trip-note { font-size: 13px; }
 
 
 .paste-import { display: grid; gap: 10px; }
