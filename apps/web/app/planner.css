@@ -999,3 +999,27 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .tp-menu-more[open] > summary::after { transform: rotate(-135deg); }
 .tp-menu-more > summary:hover { background: #f1f4f9; }
 @media (prefers-reduced-motion: reduce) { .tp-menu-more > summary::after { transition: none; } }
+/* "Plan with AI" progress: which day is being filled, and the places the outline found while it lays the trip out. */
+.ta-meter { display: grid; gap: 6px; }
+.ta-meter p { margin: 0; color: var(--tp-ink); font-size: 13.5px; }
+.ta-meter span { color: var(--tp-muted); }
+.ta-meter progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: 999px; background: #e6ecf5; overflow: hidden; }
+.ta-meter progress::-webkit-progress-bar { background: #e6ecf5; }
+.ta-meter progress::-webkit-progress-value { background: var(--tp-blue); border-radius: 999px; transition: width .4s var(--tp-ease); }
+.ta-meter progress::-moz-progress-bar { background: var(--tp-blue); border-radius: 999px; }
+.ta-pool { display: grid; gap: 8px; }
+.ta-pool > p { margin: 0; color: var(--tp-muted); font-size: 13px; }
+.ta-pool ul { display: grid; grid-auto-flow: column; grid-auto-columns: 132px; gap: 10px; margin: 0; padding: 0 0 6px; list-style: none;
+  overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin; }
+.ta-pool li { display: grid; align-content: start; gap: 3px; scroll-snap-align: start; font-size: 12.5px; animation: ta-pool-in .3s var(--tp-ease) both; }
+.ta-pool li:nth-child(n+4) { animation-delay: .08s; }
+.ta-pool li:nth-child(n+8) { animation-delay: .16s; }
+.ta-pool strong { color: var(--tp-ink); font-weight: 650; line-height: 1.25; }
+.ta-pool-photo { display: grid; place-items: center; height: 84px; border-radius: 10px; background: var(--tp-bg); color: var(--tp-muted); overflow: hidden; }
+.ta-pool-photo img { width: 100%; height: 100%; object-fit: cover; }
+.ta-pool .ta-credit { margin: 0; font-size: 11px; }
+@keyframes ta-pool-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) {
+  .ta-pool li { animation: none; }
+  .ta-meter progress::-webkit-progress-value { transition: none; }
+}

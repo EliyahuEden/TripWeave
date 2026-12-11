@@ -29,6 +29,7 @@ from .feasibility import Result, unique_instant, validate
 from .models import Activity, AssistantMessage, AuditEvent, HoursEstimate, LoginSession, Place, SavedCatalogPlace, TransitEstimate, Trip, TripCommitment, TripMember, User
 from .planning_contracts import PlanningRequest, PlanningRunView, StarterRunRequest
 from .starter_contracts import ApproveDraftVisit, ApprovedVisit, StarterBrief, StarterBriefUpdate, StarterBriefView
+from . import trip_outline
 from . import account_export, assistant, commitments, itinerary_edits, group_planning, intercity, itinerary_import, itinerary_versions
 from . import city_index, day_routes, journey_drafts, local_env, place_reference, place_search, provider_budget, prompt_model, starter, travel_management, trip_prompt, walking_routes, weather
 from .provider_http import ProviderUnavailable
@@ -540,6 +541,27 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         operations.rate_limit(redis, "assistant", actor)
         events = assistant.run_turn(engine, trip_id, actor, data.text.strip(), model, place_search.configured(),
                                   routes=day_routes.configured(), context=data.stop_context)
+
+        def lines():
+            for event in events:
+                yield json.dumps(event, default=lambda value: value.model_dump(mode="json")) + "\n"
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/outline")
+    def outline_trip(trip_id: str, user: Actor, db: DB):
+        """Lay the trip out before its days are filled: one area and theme per day, from real popular places."""
+        trips.trip_access(db, trip_id, user.id, write=True, allow_draft=True)
+        actor = user.id
+        db.rollback()
+        model, places = assistant.configured(), place_search.configured()
+        if model is None:
+            raise HTTPException(503, "The AI assistant is not set up on this server yet.")
+        if places is None:
+            raise HTTPException(503, "Live place search is off, so the trip can't be outlined. Plan the days directly instead.")
+        operations.rate_limit(redis, "assistant", actor)
+        events = trip_outline.run(engine, trip_id, actor, model, places)
 
         def lines():
             for event in events:

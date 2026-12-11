@@ -1,0 +1,383 @@
+"""The trip outline: look at everything a city offers first, then give each day one area and a theme.
+
+Planning day by day, the model only ever sees the days already saved, so it picks areas as it goes and the trip
+zigzags across the city. The outline runs once before the days are filled:
+
+1. A handful of Google searches per city run in parallel (top sights plus the traveller's interests), so the
+   traveller sees real places within seconds.
+2. The places are scored for popularity (rating weighted by how many people rated it) and grouped into map areas.
+3. One model call, with more reasoning, assigns areas and must-see places to days.
+
+The outline is saved as an assistant message. Only place ids and the model's own titles describe the days in it;
+the place cards beside them are the same ones every assistant answer keeps.
+"""
+
+import json
+import math
+import os
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
+from . import assistant, itinerary_edits, place_search, provider_budget, trips
+from .models import AssistantMessage, Trip
+from .provider_http import ProviderUnavailable
+
+OUTLINE_SECONDS = 90.0
+SEARCH_LIMIT = 20
+CITY_RADIUS_METERS = 20_000
+MIN_REVIEWS = 30           # fewer ratings than this says too little about how good a place is
+PLACES_PER_DAY = 7         # how many candidates per day of the city go to the model
+MAX_POOL = 60
+MAX_PLACES_PER_DAY = 5     # sights an outline day may fix in advance; meals and extras come later
+MAX_MUST_SEE_PER_DAY = 3
+
+# What every city is searched for, then extra searches for what the traveller likes.
+BASE_QUERIES = [
+    ("top tourist attractions", "attraction"),
+    ("famous landmarks", None),
+    ("best museums", "museum"),
+    ("parks and gardens", "park"),
+    ("famous markets and shopping streets", None),
+    ("viewpoints and observation decks", None),
+    # Neighbourhoods give the outline enough distinct areas: without them a week runs out of central days.
+    ("best neighborhoods to explore", None),
+    ("famous districts and historic streets", None),
+]
+INTEREST_QUERIES = {
+    "Food": ("famous food markets and food streets", None),
+    "Culture": ("historic temples, shrines and old quarters", None),
+    "Nature": ("nature walks and scenic spots", None),
+    "Shopping": ("best shopping districts", None),
+    "Sightseeing": ("must see sights", "attraction"),
+    "Nightlife": ("nightlife areas and live music", "nightlife"),
+    "Entertainment": ("entertainment and shows", None),
+    "Scenic views": ("best sunset views", None),
+    "Adventure": ("outdoor activities and adventures", None),
+    "Relaxation": ("hot springs, spas and quiet gardens", None),
+    "Christmas markets": ("christmas markets", None),
+}
+
+INSTRUCTIONS = """You are TripWeave's trip planner. You get a trip (its days, each day's city and the traveller's
+preferences) and, for each city, real places found on Google Maps grouped into map areas. Each place has a
+popularity score (its rating weighted by how many people rated it) and the traveller interests it matches.
+
+Write the trip outline by calling reply once:
+- Give every day one area (or two neighbouring areas) of its city, so the day's walks stay short. Different days
+  cover different parts of the city; never send two days to the same area unless the city is small.
+- Choose 2-5 sights per day from that day's areas, by place_refs. Prefer the most popular places and the ones that
+  match the traveller's interests; balance a day (a landmark, a museum or temple, a park or viewpoint, a market).
+- The most famous sights of a city come first: put them on the earliest days that cover their area, and spread them
+  so each day has a highlight. Leave out places that are minor, repetitive (a third similar shrine) or far from
+  every other place, and say briefly in left_out what you skipped and why.
+- must_see: if a sight the city is famous for is missing from the list, name it (its proper name) on the day whose
+  area it belongs to, at most 3 per day. Use this when the list runs short of good areas: a week in a big city has
+  more famous neighbourhoods than any search returns. Never name restaurants; meals are planned later.
+- Every day has at least two sights in one walkable area. Never build a day around one park or sight far from the
+  centre; a quieter day is a calm central neighbourhood with a garden, not a long trip to the city's edge.
+- Pace: relaxed 2-3 sights a day, balanced 3-4, packed 4-5. Leave room for meals and a café.
+- A travel day between cities gets the arrival city's central area and lighter plans.
+- title: the area names and theme in a few words ("Asakusa & Ueno: old Tokyo"). theme: one sentence on why the
+  day works. summary: two sentences on how the trip is laid out. Use plain words, no invented facts about places."""
+
+OUTLINE_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["summary", "days", "left_out"],
+    "properties": {
+        "summary": {"type": "string"},
+        "left_out": {"type": "string"},
+        "days": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["day", "title", "area", "theme", "place_refs", "must_see"],
+            "properties": {
+                "day": {"type": "integer"}, "title": {"type": "string"}, "area": {"type": "string"},
+                "theme": {"type": "string"}, "place_refs": {"type": "array", "items": {"type": "string"}},
+                "must_see": {"type": "array", "items": {"type": "string"}},
+            },
+        }},
+    },
+}
+TOOLS = [{"type": "function", "name": "reply", "strict": True,
+          "description": "The trip outline. Call it once.", "parameters": OUTLINE_SCHEMA}]
+
+
+def popularity(place: place_search.PlaceCandidate) -> float:
+    """Rating weighted by the number of ratings: 4.6 from 80,000 people beats 5.0 from 12."""
+    if place.rating is None or not place.rating_count:
+        return 0.0
+    return round(place.rating * math.log10(1 + place.rating_count), 1)
+
+
+def queries(preferences: dict) -> list[tuple[str, str | None]]:
+    likes = [*(preferences.get("interests") or []), *(preferences.get("themes") or [])]
+    extra = [INTEREST_QUERIES[like] for like in likes if like in INTEREST_QUERIES]
+    return list(dict.fromkeys([*BASE_QUERIES, *extra]))[:10]
+
+
+def _meters(a: tuple[float, float], b: tuple[float, float]) -> float:
+    lat = math.radians((a[0] + b[0]) / 2)
+    return math.hypot((a[0] - b[0]) * 111_320, (a[1] - b[1]) * 111_320 * math.cos(lat))
+
+
+def areas(points: list[tuple[float, float]], count: int) -> list[int]:
+    """Group places into `count` map areas (k-means, seeded from the first point and then the farthest ones).
+
+    Deterministic, so the same places always give the same areas. Returns each point's area index.
+    """
+    if not points:
+        return []
+    count = max(1, min(count, len(points)))
+    centers = [points[0]]
+    while len(centers) < count:
+        centers.append(max(points, key=lambda point: min(_meters(point, center) for center in centers)))
+    groups = [0] * len(points)
+    for _ in range(12):
+        groups = [min(range(len(centers)), key=lambda index: _meters(point, centers[index])) for point in points]
+        moved = []
+        for index, center in enumerate(centers):
+            members = [point for point, group in zip(points, groups) if group == index]
+            moved.append((sum(p[0] for p in members) / len(members), sum(p[1] for p in members) / len(members))
+                         if members else center)
+        if moved == centers:
+            break
+        centers = moved
+    return groups
+
+
+def _city_days(trip: dict) -> dict[str, list[int]]:
+    found: dict[str, list[int]] = {}
+    for day in trip["days"]:
+        if day["city"]:
+            found.setdefault(day["city"], []).append(day["day"])
+    return found
+
+
+def gather(turn: "assistant.Turn", trip: dict, engine: Engine) -> dict[str, list[place_search.PlaceCandidate]]:
+    """Every city's candidate places, searched in parallel. Budget is reserved for every search first, in one go,
+    because reserving from many threads at once would contend for the same budget row."""
+    provider = turn.places_provider
+    jobs = []
+    for city in _city_days(trip):
+        center = assistant._city_point(city)
+        point = place_search.Point(latitude=center.latitude, longitude=center.longitude) if center else None
+        for query, kind in queries(trip["trip"]["preferences"]):
+            text = f"{query} in {city}"[:120]
+            jobs.append((city, place_search.PlaceSearch(query=text, kind=kind, limit=SEARCH_LIMIT,
+                                                        radius_meters=CITY_RADIUS_METERS), point))
+    provider_budget.reserve(engine, place_search.SEARCH_COST, len(jobs))
+
+    def run(job):
+        city, request, point = job
+        try:
+            return city, place_search.search(provider, request, point, lambda _key: None)
+        except ProviderUnavailable:
+            return city, []
+
+    found: dict[str, list[place_search.PlaceCandidate]] = {}
+    with ThreadPoolExecutor(max_workers=min(8, len(jobs) or 1)) as pool:
+        for city, places in pool.map(run, jobs):
+            found.setdefault(city, []).extend(places)
+    return found
+
+
+def choose(places: list[place_search.PlaceCandidate], days: int, center: tuple[float, float] | None,
+           likes: set[str]) -> list[place_search.PlaceCandidate]:
+    """The candidates worth a model's attention: sights (not meals or hotels), near the city, well rated, best first."""
+    seen, kept = set(), []
+    for place in places:
+        if place.provider_id in seen or place.category in ("Food", "Stay"):
+            continue
+        if center and _meters(center, (place.latitude, place.longitude)) > assistant.FAR_FROM_CITY_METERS:
+            continue
+        seen.add(place.provider_id)
+        kept.append(place)
+    rated = [place for place in kept if (place.rating_count or 0) >= MIN_REVIEWS] or kept
+    rated.sort(key=lambda place: (popularity(place) + (3 if place.category in likes else 0)), reverse=True)
+    return rated[:min(MAX_POOL, max(12, days * PLACES_PER_DAY))]
+
+
+def _line(ref: str, place: place_search.PlaceCandidate, likes: set[str]) -> str:
+    parts = [ref, place.name, place.category or place.kind]
+    if place.rating is not None:
+        parts.append(f"{place.rating:.1f} from {place.rating_count or 0:,} ratings")
+    parts.append(f"popularity {popularity(place)}")
+    if place.category in likes:
+        parts.append("matches interests")
+    if place.summary:
+        parts.append(place.summary[:90])
+    return " | ".join(parts)
+
+
+def _card(place: place_search.PlaceCandidate, source: str) -> dict:
+    return place.model_dump(mode="json", exclude={"weekly_windows", "wheelchair_entrance"}) | {"source": source}
+
+
+def run(engine: Engine, trip_id: str, actor_id: str, model: "assistant.ChatModel",
+        places: place_search.PlacesProvider, *, charge: Callable[[], None] | None = None) -> Iterator[dict]:
+    """Stream the outline: progress steps, the candidate places as soon as they are found, then the saved message."""
+    if trip_id in assistant._active_trips:
+        yield {"type": "error", "message": "The assistant is still working on this trip. Wait for it to finish, then ask again."}
+        return
+    assistant._active_trips.add(trip_id)
+    try:
+        yield from _run(engine, trip_id, actor_id, model, places, charge or (lambda: provider_budget.reserve(engine, assistant.CALL_COST)))
+    finally:
+        assistant._active_trips.discard(trip_id)
+
+
+def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:
+    turn = assistant.Turn(engine, trip_id, actor_id, places)
+    with Session(engine, expire_on_commit=False) as db:
+        turn.load_history(db)
+        trip_row = db.get(Trip, trip_id)
+        cities = ", ".join(trips.summary(db, trip_row, "owner").destinations)
+        day_count = len(itinerary_edits.trip_days(db, trip_row))
+        question = AssistantMessage(trip_id=trip_id, actor_id=actor_id, role="user", created_at=trips.now(),
+                                    content={"text": f"Outline my {day_count}-day trip to {cities}: one area and theme per day."})
+        db.add(question)
+        db.commit()
+    yield {"type": "user", "message": assistant.view(question)}
+    trip = assistant._get_itinerary(turn)
+    likes = set(trip["trip"]["preferences"].get("interests") or [])
+    yield {"type": "step", "label": f"Finding the best of {cities}"}
+    try:
+        found = gather(turn, trip, engine)
+    except provider_budget.DailyLimitReached:
+        yield {"type": "error", "message": "The AI assistant is paused until tomorrow (daily limit reached)."}
+        return
+    except ProviderUnavailable:
+        yield {"type": "error", "message": "Place search is unavailable right now. Try again in a moment."}
+        return
+
+    city_days = _city_days(trip)
+    lines, pool_cards, by_ref = [], [], {}
+    for city, numbers in city_days.items():
+        center = assistant._city_point(city)
+        chosen = choose(found.get(city, []), len(numbers), (center.latitude, center.longitude) if center else None, likes)
+        groups = areas([(place.latitude, place.longitude) for place in chosen], max(2, min(8, len(numbers) + 1)))
+        lines.append(f"\nCity: {city} (days {', '.join(map(str, numbers))})")
+        for index in sorted(set(groups)):
+            members = [place for place, group in zip(chosen, groups) if group == index]
+            lines.append(f"Area {city[:12]}-{index + 1} ({len(members)} places):")
+            for place in members:
+                card = _card(place, places.name)
+                ref = turn.remember(card, assistant._ref_from_card(card))
+                by_ref[ref] = place
+                lines.append("  " + _line(ref, place, likes))
+                pool_cards.append(turn.cards[ref] | {"area": f"{city}-{index + 1}", "popularity": popularity(place)})
+    if not by_ref:
+        yield {"type": "error", "message": "No places were found for this trip. Try again in a moment."}
+        return
+    pool_cards.sort(key=lambda card: card["popularity"], reverse=True)
+    yield {"type": "pool", "places": pool_cards[:24], "count": len(pool_cards), "areas": len({c["area"] for c in pool_cards})}
+    yield {"type": "step", "label": f"Grouping {len(pool_cards)} places into day plans"}
+
+    brief = {key: trip["trip"][key] for key in ("name", "start_date", "end_date", "preferences", "brief")}
+    days = [{"day": day["day"], "date": day["date"], "weekday": day["weekday"], "city": day["city"]} for day in trip["days"]]
+    items = [{"role": "user", "content": json.dumps({"trip": brief, "days": days}, ensure_ascii=False) + "\n" + "\n".join(lines)}]
+    thinker = model.with_effort(os.getenv("TRIPWEAVE_OPENAI_OUTLINE_EFFORT", "medium")) if hasattr(model, "with_effort") else model
+    try:
+        charge()
+        output, usage = thinker.respond(INSTRUCTIONS, items, TOOLS, True, OUTLINE_SECONDS)
+    except provider_budget.DailyLimitReached:
+        yield {"type": "error", "message": "The AI assistant is paused until tomorrow (daily limit reached)."}
+        return
+    except ProviderUnavailable:
+        yield {"type": "error", "message": "The assistant is unavailable right now. Try again in a moment."}
+        return
+    call = next((item for item in output if item.get("type") == "function_call" and item.get("name") == "reply"), None)
+    try:
+        raw = json.loads(call.get("arguments") or "{}") if call else {}
+    except ValueError:
+        raw = {}
+    plan = clean(raw, len(trip["days"]), set(by_ref))
+    yield {"type": "step", "label": "Adding the famous sights that were missing"}
+    _add_must_sees(turn, plan, trip, engine)
+
+    content = message_content(turn, plan, model.name, usage)
+    with Session(engine, expire_on_commit=False) as db:
+        answer = assistant.save_answer(db, trip_id, actor_id, content, None, None)
+        db.commit()
+    yield {"type": "message", "message": assistant.view(answer)}
+
+
+def clean(raw: dict, day_count: int, refs: set[str]) -> dict:
+    """The model's outline, kept to real days and refs: every day once, every place on one day only."""
+    used: set[str] = set()
+    days = {}
+    for entry in raw.get("days") or [] if isinstance(raw, dict) else []:
+        if not isinstance(entry, dict) or type(entry.get("day")) is not int or not 1 <= entry["day"] <= day_count:
+            continue
+        if entry["day"] in days:
+            continue
+        chosen = [ref for ref in dict.fromkeys(entry.get("place_refs") or []) if isinstance(ref, str) and ref in refs
+                  and ref not in used][:MAX_PLACES_PER_DAY]
+        used.update(chosen)
+        must = [str(name).strip()[:80] for name in entry.get("must_see") or [] if str(name).strip()][:MAX_MUST_SEE_PER_DAY]
+        days[entry["day"]] = {"day": entry["day"], "title": str(entry.get("title") or "")[:90].strip() or f"Day {entry['day']}",
+                              "area": str(entry.get("area") or "")[:80].strip(), "theme": str(entry.get("theme") or "")[:300].strip(),
+                              "place_refs": chosen, "must_see": must}
+    ordered = [days.get(number) or {"day": number, "title": f"Day {number}", "area": "", "theme": "", "place_refs": [], "must_see": []}
+               for number in range(1, day_count + 1)]
+    return {"summary": str(raw.get("summary") or "")[:600] if isinstance(raw, dict) else "",
+            "left_out": str(raw.get("left_out") or "")[:600] if isinstance(raw, dict) else "", "days": ordered}
+
+
+def _add_must_sees(turn: "assistant.Turn", plan: dict, trip: dict, engine: Engine) -> None:
+    """Search the famous places the model named and missed, in parallel, and put the best match on its day."""
+    cities = {day["day"]: day["city"] for day in trip["days"]}
+    jobs = [(day, name) for day in plan["days"] for name in day["must_see"]
+            if len(day["place_refs"]) < MAX_PLACES_PER_DAY and cities.get(day["day"])]
+    if not jobs:
+        return
+    try:
+        provider_budget.reserve(engine, place_search.SEARCH_COST, len(jobs))
+    except ProviderUnavailable:
+        return
+
+    def run(job):
+        day, name = job
+        center = assistant._city_point(cities[day["day"]])
+        point = place_search.Point(latitude=center.latitude, longitude=center.longitude) if center else None
+        request = place_search.PlaceSearch(query=f"{name} {cities[day['day']]}"[:120], limit=1, radius_meters=CITY_RADIUS_METERS)
+        try:
+            found = place_search.search(turn.places_provider, request, point, lambda _key: None)
+        except ProviderUnavailable:
+            return day, None, center
+        return day, (found[0] if found else None), center
+
+    with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as pool:
+        results = list(pool.map(run, jobs))
+    taken = {turn.cards[ref].get("provider_id") for day in plan["days"] for ref in day["place_refs"]}
+    for day, place, center in results:
+        if place is None or place.provider_id in taken or place.category in ("Food", "Stay"):
+            continue
+        if center and _meters((center.latitude, center.longitude), (place.latitude, place.longitude)) > assistant.FAR_FROM_CITY_METERS:
+            continue
+        if len(day["place_refs"]) >= MAX_PLACES_PER_DAY:
+            continue
+        card = _card(place, turn.places_provider.name)
+        day["place_refs"].append(turn.remember(card, assistant._ref_from_card(card)))
+        taken.add(place.provider_id)
+
+
+def message_content(turn: "assistant.Turn", plan: dict, model_name: str, usage: "assistant.Usage") -> dict:
+    # The chat already labels a section with its day, so the title is just the area and theme.
+    sections = [{"title": day["title"],
+                 "body": day["theme"], "place_refs": day["place_refs"], "time_blocks": [], "day": day["day"]}
+                for day in plan["days"]]
+    if plan["left_out"]:
+        sections.append({"title": "Left out", "body": plan["left_out"], "place_refs": [], "time_blocks": [], "day": None})
+    used = {ref for day in plan["days"] for ref in day["place_refs"]}
+    return {
+        "text": plan["summary"] or "Here is how your trip is laid out, one area per day. I'll fill each day next.",
+        "sections": sections, "suggestions": [],
+        "places": {ref: card for ref, card in turn.cards.items() if ref in used},
+        # What later day requests read: the model's own titles and Google place ids only.
+        "outline": {"days": [{"day": day["day"], "title": day["title"], "area": day["area"], "theme": day["theme"],
+                              "place_ids": [turn.cards[ref].get("provider_id") for ref in day["place_refs"]]}
+                             for day in plan["days"]]},
+        "generated_by": model_name, "changes": [], "warnings": [],
+        "usage": usage.model_dump() | {"estimated_usd": assistant._estimate_cost(usage.input_tokens, usage.output_tokens)},
+    }

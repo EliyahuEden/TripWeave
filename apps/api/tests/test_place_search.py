@@ -83,7 +83,7 @@ def test_parse_place_ignores_bad_optional_fields():
 def test_google_search_sends_type_bias_and_field_mask(monkeypatch):
     sent = {}
 
-    def respond(url, body, headers, timeout):
+    def respond(url, body, headers, timeout, limit):
         sent.update(url=url, body=body, headers=headers)
         return {"places": [RAW, RAW, {"id": "x"}]}
 
@@ -99,7 +99,7 @@ def test_google_search_sends_type_bias_and_field_mask(monkeypatch):
 
 
 def test_google_search_rejects_a_malformed_envelope(monkeypatch):
-    monkeypatch.setattr(place_search, "post_json", lambda *a: {"places": "nope"})
+    monkeypatch.setattr(place_search, "post_json", lambda *a, **k: {"places": "nope"})
     with pytest.raises(ProviderUnavailable):
         place_search.GooglePlacesProvider("k").search("museums", None, None, 5000, 5, 2)
 

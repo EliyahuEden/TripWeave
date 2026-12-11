@@ -103,16 +103,18 @@ test("plans the trip from the prompt page hand-off and keeps the new version", a
   const trip = await newTrip(page);
   await page.goto(`/trips/${trip.id}/studio?ai=plan`);
   const decision = page.getByRole("region", { name: "Itinerary updated by AI" });
-  // Day 3's request saved nothing, so the planner asked once more for that day alone.
+  // Day 3's request saved nothing, so the planner asked once more for that day alone. The outline ran first and
+  // numbered the places by area (P1 Castle Viewpoint, P2 Riverside Garden, P3 Old Tram Museum), which the plan reuses.
   await expect(decision).toContainText("1 change", { timeout: 20_000 });
   await expect.poll(() => stops(page, trip.id)).toEqual([
-    "2027-05-10 Castle Viewpoint", "2027-05-10 Old Tram Museum", "2027-05-11 Riverside Garden", "2027-05-12 Harbour Fish House"]);
+    "2027-05-10 Castle Viewpoint", "2027-05-10 Riverside Garden", "2027-05-11 Old Tram Museum", "2027-05-12 Harbour Fish House"]);
   const log = page.getByRole("log", { name: "Conversation" });
   await expect(log).toContainText("Day 3 of my 3-day trip to Lisbon is still empty.");
   await expect(log.getByRole("heading", { name: "Day 1 · Castle and tram museum" })).toBeVisible();
-  await expect(log.getByRole("region", { name: "Afternoon", exact: true })).toContainText("Old Tram Museum");
+  await expect(log.getByRole("region", { name: "Afternoon", exact: true })).toContainText("Riverside Garden");
   await expect(log.getByRole("region", { name: "Evening", exact: true })).toContainText("Keep the evening flexible.");
-  await expect(log.getByLabel("Day for Riverside Garden")).toHaveValue("2027-05-11");
+  await expect(log.getByRole("heading", { name: "Day 1 · Old town highlights" })).toBeVisible();
+  await expect(log.getByLabel("Day for Old Tram Museum").last()).toHaveValue("2027-05-11");
   await expect(page).not.toHaveURL(/ai=plan/);
   await decision.getByRole("button", { name: "Keep new version" }).click();
   await expect(decision).toHaveCount(0);
@@ -128,6 +130,8 @@ test("selects a unique exact city from the prompt and starts planning with AI", 
   await expect(page.getByRole("button", { name: "Remove Rome, Lazio, Italy" })).toBeVisible();
   await expect(page.getByLabel("Time zone for destination 1")).toHaveValue("Europe/Rome");
   await page.getByRole("button", { name: "Plan with AI", exact: true }).click();
+  // A trip of several days is laid out first, one area and theme per day, before the days are filled.
+  await expect(page.getByRole("heading", { name: /Day 1 · Old town highlights/ })).toBeVisible({ timeout: 20_000 });
   // Days left empty get a follow-up request each, so the latest change count depends on how many there were.
   await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toContainText(/\d+ changes?/, { timeout: 20_000 });
   await expect(page).toHaveURL(/\/trips\/[^/]+\/studio/);

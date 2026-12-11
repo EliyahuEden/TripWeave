@@ -34,7 +34,7 @@ new computer, and again December 11 (the UI review, one-day AI planning and the 
 
 ## Where things stand
 
-Done and tested (backend 299 tests, main browser 106, AI browser 26):
+Done and tested (backend 308 tests, main browser 108, AI browser 26):
 
 - **AI planning.** `/plan` and `/plan/prompt` hand off to the studio with `?ai=plan`.
   - Flexible-date trips also plan with AI; they get a start date a month out (or the first of the chosen month).
@@ -86,6 +86,20 @@ Done and tested (backend 299 tests, main browser 106, AI browser 26):
   - shows 9 trips, 3 per row (Bucharest is hidden in `exploreGuides`; the planner still uses it);
   - the "Explore places" section is gone;
   - with AI on, "Copy to My Trips" creates a dated trip and the AI plans every day around the guide's highlights.
+- **Trip outline (December 11).** For a trip of 2 or more days with live place search, "Plan with AI" lays out the whole trip before any day is filled.
+  - `trip_outline.py` and `POST /trips/{id}/assistant/outline` (NDJSON):
+    - about 8 Google searches run in parallel (sights, museums, landmarks, viewpoints, neighbourhoods, plus one per interest);
+    - places are scored by popularity (`rating × log10(1 + reviews)`), with fewer than 30 reviews ranked down;
+    - places are grouped into map areas (k-means);
+    - one model call writes one area and theme per day (`TRIPWEAVE_OPENAI_OUTLINE_EFFORT`, default `medium`).
+  - The outline is saved as an assistant message (`content.outline`, with place IDs only), so there is no new table.
+  - `get_itinerary` gives each day its `outline`. The days a request names also get `planned_places`; places that have left the cache come back through one Place Details call.
+  - `update_itinerary` now returns `area_checks` for stops more than 4 km from the median point of their day.
+  - UI: the chat shows "Laying out your trip / Day N of M" with a bar, and a strip of the best places with photos, ratings and photo credits.
+  - Real runs:
+    - 7-day Tokyo: places in 2 s, outline in about 24 s; days were Asakusa, Ueno, Meiji/Yoyogi, Shibuya, Roppongi, Tsukiji, Mitaka;
+    - 2-day Kyoto: Higashiyama, then central Kyoto, both days filled.
+  - Search replies may now be up to 640 KB, because 20 results ran past the old 128 KB cap and failed. The web proxy streams `/assistant/outline` like `/assistant/messages`.
 
 ## Next tasks (in order)
 

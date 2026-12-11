@@ -25,6 +25,7 @@ PHOTO_COST = "TRIPWEAVE_PLACE_PHOTO_MAX_MICROS"
 CACHE_SECONDS = 600
 CACHE_SIZE = 256
 TIMEOUT = 4.0
+SEARCH_REPLY_BYTES = 640 * 1024
 
 Kind = Literal["attraction", "museum", "park", "restaurant", "cafe", "nightlife", "shopping", "hotel"]
 # Google place types (Table A) used to narrow a text search for each kind.
@@ -246,8 +247,9 @@ class GooglePlacesProvider:
             body["includedType"] = INCLUDED_TYPE[kind]
         if center:
             body["locationBias"] = {"circle": {"center": center.model_dump(), "radius": float(radius)}}
+        # 20 results with hours and photo credits run past the default 128 KB reply cap.
         reply = post_json(f"{self._base}/places:searchText", body,
-                          {"X-Goog-Api-Key": self._key, "X-Goog-FieldMask": FIELDS}, timeout)
+                          {"X-Goog-Api-Key": self._key, "X-Goog-FieldMask": FIELDS}, timeout, limit=SEARCH_REPLY_BYTES)
         if not isinstance(reply, dict) or not isinstance(reply.get("places", []), list):
             raise ProviderUnavailable()
         places, seen = [], set()
@@ -269,6 +271,18 @@ class GooglePlacesProvider:
         if url is None:
             raise ProviderUnavailable()
         return url
+
+    def place_details(self, place_id: str, timeout: float) -> PlaceCandidate | None:
+        """One place by id, with the same fields a search returns."""
+        if not PLACE_ID.fullmatch(place_id):
+            raise ProviderUnavailable()
+        mask = ",".join(field.removeprefix("places.") for field in FIELDS.split(","))
+        request = Request(f"{self._base}/places/{place_id}?languageCode=en",
+                          headers={"X-Goog-Api-Key": self._key, "X-Goog-FieldMask": mask})
+        reply = read_json(request, timeout)
+        if not isinstance(reply, dict):
+            raise ProviderUnavailable()
+        return parse_place(reply, None)
 
     def place_photo(self, place_id: str, timeout: float) -> PlacePhoto | None:
         """The first photo (and its required credit) of one saved place, from Place Details."""
@@ -364,6 +378,21 @@ def search(provider: PlacesProvider, request: PlaceSearch, center: Point | None,
     for place in places:
         _cards.put((place.provider_id,), place)
     return places
+
+
+def details(provider: PlacesProvider, place_id: str, charge) -> PlaceCandidate | None:
+    """A place by id, for an outline day whose search results have left the cache. Charged at the search rate."""
+    hit = _cards.get((place_id,))
+    if hit is not None:
+        return hit
+    lookup = getattr(provider, "place_details", None)
+    if lookup is None or not PLACE_ID.fullmatch(place_id):
+        return None
+    charge(SEARCH_COST)
+    found = lookup(place_id, TIMEOUT)
+    if found is not None:
+        _cards.put((found.provider_id,), found)
+    return found
 
 
 def place_photo(provider: PlacesProvider, place_id: str, charge) -> PlacePhoto | None:

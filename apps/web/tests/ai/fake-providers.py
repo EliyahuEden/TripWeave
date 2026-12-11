@@ -6,6 +6,7 @@ traveller's request. Nothing here is reachable from outside this machine.
 """
 
 import json
+import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -102,6 +103,16 @@ def script(request: str, round_number: int):
     return steps[min(round_number, len(steps) - 1)]
 
 
+def outline(content: str):
+    """The trip outline call: one area per day, each day taking the next of the places it was shown."""
+    trip = json.loads(content.split("\n", 1)[0])
+    refs = re.findall(r"(P\d+) \|", content)
+    days = [{"day": day["day"], "title": "Old town highlights" if day["day"] == 1 else f"Riverside day {day['day']}",
+             "area": "Old town", "theme": "Close sights, short walks.", "place_refs": refs[index:index + 1], "must_see": []}
+            for index, day in enumerate(trip["days"])]
+    return tool("reply", {"summary": "One area per day, the best-known sights first.", "left_out": "", "days": days}, "outline")
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -175,6 +186,9 @@ class Handler(BaseHTTPRequestHandler):
             last_user = max((i for i, item in enumerate(items) if item.get("role") == "user"), default=0)
             request = items[last_user].get("content") if items else ""
             rounds = sum(1 for item in items[last_user:] if item.get("type") == "function_call_output")
+            if str(body.get("instructions", "")).startswith("You are TripWeave's trip planner."):
+                return self.send(200, {"status": "completed", "output": [outline(request)],
+                                       "usage": {"input_tokens": 400, "output_tokens": 120}})
             output = script(request if isinstance(request, str) else "", rounds)
             if body.get("tool_choice") != "auto" and output["name"] != "reply":
                 output = answer("Here is what I have so far.")

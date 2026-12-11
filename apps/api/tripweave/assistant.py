@@ -61,9 +61,13 @@ How to work:
     afternoon (about 16:00-19:00) for a café or pastry stop, a market, a stroll or a viewpoint at sunset.
   * Evenings: on most days add something after dinner or a sunset stop before it (live music, a night viewpoint, a bar),
     fewer on a relaxed pace, every evening on a packed one.
+  * If get_itinerary gives a day an outline (an area, a theme and planned_places), that day was planned with the whole
+    trip in view: build it in that area, add its planned_places first, then meals, a café and extras near them. Don't
+    use another day's planned_places, and search with that area's name ("ramen near Shinjuku") for meals and extras.
   * Group each day around one or two neighbourhoods so walks stay short. Order stops as one line or loop through the area,
     keeping places that are next to each other back to back; never leave an area and come back later the same day.
   * Check long_travel from update_itinerary and consider swapping stops with legs over 25 minutes for nearby alternatives.
+    area_checks lists stops far from the rest of their day: replace them with something near the others before moving on.
   * Mix landmark sights with local favourites, parks or viewpoints, markets and food that fit the preferences.
   * Match each stop to its time of day: temples, gardens and markets in the morning, museums at midday, viewpoints and parks
     near sunset, bars, night markets and illuminated sights after dark. Read the traveller's day rhythm from get_itinerary:
@@ -163,6 +167,9 @@ TOOLS = [
 ]
 
 
+REASONING_EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh"}
+
+
 class Usage(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
@@ -181,6 +188,10 @@ class OpenAIChat:
         self.model = model
         self._key = key
         self.effort = effort
+
+    def with_effort(self, effort: str | None) -> "OpenAIChat":
+        """The same model with another reasoning level, for the one call that lays out a whole trip."""
+        return OpenAIChat(self.model, self._key, effort if effort in REASONING_EFFORTS else self.effort)
 
     def respond(self, instructions: str, items: list[dict], tools: list[dict], force_reply: bool,
                 timeout: float) -> tuple[list[dict], Usage]:
@@ -209,7 +220,7 @@ def configured() -> ChatModel | None:
     if os.getenv("TRIPWEAVE_LLM_PROVIDER") != "openai" or not model or not key:
         return None
     effort = os.getenv("TRIPWEAVE_OPENAI_REASONING_EFFORT") or None
-    if effort and effort not in {"none", "minimal", "low", "medium", "high", "xhigh"}:
+    if effort and effort not in REASONING_EFFORTS:
         return None
     try:
         provider_budget.configured_micros(CALL_COST)
@@ -247,6 +258,7 @@ class Turn:
         self.sample_only = places is None
         self.context: StopContext | None = None
         self.searched_refs: set[str] = set()
+        self.request_text = ""
 
     def remember(self, card: dict, ref_value: itinerary_edits.PlaceRef) -> str:
         for ref, existing in self.cards.items():
@@ -404,8 +416,9 @@ def _get_itinerary(turn: Turn) -> dict:
                      "preferences": trip.preferences or {}, "brief": {k: v for k, v in brief.items() if k in (
                          "pace", "interests", "themes", "companions", "budget", "notes", "travelers")},
                      "stages": trip.stages or []},
-            "days": [{"day": index + 1, "date": str(day), "weekday": day.strftime("%A"), "city": city, "stops": by_day.get(day, [])}
-                     for index, (day, city) in enumerate(zip(days, _day_cities(summary.destinations, trip.stages, days)))],
+            "days": _with_outline(turn, db, [
+                {"day": index + 1, "date": str(day), "weekday": day.strftime("%A"), "city": city, "stops": by_day.get(day, [])}
+                for index, (day, city) in enumerate(zip(days, _day_cities(summary.destinations, trip.stages, days)))]),
             "fixed_commitments": [
                 {"title": row.title, "from": row.start_zone and f"{row.starts_at.replace(tzinfo=UTC).astimezone(ZoneInfo(row.start_zone)):%Y-%m-%d %H:%M}",
                  "to": f"{row.ends_at.replace(tzinfo=UTC).astimezone(ZoneInfo(row.end_zone)):%Y-%m-%d %H:%M}"}
@@ -413,6 +426,60 @@ def _get_itinerary(turn: Turn) -> dict:
             "live_place_search": not turn.sample_only,
             **({"focused_stop": focused} if focused else {}),
         }
+
+
+OUTLINE_LOOKBACK = 80  # messages searched for the trip's latest outline
+
+
+def latest_outline(db: Session, trip_id: str) -> dict | None:
+    rows = db.scalars(select(AssistantMessage).where(AssistantMessage.trip_id == trip_id, AssistantMessage.role == "assistant")
+                      .order_by(AssistantMessage.created_at.desc()).limit(OUTLINE_LOOKBACK))
+    return next((row.content["outline"] for row in rows if isinstance((row.content or {}).get("outline"), dict)), None)
+
+
+def _requested_days(turn: Turn, days: list[dict]) -> set[int]:
+    """The days this request is about ("Plan day 3 ..."), else the first empty one."""
+    named = {int(number) for number in re.findall(r"\bday (\d{1,2})\b", turn.request_text, re.IGNORECASE)}
+    if named:
+        return named
+    empty = next((day["day"] for day in days if not day["stops"]), None)
+    return {empty} if empty else set()
+
+
+def _outline_place(turn: Turn, place_id: str) -> str | None:
+    """A ref for an outline place: from this conversation, the short cache, or one Place Details lookup."""
+    for ref, card in turn.cards.items():
+        if card.get("provider_id") == place_id:
+            return ref
+    place = place_search.cached_place(place_id)
+    if place is None and turn.places_provider is not None:
+        try:
+            place = place_search.details(turn.places_provider, place_id, lambda key: provider_budget.reserve(turn.engine, key))
+        except ProviderUnavailable:
+            place = None
+    if place is None:
+        return None
+    card = place.model_dump(mode="json", exclude={"weekly_windows", "wheelchair_entrance"}) | {"source": turn.places_provider.name}
+    ref = turn.remember(card, _ref_from_card(card))
+    turn.searched_refs.add(ref)
+    return ref
+
+
+def _with_outline(turn: Turn, db: Session, days: list[dict]) -> list[dict]:
+    outline = latest_outline(db, turn.trip_id) if not turn.context else None
+    if not outline:
+        return days
+    planned = {entry.get("day"): entry for entry in outline.get("days") or [] if isinstance(entry, dict)}
+    wanted = _requested_days(turn, days)
+    for day in days:
+        entry = planned.get(day["day"])
+        if not entry:
+            continue
+        day["outline"] = {key: entry.get(key, "") for key in ("title", "area", "theme")}
+        if day["day"] in wanted:
+            refs = [_outline_place(turn, place_id) for place_id in entry.get("place_ids") or [] if isinstance(place_id, str)]
+            day["outline"]["planned_places"] = [{"ref": ref, "name": turn.cards[ref]["name"]} for ref in refs if ref]
+    return days
 
 
 def _minutes(start) -> int | None:
@@ -722,6 +789,33 @@ def _meal_checks(turn: Turn, operations: list, edited: set[int] = frozenset()) -
     return (found + _repeated_dishes(days, touched))[:10]
 
 
+SPREAD_METERS = 4_000  # a stop this far from the middle of its day pulls the day across the city
+
+
+def _area_checks(turn: Turn, operations: list, edited: set[int] = frozenset()) -> list[str]:
+    """Stops far from the rest of their day, on the days this change touched."""
+    touched = {op.get("day") for op in operations if isinstance(op, dict) and op.get("action") in ("add", "move")} | edited
+    found = []
+    with Session(turn.engine) as db:
+        trip = db.get(Trip, turn.trip_id)
+        days = itinerary_edits.trip_days(db, trip)
+        for number in sorted(day for day in touched if isinstance(day, int) and 1 <= day <= len(days)):
+            rows = db.execute(select(Place).join(Activity, Activity.place_id == Place.id)
+                              .where(Activity.trip_id == trip.id, Activity.day == days[number - 1])).scalars().all()
+            points = [place for place in rows if place.category != "Stay" and place.latitude is not None and place.longitude is not None]
+            if len(points) < 3:
+                continue
+            # The median, not the mean: one far stop must not drag the middle of the day toward itself.
+            middle = day_routes.Stop(id="middle", latitude=sorted(p.latitude for p in points)[len(points) // 2],
+                                     longitude=sorted(p.longitude for p in points)[len(points) // 2])
+            for place in points:
+                meters = day_routes.meters_between(middle, day_routes.Stop(id=place.id, latitude=place.latitude, longitude=place.longitude))
+                if meters > SPREAD_METERS:
+                    found.append(f"Day {number}: {place.name} is {meters / 1000:.1f} km from the rest of the day; replace it with "
+                                 f"something near the other stops, or leave it for a day in its own area")
+    return found[:8]
+
+
 def _today() -> date:
     return trips.now().date()
 
@@ -816,6 +910,9 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
     meals = _meal_checks(turn, operations, edited)
     if meals:
         result["meal_checks"] = meals
+    spread = _area_checks(turn, operations, edited)
+    if spread:
+        result["area_checks"] = spread
     gaps = _gaps(turn)
     if gaps:
         result["free_time_over_an_hour"] = gaps
@@ -910,6 +1007,7 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
     """Yield progress events ({\"type\": \"step\"}) and finally {\"type\": \"message\"} or {\"type\": \"error\"}."""
     turn = Turn(engine, trip_id, actor_id, places, routes)
     turn.context = context
+    turn.request_text = text
     charge = charge or (lambda: provider_budget.reserve(engine, CALL_COST))
     with Session(engine, expire_on_commit=False) as db:
         history = turn.load_history(db)

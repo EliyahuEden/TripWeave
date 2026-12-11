@@ -17,6 +17,7 @@ type TimeBlock = { period: "morning" | "afternoon" | "evening"; body: string; pl
 type Section = { title: string; body: string; place_refs: string[]; day?: number | null; time_blocks?: TimeBlock[] };
 export type StopContext = { activity_id: string; intent: "nearby_food" | "alternatives" };
 type Content = {
+  outline?: { days: OutlineDay[] };
   text: string; sections?: Section[]; suggestions?: string[]; places?: Record<string, PlaceCard>;
   changes?: string[]; warnings?: string[]; visit_checks?: string[]; step_free_check?: boolean;
   generated_by?: string; sample_places_only?: boolean;
@@ -27,8 +28,15 @@ export type AssistantMessage = {
   base_revision: number | null; applied_revision: number | null; created_at: string;
 };
 type Status = { available: boolean; live_places: boolean; messages: AssistantMessage[] };
+/** A candidate place the trip outline found, shown while the AI lays the trip out. */
+type PoolCard = PlaceCard & { area: string; popularity: number };
+type Pool = { places: PoolCard[]; count: number; areas: number };
 type StreamEvent = { type: "user" | "message"; message: AssistantMessage } | { type: "step"; label: string } |
-  { type: "itinerary"; revision: number; changes: string[] } | { type: "error"; message: string };
+  { type: "itinerary"; revision: number; changes: string[] } | { type: "error"; message: string } |
+  ({ type: "pool" } & Pool);
+type OutlineDay = { day: number; title: string; area: string; theme: string };
+/** Where "Plan with AI" is: which day it is filling, of how many, and that day's outline title. */
+type PlanProgress = { day: number; total: number; title?: string };
 
 const KIND_LABEL: Record<string, string> = {
   attraction: "Sight", museum: "Museum", park: "Park", restaurant: "Restaurant", cafe: "Café",
@@ -156,7 +164,8 @@ function Answer({ message, days, visits, editable, busy, onAdd, onMap, onReplace
     {(content.sections ?? []).map((section, index) => {
       const preferredDay = section.day ? days[section.day - 1] : undefined;
       return <section key={index} className="ta-section">
-        <h3>{preferredDay && <span className="ta-day-label">Day {section.day} · </span>}{section.title}</h3>
+        <h3>{preferredDay && <span className="ta-day-label">Day {section.day} · </span>}
+          {preferredDay ? section.title.replace(/^Day \d+\s*[—–:·-]\s*/i, "") : section.title}</h3>
         {section.body && <p>{section.body}</p>}
         {cards(section.place_refs, preferredDay)}
         {section.time_blocks?.map(block => {
@@ -175,6 +184,37 @@ function Answer({ message, days, visits, editable, busy, onAdd, onMap, onReplace
       {google && " Place details from Google Maps."}
     </p>}
   </article>;
+}
+
+/** "Laying out your trip" or "Day 3 of 7 · Asakusa & Ueno", with a bar that fills as days are planned. */
+function PlanMeter({ progress }: { progress: PlanProgress }) {
+  const label = progress.day === 0 ? "Laying out your trip" : `Day ${progress.day} of ${progress.total}`;
+  return <div className="ta-meter">
+    <p><strong>{label}</strong>{progress.title && <span> · {progress.title}</span>}</p>
+    <progress max={progress.total + 1} value={progress.day} aria-label={`${label}${progress.title ? ", " + progress.title : ""}`} />
+  </div>;
+}
+
+/** The places the outline found, best first, to look through while the AI groups them into days. */
+function PoolPreview({ pool }: { pool: Pool }) {
+  return <section className="ta-pool" aria-label="Places found for your trip">
+    <p>Found {pool.count} places in {pool.areas} {pool.areas === 1 ? "area" : "areas"}. The most popular:</p>
+    <ul>
+      {pool.places.slice(0, 12).map(card => {
+        const image = photoUrl(card, 240);
+        return <li key={card.ref}>
+          <div className="ta-pool-photo">{image ? <img src={image} alt="" width={120} height={84} loading="lazy" decoding="async" /> :
+            <Landmark size={20} aria-hidden="true" />}</div>
+          <strong>{card.name}</strong>
+          {card.rating != null && <span className="ta-rating"><Star size={11} aria-hidden="true" />{card.rating.toFixed(1)}
+            {card.rating_count != null && <span className="ta-count"> ({card.rating_count.toLocaleString("en")})</span>}</span>}
+          {image && card.photo?.credits[0] && <small className="ta-credit">Photo: {card.photo.credits[0].url
+            ? <a href={card.photo.credits[0].url} target="_blank" rel="noreferrer">{card.photo.credits[0].name}</a> : card.photo.credits[0].name}</small>}
+        </li>;
+      })}
+    </ul>
+    <p className="ta-credit">Place details from Google Maps.</p>
+  </section>;
 }
 
 export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvailability, onShowPlace, autoPlan, onAutoPlanned, fallback, children }: {
@@ -198,6 +238,8 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
   const [prompt, setPrompt] = useState("");
   const [problem, setProblem] = useState("");
   const [saving, setSaving] = useState(false);
+  const [pool, setPool] = useState<Pool | null>(null);
+  const [progress, setProgress] = useState<PlanProgress | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const tripId = trip.id;
   const sample = tripId.startsWith("sample");
@@ -248,7 +290,13 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
   /** Sends one request and resolves true when the assistant answered without an error. */
   async function send(text: string, stopContext?: StopContext): Promise<boolean> {
     const value = text.trim();
-    if (!value || !editable || !available) return false;
+    if (!value) return false;
+    return stream(`/api/v1/trips/${tripId}/assistant/messages`, { text: value, stop_context: stopContext }, stopContext);
+  }
+
+  /** Runs one assistant stream (a chat request or the trip outline) and shows its progress. */
+  async function stream(path: string, body: object | null, stopContext?: StopContext): Promise<boolean> {
+    if (!editable || !available) return false;
     if (busyRef.current || saving || busy) {
       if (stopContext) setProblem("Wait for the current change to finish, then try again.");
       return false;
@@ -259,10 +307,11 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     setProblem("");
     setWorking(true);
     setSteps([]);
+    setPool(null);
     let changed = false;
     try {
-      const response = await fetch(`/api/v1/trips/${tripId}/assistant/messages`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: value, stop_context: stopContext }),
+      const response = await fetch(path, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
       });
       if (!response.ok || !response.body) {
         const body = await response.json().catch(() => ({}));
@@ -276,6 +325,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
           void refresh().catch(() => {});
           setSteps(current => [...current, readyLabel(event.changes ?? [])]);
         }
+        else if (event.type === "pool") setPool({ places: event.places, count: event.count, areas: event.areas });
         else if (event.type === "message") setMessages(current => [...current, event.message]);
         else if (event.type === "error") { failed = true; setProblem(event.message); }
       }
@@ -286,6 +336,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       busyRef.current = false;
       setWorking(false);
       setSteps([]);
+      setPool(null);
       if (changed) void refresh().catch(() => {});
     }
     return !failed;
@@ -300,15 +351,28 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     onAutoPlanned?.();
     // A long trip is planned a few days at a time, so each request finishes and no day (or city) is left empty.
     void (async () => {
+      // A trip of several days is laid out first, one area per day, from the city's most popular places, so the days
+      // don't zigzag across the city. If that fails, the days are still planned, each on its own.
+      let outline: OutlineDay[] = [];
+      if (days.length > 1 && status?.live_places) {
+        setProgress({ day: 0, total: days.length });
+        if (await stream(`/api/v1/trips/${tripId}/assistant/outline`, null)) {
+          const latest = await request<Status>(`/trips/${tripId}/assistant`).catch(() => null);
+          outline = [...(latest?.messages ?? [])].reverse()
+            .find(message => message.content.outline)?.content.outline?.days ?? [];
+        }
+      }
       for (const { text, numbers } of planRequests(trip, days.length)) {
+        setProgress({ day: numbers[0], total: days.length, title: outline.find(day => day.day === numbers[0])?.title });
         if (!await send(text)) break;
         // The model can run out of rounds before the last day of a request; ask once more for each day still empty.
         const saved = await request<Trip>(`/trips/${tripId}`).catch(() => null);
         const filled = new Set(saved?.activities.map(item => item.day) ?? []);
         for (const number of numbers.filter(number => saved && !filled.has(days[number - 1]))) {
-          if (!await send(emptyDayRequest(trip, number, days.length))) return;
+          if (!await send(emptyDayRequest(trip, number, days.length))) { setProgress(null); return; }
         }
       }
+      setProgress(null);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoPlan, status, editable, trip, days.length, onAutoPlanned]);
@@ -391,13 +455,14 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
             busy={locked} onAdd={(card, day) => void addPlace(card, day, message.id)} onMap={onShowPlace}
             onReplace={card => void replacePlace(card, message.id)} />)}
         {working && <div className="ta-progress" aria-label="Assistant is working">
+          {progress && <PlanMeter progress={progress} />}
           <ol>
             {steps.map((label, index) => <li key={index} data-done={index < steps.length - 1 || undefined}>
               {index < steps.length - 1 ? <Check size={14} aria-hidden="true" /> : <LoaderCircle size={14} className="ta-spin" aria-hidden="true" />}
               {label}</li>)}
             {!steps.length && <li><LoaderCircle size={14} className="ta-spin" aria-hidden="true" /> Starting</li>}
           </ol>
-          <div className="ta-skeleton" aria-hidden="true"><span /><span /><span /></div>
+          {pool ? <PoolPreview pool={pool} /> : <div className="ta-skeleton" aria-hidden="true"><span /><span /><span /></div>}
         </div>}
       </div>
       {problem && <p role="alert" className="ta-problem"><CircleAlert size={15} aria-hidden="true" /> {problem}</p>}

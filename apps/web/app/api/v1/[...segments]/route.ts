@@ -36,7 +36,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ segments
   const method = request.method;
   const path = segments.join("/");
   // The assistant streams progress for up to a few minutes; a place photo answers with a redirect to Google's image host.
-  const streaming = /^trips\/[a-z0-9-]+\/assistant\/messages$/.test(path) && method === "POST";
+  const streaming = /^trips\/[a-z0-9-]+\/assistant\/(messages|outline)$/.test(path) && method === "POST";
   const photo = path === "places/photo" && method === "GET";
   try {
     const body = method === "GET" ? undefined : await boundedBody(request);
