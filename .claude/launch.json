@@ -42,6 +42,24 @@
       }
     },
     {
+      "name": "tripweave-web-prod",
+      "runtimeExecutable": "npm.cmd",
+      "runtimeArgs": [
+        "--prefix",
+        "apps/web",
+        "run",
+        "start",
+        "--",
+        "--port",
+        "3102"
+      ],
+      "port": 3102,
+      "autoPort": false,
+      "env": {
+        "TRIPWEAVE_API_URL": "http://127.0.0.1:8150"
+      }
+    },
+    {
       "name": "tripweave-api-assistant-demo",
       "runtimeExecutable": "C:/Users/User/Desktop/TripWeave/.venv/Scripts/python.exe",
       "runtimeArgs": [

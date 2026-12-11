@@ -603,10 +603,12 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .tp-origin-clear { width: 28px; height: 28px; }
 .tp-plan-fields { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 12px; }
 .tp-field {
-  display: grid; align-content: start; gap: 6px; min-height: 76px; padding: 12px 14px; border: 1px solid var(--tp-line-strong); border-radius: 12px; background: #fff;
-  transition: border-color .16s var(--tp-ease), box-shadow .16s var(--tp-ease);
+  /* A filled field, not a bordered white box: inside the white plan card a second card shape read as nesting. */
+  display: grid; align-content: start; gap: 6px; min-height: 76px; padding: 12px 14px; border: 1px solid transparent; border-radius: 10px; background: #f3f6fb;
+  transition: border-color .16s var(--tp-ease), box-shadow .16s var(--tp-ease), background-color .16s var(--tp-ease);
 }
 .tp-field:hover { border-color: #b4c1d3; }
+.tp-field[data-open], .tp-field:focus-within { background: #fff; }
 .tp-field[data-open], .tp-field:focus-within { border-color: var(--tp-blue); box-shadow: 0 0 0 3px #245fd81f; }
 .tp-field-label { display: inline-flex; align-items: center; gap: 8px; color: var(--tp-ink); font: 700 15px/1.2 var(--title); }
 .tp-field-label svg { color: var(--tp-ink-2); }
@@ -988,3 +990,12 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .tp-studio .tp-stop-card .tp-photo-credit-overlay a:hover { text-decoration: underline; }
 /* English area under a name Google only has in another script. */
 .tp-studio .tp-stop-card .tp-stop-area { color: var(--tp-ink); opacity: .78; font-size: 12.5px; }
+/* "More trip tools" folds the less used trip pages; it reads as one more menu row with a turning chevron. */
+.tp-menu-more { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
+.tp-menu-more > summary { display: flex; align-items: center; justify-content: space-between; min-height: 36px; padding: 6px 8px;
+  border-radius: 8px; color: var(--tp-muted); font: 520 14px/1.25 var(--title); cursor: pointer; list-style: none; }
+.tp-menu-more > summary::-webkit-details-marker { display: none; }
+.tp-menu-more > summary::after { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform .16s var(--tp-ease); }
+.tp-menu-more[open] > summary::after { transform: rotate(-135deg); }
+.tp-menu-more > summary:hover { background: #f1f4f9; }
+@media (prefers-reduced-motion: reduce) { .tp-menu-more > summary::after { transition: none; } }

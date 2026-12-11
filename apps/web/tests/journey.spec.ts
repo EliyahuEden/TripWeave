@@ -91,7 +91,7 @@ test("keeps the creation form when a deployment requires sign-in before saving",
   await signIn.getByLabel("Password", { exact: true }).fill(password);
   await signIn.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(create.getByLabel("Trip name")).toHaveValue("Save after sign in");
-  await expect(create.getByLabel("Destinations")).toHaveValue("Lisbon");
+  await expect(create.getByRole("list", { name: "Added places" })).toHaveText("Lisbon");
   await create.getByRole("button", { name: "Create trip", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Save after sign in" })).toBeVisible();
 });
@@ -100,7 +100,7 @@ test("keeps the creation form when a deployment requires sign-in before saving",
 test("generates Lisbon drafts, previews sample places, and applies only after approval", async ({ page }) => {
   await page.goto("/studio?start=brief");
   const form = page.getByRole("dialog", { name: "Create a trip" });
-  await expect(form.getByLabel("Destinations")).toHaveValue("Lisbon");
+  await expect(form.getByRole("list", { name: "Added places" })).toHaveText("Lisbon");
   await form.getByLabel("Start date").fill("2027-05-10");
   await form.getByLabel("End date").fill("2027-05-13");
   await form.getByRole("button", { name: "Create trip", exact: true }).click();

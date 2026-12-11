@@ -32,37 +32,51 @@ export function TripForm({ trip, onSave, busy, action, defaultZone }: {
 }) {
   const [start, setStart] = useState(trip?.start_date ?? "");
   const [end, setEnd] = useState(trip?.end_date ?? "");
-  const [destinations, setDestinations] = useState(trip?.destinations.join("\n") ?? "");
+  const [destinations, setDestinations] = useState<string[]>(trip?.destinations ?? []);
   const [destinationIdea, setDestinationIdea] = useState("");
   const destinationList = useId();
+  function addDestinations(text: string) {
+    // Typed or pasted text can hold several places, one per line; a comma stays inside a name, as in "Lisbon, Portugal".
+    const names = text.split("\n").map(name => name.trim()).filter(Boolean);
+    setDestinations(current => names.reduce((list, name) => list.length < 10 && !list.some(item => item.toLowerCase() === name.toLowerCase())
+      ? [...list, name] : list, current));
+    setDestinationIdea("");
+  }
   const [preferences, setPreferences] = useState(trip?.preferences ?? blankTripPreferences);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    // A destination still in the box when the form is sent counts too, so nobody loses the one they just typed.
+    const pending = destinationIdea.trim();
+    const names = pending && !destinations.some(name => name.toLowerCase() === pending.toLowerCase()) ? [...destinations, pending] : destinations;
     onSave({
-      name: String(data.get("name")), destinations: String(data.get("destinations")).split("\n").map(name => name.trim()).filter(Boolean),
+      name: String(data.get("name")), destinations: names.slice(0, 10),
       start_date: String(data.get("start")), end_date: String(data.get("end")), timezone: String(data.get("timezone")).trim(),
       preferences,
     });
   }
   return <form onSubmit={submit}>
     <label>Trip name<input name="name" defaultValue={trip?.name} required maxLength={120} data-dialog-initial /></label>
-    <label>Destinations<textarea name="destinations" value={destinations} onChange={event => setDestinations(event.target.value)}
-      placeholder="One destination per line" required rows={2} /></label>
-    <details className="trip-preferences-fields">
-      <summary>Find a destination</summary>
-      <label>Destination search<input type="search" list={destinationList} value={destinationIdea} maxLength={120}
-        onChange={event => setDestinationIdea(event.target.value)} /></label>
+    <div className="destination-field">
+      <label htmlFor={destinationList + "-input"}>Destinations</label>
+      {destinations.length > 0 && <ul className="destination-chips" aria-label="Added places">{destinations.map(name =>
+        <li key={name}>{name}<button type="button" aria-label={"Remove " + name}
+          onClick={() => setDestinations(current => current.filter(item => item !== name))}><X size={14} aria-hidden="true" /></button></li>)}</ul>}
+      <div className="destination-add">
+        <input id={destinationList + "-input"} list={destinationList} value={destinationIdea} maxLength={120} autoComplete="off"
+          placeholder={destinations.length ? "Add another destination" : "City or country"} required={!destinations.length}
+          disabled={destinations.length >= 10} onChange={event => setDestinationIdea(event.target.value)}
+          onPaste={event => {
+            const text = event.clipboardData.getData("text");
+            if (text.includes("\n")) { event.preventDefault(); addDestinations(text); }
+          }}
+          onKeyDown={event => {
+            if (event.key === "Enter" && destinationIdea.trim()) { event.preventDefault(); addDestinations(destinationIdea); }
+          }} />
+        <button type="button" className="button secondary" disabled={!destinationIdea.trim()} onClick={() => addDestinations(destinationIdea)}>Add destination</button>
+      </div>
       <datalist id={destinationList}><option value="Lisbon" /><option value="Chengdu" /></datalist>
-      <button type="button" className="button secondary" disabled={!destinationIdea.trim()} onClick={() => {
-        const value = destinationIdea.trim();
-        const existing = destinations.split("\n").map(name => name.trim()).filter(Boolean);
-        if (!existing.some(name => name.toLowerCase() === value.toLowerCase()) && existing.length < 10) {
-          setDestinations([...existing, value].join("\n"));
-        }
-        setDestinationIdea("");
-      }}>Add destination</button>
-    </details>
+    </div>
     <TripDateFields start={start} end={end} month={preferences.flexible_month} onChange={(start, end, month) => {
       setStart(start); setEnd(end); setPreferences(current => ({ ...current, flexible_month: month }));
     }} />

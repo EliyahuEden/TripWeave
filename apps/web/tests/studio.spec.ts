@@ -102,7 +102,10 @@ test("creates a trip, adds an activity, syncs the map, moves and persists it", a
 
   await page.getByRole("button", { name: "New trip" }).click();
   await page.getByLabel("Trip name").fill("Week in Chengdu");
-  await page.getByLabel("Destinations").fill("Chengdu\nDujiangyan");
+  await page.getByLabel("Destinations").fill("Chengdu");
+  await page.getByLabel("Destinations").press("Enter");
+  await page.getByLabel("Destinations").fill("Dujiangyan");
+  await expect(page.getByRole("list", { name: "Added places" })).toContainText("Chengdu");
   await page.getByLabel("Start date").fill("2027-05-10");
   await page.getByLabel("End date").fill("2027-05-12");
   await page.getByLabel("Trip time zone").fill("Asia/Shanghai");

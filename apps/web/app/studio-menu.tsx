@@ -16,14 +16,17 @@ const workspace = [
 // AI planning has no menu entry: the same planner is in the studio's assistant panel under "Planning tools".
 const tripLinks = [
   { label: "Trip overview", path: "overview", icon: LayoutGrid },
+  { label: "Trip mode", path: "today", icon: Clock3 },
   { label: "Route & stages", path: "stages", icon: Route },
+  { label: "Budget", path: "budget", icon: Wallet },
+];
+// Folded away to keep the menu short; Commitments, Trip history and sharing also have buttons in the studio header.
+const moreTripLinks = [
   { label: "Trip alternatives", path: "alternatives", icon: GitCompareArrows },
   { label: "Schedule check", path: "conflicts", icon: CircleAlert },
   { label: "Commitments", path: "commitments", icon: Ticket },
   { label: "People & sharing", path: "sharing", icon: Users },
   { label: "Trip history", path: "history", icon: History },
-  { label: "Budget", path: "budget", icon: Wallet },
-  { label: "Trip mode", path: "today", icon: Clock3 },
 ];
 
 /** The studio's single navigation menu: workspace, trip tools, other trips and account. */
@@ -51,8 +54,13 @@ export function StudioMenu({ tripId, canManage = true, children }: { tripId?: st
       {tripId && <nav aria-label="Trip tools">
         <p>This trip</p>
         <Link href={base + "studio"} aria-current="page"><CalendarDays size={16} aria-hidden="true" />Itinerary studio</Link>
-        {tripLinks.filter(({ path }) => canManage || !["history", "budget"].includes(path)).map(({ label, path, icon: Icon }) =>
+        {tripLinks.filter(({ path }) => canManage || path !== "budget").map(({ label, path, icon: Icon }) =>
           <Link key={path} href={base + path}><Icon size={16} aria-hidden="true" />{label}</Link>)}
+        <details className="tp-menu-more">
+          <summary>More trip tools</summary>
+          {moreTripLinks.filter(({ path }) => canManage || path !== "history").map(({ label, path, icon: Icon }) =>
+            <Link key={path} href={base + path}><Icon size={16} aria-hidden="true" />{label}</Link>)}
+        </details>
       </nav>}
       {children}
       <nav aria-label="Account">

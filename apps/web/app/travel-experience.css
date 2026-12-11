@@ -291,3 +291,13 @@ input[type="file"]:hover::file-selector-button { border-color: var(--green); col
 /* The live map paints a grey background before its tiles arrive; keep it hidden until ready so the sea-coloured preview fills the panel. */
 /* visibility, not opacity: the map credit inside must not count as faint visible text while hidden. */
 .destination-map[data-ready="false"] .destination-map-live { visibility: hidden }
+/* Trip details: chosen destinations as removable chips above one add box (it replaced a textarea plus a separate search). */
+.destination-field { display: grid; gap: 6px }
+.destination-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none }
+.destination-chips li { display: inline-flex; align-items: center; gap: 4px; padding: 4px 4px 4px 10px; border-radius: 999px;
+  background: var(--wash); color: var(--ink); font-size: 14px; font-weight: 600 }
+.destination-chips button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--muted); cursor: pointer }
+.destination-chips button:hover { background: #fff; color: var(--ink) }
+.destination-add { display: flex; gap: 8px }
+.destination-add input { flex: 1; min-width: 0 }
