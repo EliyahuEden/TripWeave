@@ -29,9 +29,8 @@ from .feasibility import Result, unique_instant, validate
 from .models import Activity, AssistantMessage, AuditEvent, HoursEstimate, LoginSession, Place, SavedCatalogPlace, TransitEstimate, Trip, TripCommitment, TripMember, User
 from .planning_contracts import PlanningRequest, PlanningRunView, StarterRunRequest
 from .starter_contracts import ApproveDraftVisit, ApprovedVisit, StarterBrief, StarterBriefUpdate, StarterBriefView
-from . import trip_outline
 from . import account_export, assistant, commitments, itinerary_edits, group_planning, intercity, itinerary_import, itinerary_versions
-from . import city_index, day_routes, journey_drafts, local_env, place_reference, place_search, provider_budget, prompt_model, starter, travel_management, trip_prompt, walking_routes, weather
+from . import city_index, day_routes, journey_drafts, local_env, place_reference, place_search, provider_budget, prompt_model, starter, travel_management, trip_outline, trip_prompt, walking_routes, weather
 from .provider_http import ProviderUnavailable
 
 log = logging.getLogger("uvicorn.error")

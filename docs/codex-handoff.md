@@ -100,6 +100,9 @@ Done and tested (backend 308 tests, main browser 108, AI browser 26):
     - 7-day Tokyo: places in 2 s, outline in about 24 s; days were Asakusa, Ueno, Meiji/Yoyogi, Shibuya, Roppongi, Tsukiji, Mitaka;
     - 2-day Kyoto: Higashiyama, then central Kyoto, both days filled.
   - Search replies may now be up to 640 KB, because 20 results ran past the old 128 KB cap and failed. The web proxy streams `/assistant/outline` like `/assistant/messages`.
+- **Project skills (December 12).** `.claude/skills` now also holds `impeccable`, `vercel-react-best-practices`, `vercel-web-design-guidelines`, `design-accessibility-review`, `design-ux-copy` and `ux-copy-refiner`, next to the motion and UI-principle skills.
+  - First use was on the assistant panel: the progress card sits outside the chat's live region (which read out every place tile), with a short status line instead; the progress bar has spoken text; ratings are spoken as "Rated 4.8 (n ratings)".
+- **AI suite ledger.** The AI browser suite keeps a daily spending ledger in `apps/api/tripweave-e2e-8112.sqlite3` (git-ignored). Its cap is now 5,000 USD so repeated runs can't hit "paused until tomorrow"; if that error ever shows up in the suite, delete that file.
 
 ## Next tasks (in order)
 

@@ -146,3 +146,77 @@ def test_a_stop_far_from_the_rest_of_its_day_is_reported(app, monkeypatch):
         assert result["applied"], result
         far, = result["area_checks"]
         assert far.startswith("Day 1: Far Away is 6.") and "km from the rest of the day" in far
+
+
+def _request(text):
+    turn = assistant.Turn(None, "trip", "actor", None)
+    turn.request_text = text
+    return turn
+
+
+def test_a_request_names_its_days_in_any_common_way():
+    days = [{"day": number, "stops": [] if number > 1 else [{"name": "x"}]} for number in range(1, 6)]
+    for text, expected in [("Plan day 3 of my 5-day trip", {3}), ("Plan days 4 and 5", {4, 5}), ("Fill days 2-4", {2, 3, 4}),
+                           ("Plan days 1, 3 and 5", {1, 3, 5}), ("Plan every day of my 1-day trip", {2}),
+                           ("Day 4 of my 5-day trip is still empty. Plan day 4", {4}),
+                           ("find a good ramen place near my hotel", set())]:
+        assert assistant._requested_days(_request(text), days) == expected, text
+
+
+def test_a_search_hit_must_be_the_sight_the_model_named():
+    assert trip_outline._same_sight("Tram 28", "Tram 28 Ride")
+    assert trip_outline._same_sight("Senso-ji Temple", "Sensō-ji")
+    assert trip_outline._same_sight("Kiyomizu-dera", "Kiyomizu-dera Temple")
+    assert not trip_outline._same_sight("Tram 28 Tokyo", "Tokyo Station")
+
+
+def test_text_where_a_list_belongs_adds_nothing():
+    plan = trip_outline.clean({"days": [{"day": 1, "place_refs": "P1", "must_see": "Tram 28"}]}, 1, {"P1"})
+    assert plan["days"][0]["place_refs"] == [] and plan["days"][0]["must_see"] == []
+
+
+def test_a_wrong_name_is_not_added_as_a_must_see(app, monkeypatch):
+    class Wrong(Lisbon):
+        def search(self, query, kind, center, radius, limit, timeout):
+            if query.startswith("Tram 28"):
+                return [place_search.parse_place(raw("station", "Central Station", EAST, 4.5, 9_000), None)]
+            return super().search(query, kind, center, radius, limit, timeout)
+
+    use(monkeypatch, Outliner(), Wrong())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        days = stream(client, trip["id"])[-1]["message"]["content"]["outline"]["days"]
+        assert days[1]["place_ids"] == ["castle"]
+
+
+def test_an_outline_stops_applying_when_the_trip_changes(app, monkeypatch):
+    use(monkeypatch, Outliner(), Lisbon())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        stream(client, trip["id"])
+        planner = FakeModel([call("get_itinerary", {})], [reply()])
+        use(monkeypatch, planner, Lisbon())
+        moved = client.put(f"/api/v1/trips/{trip['id']}", json=dict(name=trip["name"], destinations=["Lisbon"], start_date="2027-06-01",
+                                                               end_date="2027-06-03", timezone="Europe/Lisbon", revision=trip["revision"]))
+        assert moved.status_code == 200, moved.text
+        ask(client, trip["id"], "Plan day 2 of my 3-day trip to Lisbon")
+        itinerary = json.loads(next(i["output"] for i in planner.seen[-1] if i.get("type") == "function_call_output"))
+        assert all("outline" not in day for day in itinerary["days"])
+
+
+def test_an_outline_place_is_not_looked_up_without_live_search():
+    place_search._cards.put(("cached",), place_search.parse_place(raw("cached", "Cached Place", WEST, 4.5, 900), None))
+    turn = assistant.Turn(None, "trip", "actor", None)
+    assert assistant._outline_place(turn, "cached") is None
+
+
+def test_an_unrelated_question_gets_no_planned_places(app, monkeypatch):
+    use(monkeypatch, Outliner(), Lisbon())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        stream(client, trip["id"])
+        planner = FakeModel([call("get_itinerary", {})], [reply()])
+        use(monkeypatch, planner, Lisbon())
+        ask(client, trip["id"], "find a good ramen place near my hotel")
+        itinerary = json.loads(next(i["output"] for i in planner.seen[-1] if i.get("type") == "function_call_output"))
+        assert all("planned_places" not in day.get("outline", {}) for day in itinerary["days"])

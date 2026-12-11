@@ -259,6 +259,7 @@ class Turn:
         self.context: StopContext | None = None
         self.searched_refs: set[str] = set()
         self.request_text = ""
+        self.use_outline = True  # the outline run itself plans from scratch and must not resolve old outline places
 
     def remember(self, card: dict, ref_value: itinerary_edits.PlaceRef) -> str:
         for ref, existing in self.cards.items():
@@ -431,17 +432,31 @@ def _get_itinerary(turn: Turn) -> dict:
 OUTLINE_LOOKBACK = 80  # messages searched for the trip's latest outline
 
 
+def outline_fit(days: list[dict]) -> dict:
+    return {"start": days[0]["date"] if days else "", "cities": [day["city"] for day in days]}
+
+
 def latest_outline(db: Session, trip_id: str) -> dict | None:
     rows = db.scalars(select(AssistantMessage).where(AssistantMessage.trip_id == trip_id, AssistantMessage.role == "assistant")
                       .order_by(AssistantMessage.created_at.desc()).limit(OUTLINE_LOOKBACK))
     return next((row.content["outline"] for row in rows if isinstance((row.content or {}).get("outline"), dict)), None)
 
 
+DAY_MENTION = re.compile(r"\bdays? (\d{1,2})(?:\s*(?:-|–|to)\s*(\d{1,2}))?((?:\s*(?:,|and|&)\s*\d{1,2})*)", re.IGNORECASE)
+PLAN_REQUEST = re.compile(r"^\s*(plan|fill)\b|still empty", re.IGNORECASE)
+
+
 def _requested_days(turn: Turn, days: list[dict]) -> set[int]:
-    """The days this request is about ("Plan day 3 ..."), else the first empty one."""
-    named = {int(number) for number in re.findall(r"\bday (\d{1,2})\b", turn.request_text, re.IGNORECASE)}
+    """The days this request is about: "day 3", "days 1-3", "days 4 and 5". A request that names none and asks
+    for a plan is about the first empty day; any other chat message is about no day in particular."""
+    named: set[int] = set()
+    for first, last, rest in DAY_MENTION.findall(turn.request_text):
+        named.update(range(int(first), int(last) + 1) if last else [int(first)])
+        named.update(int(number) for number in re.findall(r"\d+", rest))
     if named:
         return named
+    if not PLAN_REQUEST.search(turn.request_text):
+        return set()
     empty = next((day["day"] for day in days if not day["stops"]), None)
     return {empty} if empty else set()
 
@@ -451,8 +466,10 @@ def _outline_place(turn: Turn, place_id: str) -> str | None:
     for ref, card in turn.cards.items():
         if card.get("provider_id") == place_id:
             return ref
+    if turn.places_provider is None:  # live search is off, so there is no source to name on the card
+        return None
     place = place_search.cached_place(place_id)
-    if place is None and turn.places_provider is not None:
+    if place is None:
         try:
             place = place_search.details(turn.places_provider, place_id, lambda key: provider_budget.reserve(turn.engine, key))
         except ProviderUnavailable:
@@ -466,8 +483,9 @@ def _outline_place(turn: Turn, place_id: str) -> str | None:
 
 
 def _with_outline(turn: Turn, db: Session, days: list[dict]) -> list[dict]:
-    outline = latest_outline(db, turn.trip_id) if not turn.context else None
-    if not outline:
+    outline = latest_outline(db, turn.trip_id) if turn.use_outline and not turn.context else None
+    # An outline describes the days it was written for; once the dates or cities change it no longer fits.
+    if not outline or outline.get("fits") != outline_fit(days):
         return days
     planned = {entry.get("day"): entry for entry in outline.get("days") or [] if isinstance(entry, dict)}
     wanted = _requested_days(turn, days)

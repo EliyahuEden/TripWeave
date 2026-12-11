@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeftRight, Check, CircleAlert, ExternalLink, Hotel, Landmark, LoaderCircle, MapPin, Moon, Plus, Send, Sparkles, Star, Sun, Sunrise, Undo2, Utensils } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { placePhoto } from "./place-photography";
 import { ApiError, dateLabel, placePriceLevels, request, type Activity, type Category, type Trip } from "./types";
 
@@ -187,16 +187,22 @@ function Answer({ message, days, visits, editable, busy, onAdd, onMap, onReplace
 }
 
 /** "Laying out your trip" or "Day 3 of 7 · Asakusa & Ueno", with a bar that fills as days are planned. */
-function PlanMeter({ progress }: { progress: PlanProgress }) {
+function progressLabel(progress: PlanProgress) {
   const label = progress.day === 0 ? "Laying out your trip" : `Day ${progress.day} of ${progress.total}`;
+  return progress.title ? `${label}, ${progress.title}` : label;
+}
+
+function PlanMeter({ progress }: { progress: PlanProgress }) {
+  const label = progressLabel(progress);
   return <div className="ta-meter">
-    <p><strong>{label}</strong>{progress.title && <span> · {progress.title}</span>}</p>
-    <progress max={progress.total + 1} value={progress.day} aria-label={`${label}${progress.title ? ", " + progress.title : ""}`} />
+    <p><strong>{progress.day === 0 ? label : `Day ${progress.day} of ${progress.total}`}</strong>{progress.title && <span> · {progress.title}</span>}</p>
+    {/* The bar has one more step than there are days (the layout), so it needs words: 3 of 8 would read as 38%. */}
+    <progress max={progress.total + 1} value={progress.day} aria-label="Trip planning progress" aria-valuetext={label} />
   </div>;
 }
 
 /** The places the outline found, best first, to look through while the AI groups them into days. */
-function PoolPreview({ pool }: { pool: Pool }) {
+const PoolPreview = memo(function PoolPreview({ pool }: { pool: Pool }) {
   return <section className="ta-pool" aria-label="Places found for your trip">
     <p>Found {pool.count} places in {pool.areas} {pool.areas === 1 ? "area" : "areas"}. The most popular:</p>
     <ul>
@@ -206,8 +212,8 @@ function PoolPreview({ pool }: { pool: Pool }) {
           <div className="ta-pool-photo">{image ? <img src={image} alt="" width={120} height={84} loading="lazy" decoding="async" /> :
             <Landmark size={20} aria-hidden="true" />}</div>
           <strong>{card.name}</strong>
-          {card.rating != null && <span className="ta-rating"><Star size={11} aria-hidden="true" />{card.rating.toFixed(1)}
-            {card.rating_count != null && <span className="ta-count"> ({card.rating_count.toLocaleString("en")})</span>}</span>}
+          {card.rating != null && <span className="ta-rating"><Star size={11} aria-hidden="true" /><span className="sr-only">Rated </span>{card.rating.toFixed(1)}
+            {card.rating_count != null && <span className="ta-count"> ({card.rating_count.toLocaleString("en")}<span className="sr-only"> ratings</span>)</span>}</span>}
           {image && card.photo?.credits[0] && <small className="ta-credit">Photo: {card.photo.credits[0].url
             ? <a href={card.photo.credits[0].url} target="_blank" rel="noreferrer">{card.photo.credits[0].name}</a> : card.photo.credits[0].name}</small>}
         </li>;
@@ -215,7 +221,7 @@ function PoolPreview({ pool }: { pool: Pool }) {
     </ul>
     <p className="ta-credit">Place details from Google Maps.</p>
   </section>;
-}
+});
 
 export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvailability, onShowPlace, autoPlan, onAutoPlanned, fallback, children }: {
   trip: Trip; editable: boolean; busy: boolean; currentDay: number;
@@ -295,7 +301,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
   }
 
   /** Runs one assistant stream (a chat request or the trip outline) and shows its progress. */
-  async function stream(path: string, body: object | null, stopContext?: StopContext): Promise<boolean> {
+  async function stream(path: string, body: object | null, stopContext?: StopContext, onAnswer?: (message: AssistantMessage) => void): Promise<boolean> {
     if (!editable || !available) return false;
     if (busyRef.current || saving || busy) {
       if (stopContext) setProblem("Wait for the current change to finish, then try again.");
@@ -326,7 +332,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
           setSteps(current => [...current, readyLabel(event.changes ?? [])]);
         }
         else if (event.type === "pool") setPool({ places: event.places, count: event.count, areas: event.areas });
-        else if (event.type === "message") setMessages(current => [...current, event.message]);
+        else if (event.type === "message") { setMessages(current => [...current, event.message]); onAnswer?.(event.message); }
         else if (event.type === "error") { failed = true; setProblem(event.message); }
       }
     } catch (cause) {
@@ -356,11 +362,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       let outline: OutlineDay[] = [];
       if (days.length > 1 && status?.live_places) {
         setProgress({ day: 0, total: days.length });
-        if (await stream(`/api/v1/trips/${tripId}/assistant/outline`, null)) {
-          const latest = await request<Status>(`/trips/${tripId}/assistant`).catch(() => null);
-          outline = [...(latest?.messages ?? [])].reverse()
-            .find(message => message.content.outline)?.content.outline?.days ?? [];
-        }
+        await stream(`/api/v1/trips/${tripId}/assistant/outline`, null, undefined, message => { outline = message.content.outline?.days ?? []; });
       }
       for (const { text, numbers } of planRequests(trip, days.length)) {
         setProgress({ day: numbers[0], total: days.length, title: outline.find(day => day.day === numbers[0])?.title });
@@ -454,7 +456,10 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
           : <Answer key={message.id} message={message} days={days} visits={trip.activities} editable={editable}
             busy={locked} onAdd={(card, day) => void addPlace(card, day, message.id)} onMap={onShowPlace}
             onReplace={card => void replacePlace(card, message.id)} />)}
-        {working && <div className="ta-progress" aria-label="Assistant is working">
+      </div>
+      {/* Outside the log: its live region would read out every place tile. The status line says the step instead. */}
+      {working && <div className="ta-progress" aria-label="Assistant is working">
+          <p className="sr-only" role="status">{progress ? progressLabel(progress) + ". " : ""}{steps.at(-1) ?? "Starting"}</p>
           {progress && <PlanMeter progress={progress} />}
           <ol>
             {steps.map((label, index) => <li key={index} data-done={index < steps.length - 1 || undefined}>
@@ -464,7 +469,6 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
           </ol>
           {pool ? <PoolPreview pool={pool} /> : <div className="ta-skeleton" aria-hidden="true"><span /><span /><span /></div>}
         </div>}
-      </div>
       {problem && <p role="alert" className="ta-problem"><CircleAlert size={15} aria-hidden="true" /> {problem}</p>}
       {suggestions.length > 0 && <ul className="tp-chat-suggestions ta-suggestions" aria-label="Suggested requests">
         {suggestions.map(text => <li key={text}><button type="button" disabled={locked || !editable} onClick={() => void send(text)}>

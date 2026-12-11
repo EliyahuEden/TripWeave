@@ -15,8 +15,11 @@ the place cards beside them are the same ones every assistant answer keeps.
 import json
 import math
 import os
+import re
+import unicodedata
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
 
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -228,6 +231,7 @@ def run(engine: Engine, trip_id: str, actor_id: str, model: "assistant.ChatModel
 
 def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:
     turn = assistant.Turn(engine, trip_id, actor_id, places)
+    turn.use_outline = False
     with Session(engine, expire_on_commit=False) as db:
         turn.load_history(db)
         trip_row = db.get(Trip, trip_id)
@@ -292,10 +296,10 @@ def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:
     except ValueError:
         raw = {}
     plan = clean(raw, len(trip["days"]), set(by_ref))
-    yield {"type": "step", "label": "Adding the famous sights that were missing"}
+    yield {"type": "step", "label": "Adding well-known sights the search missed"}
     _add_must_sees(turn, plan, trip, engine)
 
-    content = message_content(turn, plan, model.name, usage)
+    content = message_content(turn, plan, assistant.outline_fit(trip["days"]), model.name, usage)
     with Session(engine, expire_on_commit=False) as db:
         answer = assistant.save_answer(db, trip_id, actor_id, content, None, None)
         db.commit()
@@ -311,10 +315,12 @@ def clean(raw: dict, day_count: int, refs: set[str]) -> dict:
             continue
         if entry["day"] in days:
             continue
-        chosen = [ref for ref in dict.fromkeys(entry.get("place_refs") or []) if isinstance(ref, str) and ref in refs
+        listed = entry.get("place_refs")
+        chosen = [ref for ref in dict.fromkeys(listed if isinstance(listed, list) else []) if isinstance(ref, str) and ref in refs
                   and ref not in used][:MAX_PLACES_PER_DAY]
         used.update(chosen)
-        must = [str(name).strip()[:80] for name in entry.get("must_see") or [] if str(name).strip()][:MAX_MUST_SEE_PER_DAY]
+        named = entry.get("must_see")
+        must = [str(name).strip()[:80] for name in (named if isinstance(named, list) else []) if str(name).strip()][:MAX_MUST_SEE_PER_DAY]
         days[entry["day"]] = {"day": entry["day"], "title": str(entry.get("title") or "")[:90].strip() or f"Day {entry['day']}",
                               "area": str(entry.get("area") or "")[:80].strip(), "theme": str(entry.get("theme") or "")[:300].strip(),
                               "place_refs": chosen, "must_see": must}
@@ -350,8 +356,8 @@ def _add_must_sees(turn: "assistant.Turn", plan: dict, trip: dict, engine: Engin
     with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as pool:
         results = list(pool.map(run, jobs))
     taken = {turn.cards[ref].get("provider_id") for day in plan["days"] for ref in day["place_refs"]}
-    for day, place, center in results:
-        if place is None or place.provider_id in taken or place.category in ("Food", "Stay"):
+    for (day, name), (_, place, center) in zip(jobs, results):
+        if place is None or place.provider_id in taken or place.category in ("Food", "Stay") or not _same_sight(name, place.name):
             continue
         if center and _meters((center.latitude, center.longitude), (place.latitude, place.longitude)) > assistant.FAR_FROM_CITY_METERS:
             continue
@@ -362,7 +368,27 @@ def _add_must_sees(turn: "assistant.Turn", plan: dict, trip: dict, engine: Engin
         taken.add(place.provider_id)
 
 
-def message_content(turn: "assistant.Turn", plan: dict, model_name: str, usage: "assistant.Usage") -> dict:
+def _plain(text: str) -> str:
+    """Lower case without accents, so "Sensō-ji" and "Senso-ji" match."""
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(ch))
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[^\W_]{3,}", _plain(text)))
+
+
+def _same_sight(asked: str, found: str) -> bool:
+    """Whether a search hit is the sight the model named, so an invented name can't add an unrelated place."""
+    a, b = _plain(asked).strip(), _plain(found).strip()
+    if a in b or b in a:
+        return True
+    wanted, got = _words(asked), _words(found)
+    if wanted and len(wanted & got) / len(wanted) > 0.5:
+        return True
+    return SequenceMatcher(None, a, b).ratio() >= 0.7
+
+
+def message_content(turn: "assistant.Turn", plan: dict, fit: dict, model_name: str, usage: "assistant.Usage") -> dict:
     # The chat already labels a section with its day, so the title is just the area and theme.
     sections = [{"title": day["title"],
                  "body": day["theme"], "place_refs": day["place_refs"], "time_blocks": [], "day": day["day"]}
@@ -375,7 +401,7 @@ def message_content(turn: "assistant.Turn", plan: dict, model_name: str, usage: 
         "sections": sections, "suggestions": [],
         "places": {ref: card for ref, card in turn.cards.items() if ref in used},
         # What later day requests read: the model's own titles and Google place ids only.
-        "outline": {"days": [{"day": day["day"], "title": day["title"], "area": day["area"], "theme": day["theme"],
+        "outline": {"fits": fit, "days": [{"day": day["day"], "title": day["title"], "area": day["area"], "theme": day["theme"],
                               "place_ids": [turn.cards[ref].get("provider_id") for ref in day["place_refs"]]}
                              for day in plan["days"]]},
         "generated_by": model_name, "changes": [], "warnings": [],
