@@ -25,7 +25,7 @@ def place(index, entry, kind, base=LISBON):
     return {
         "id": pid, "displayName": {"text": name}, "primaryType": kind,
         "location": {"latitude": base[0] + index * 0.004, "longitude": base[1] + index * 0.003},
-        "formattedAddress": f"{index + 1} Rua Exemplo, Lisbon", "rating": rating, "userRatingCount": 120 + index,
+        "formattedAddress": f"{index + 1} Rua Exemplo, Lisbon", "rating": rating, "userRatingCount": 160 + index,
         "priceLevel": ["PRICE_LEVEL_FREE", "PRICE_LEVEL_INEXPENSIVE", "PRICE_LEVEL_MODERATE"][price],
         "regularOpeningHours": {"weekdayDescriptions": ["Tuesday: 10:00 AM – 8:00 PM"]},
         "editorialSummary": {"text": f"A test place called {name}."},

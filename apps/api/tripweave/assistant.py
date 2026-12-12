@@ -7,6 +7,7 @@ traveller can keep the new version or return to the previous one.
 """
 
 import json
+import math
 import os
 import re
 from collections.abc import Callable, Iterator
@@ -20,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from . import city_index, commitments, day_routes, intercity, itinerary_edits, place_search, provider_budget, trips
+from . import day_checks, city_index, commitments, day_routes, intercity, itinerary_edits, place_search, provider_budget, trips
 from .catalog import CATALOG
 from .model_intent import _estimate_cost
 from .feasibility import unique_instant
@@ -59,19 +60,35 @@ How to work:
     bakery, café or tasting in that day's area); nature lovers a park or garden; culture lovers a museum or historic site.
   * Fill the whole day: no gap longer than about 60 minutes between one stop ending and the next starting. Use the late
     afternoon (about 16:00-19:00) for a café or pastry stop, a market, a stroll or a viewpoint at sunset.
-  * Evenings: on most days add something after dinner or a sunset stop before it (live music, a night viewpoint, a bar),
-    fewer on a relaxed pace, every evening on a packed one.
+  * Evenings are part of the day, not the end of it. Dinner is about 18:30-19:30, and then every day on a balanced or packed
+    pace gets one more stop after dinner, running until about 21:30-22:00: an illuminated sight, a night view, an izakaya or
+    nightlife street, a night market, a show or live music. Relaxed days may end after dinner. Night streets and
+    nightlife areas (a district such as Kabukicho, an alley such as Omoide Yokocho) belong after dark, never in the afternoon.
+    get_itinerary gives each day's sunset: put observation decks and viewpoints in the hour or two around it, not at opening
+    time. If a day has an outline, follow its pacing (start, lunch, sunset viewpoint, dinner, after-dinner stop) when you first
+    save it. time_checks, variety_checks, balance_checks, outline_checks and free_time_over_an_hour tell you when a saved
+    day breaks this. Each is shown once: fix what you can in one update_itinerary call for that day, then move on.
   * If get_itinerary gives a day an outline (an area, a theme and planned_places), that day was planned with the whole
     trip in view: build it in that area, add its planned_places first, then meals, a café and extras near them. Don't
     use another day's planned_places, and search with that area's name ("ramen near Shinjuku") for meals and extras.
+  * A day whose outline title says "day trip" is a drive from the city: use its planned_places (2-4, all in that area), keep to
+    the start and end times its theme gives for the drive, put lunch near the stops; it needs no after-dinner stop.
+    Its stops are a long way from the city on purpose, so the far-place and area limits do not apply to it, and long_travel there is
+    expected: do not swap its stops for nearby ones.
   * Group each day around one or two neighbourhoods so walks stay short. Order stops as one line or loop through the area,
     keeping places that are next to each other back to back; never leave an area and come back later the same day.
   * Check long_travel from update_itinerary and consider swapping stops with legs over 25 minutes for nearby alternatives.
     area_checks lists stops far from the rest of their day: replace them with something near the others before moving on.
-  * Mix landmark sights with local favourites, parks or viewpoints, markets and food that fit the preferences.
+  * Mix landmark sights with local favourites, parks or viewpoints, markets and food that fit the preferences. Keep a trip
+    varied: at most two or three observation decks in all (then a hill shrine, a garden, a riverside walk or a rooftop café),
+    and a different kind of food at each meal. Spend the day's time on real sights, not on shopping corridors, station
+    malls or a gate, entrance or statue beside a sight that is already a stop: those count as part of the sight's visit.
+    Choose places with a good rating and a solid number of reviews; weak_stops tells you when one is too thin.
+  * Turn the traveller's interests into stops across the trip: shopping lovers get a real shopping district (not a mall
+    corridor), food lovers a market or food street, and so on. A stop the interest needs beats one more temple.
   * Match each stop to its time of day: temples, gardens and markets in the morning, museums at midday, viewpoints and parks
     near sunset, bars, night markets and illuminated sights after dark. Read the traveller's day rhythm from get_itinerary:
-    early starts begin about 08:00 and end by 20:00, later starts begin about 10:30 and can run to 23:00.
+    early starts begin about 08:00 and later starts about 10:30, and every full day still runs until about 21:30-22:00.
   * Set each duration from what the place is: a major museum or castle 2-3 hours, a temple or garden 60-90 minutes, a market
     45-60, a viewpoint 30-45, a café 30-45, lunch 60, dinner 75-90. Use the place's hours (search results give them).
   * Give each stop a start_time (HH:MM, local) and a realistic duration, leave travel gaps of 10-30 minutes, start days around 09:00-10:00 and end by about 22:00.
@@ -107,8 +124,14 @@ How to work:
 - When asked to change the plan ("more relaxed", "swap", "add dinner", "move", "remove"), change only what the request needs, using update_itinerary. For a swap, use the replace operation. It preserves the original day, time, position and duration unless you provide a new time or duration. Locked stops are the traveller's fixed plans: never replace, remove, move or retime them.
 - If get_itinerary includes a focused_stop, the traveller opened a recommendation action on that stop. Search for suitable suggestions and include their place_refs. This request is for suggestions only. For food, look for nearby restaurants. For alternatives, use the focused stop's category, day and preferences. The traveller can act on the cards.
 - Apply changes yourself with update_itinerary; the traveller can keep the new version or go back in one click. Do not ask for permission first. Ask a short question only when the request is truly ambiguous.
-- For hotels, search kind "hotel" and suggest 2-4 options near where the days are spent, in the reply only. Never add a
-  hotel to the itinerary unless the traveller asks to add a specific one. You cannot book or see live prices; say the traveller can check prices on a booking site.
+- For hotels, search kind "hotel" near where the days are spent and suggest 2-4 options in the reply. When the request asks
+  you to add a place to stay, add the best-rated of them as one stop at the end of that day (start 22:00, 30 minutes, after
+  the evening stop). Otherwise never add a hotel unless the traveller asks for a specific one. You cannot book or see live
+  prices; say the traveller can check prices on a booking site.
+- A stop's note describes that stop only: never mention another stop, a time or a sunset visit elsewhere in the day.
+- A requested day's outline lists spare_places: good places near its sights that the day does not use yet. Fill a free
+  stretch with one of them before you search again. The server also fills any gap over two hours that is left.
+- book_ahead lists attractions that often sell timed tickets: say so in that day's section ("check and book teamLab ahead").
 - If search is unavailable or returns nothing useful, say so plainly instead of guessing.
 
 Always finish by calling reply exactly once:
@@ -259,6 +282,9 @@ class Turn:
         self.context: StopContext | None = None
         self.searched_refs: set[str] = set()
         self.request_text = ""
+        self.touched_days: set[int] = set()  # days this turn added to or edited
+        self.reply_gate = 0  # how many times a reply was sent back to fix open problems
+        self.reported: set[str] = set()  # check messages already shown this turn, so each is raised once, not every round
         self.use_outline = True  # the outline run itself plans from scratch and must not resolve old outline places
 
     def remember(self, card: dict, ref_value: itinerary_edits.PlaceRef) -> str:
@@ -305,6 +331,9 @@ def _ref_from_card(card: dict) -> itinerary_edits.PlaceRef:
 # ---------------------------------------------------------------- tools
 
 FAR_FROM_CITY_METERS = 60_000
+# A trip that likes waterfalls, glaciers or national parks gets whole days a drive away from the city.
+DAY_TRIP_METERS = 150_000
+DAY_TRIP_FROM_METERS = 25_000  # stops this far from the city centre make a day a day trip
 MAX_COMPARED_LEGS = 10
 
 
@@ -338,7 +367,7 @@ def _repeated_places(turn: Turn, operations: list) -> list[str]:
             Place.trip_id == turn.trip_id, Place.provider_place_id.is_not(None)))}
     found = []
     for op in operations:
-        ref = turn.refs.get(str(op.get("place_ref"))) if isinstance(op, dict) and op.get("action") == "add" else None
+        ref = turn.refs.get(str(op.get("place_ref"))) if isinstance(op, dict) and op.get("action") in ("add", "replace") else None
         pid = ref.provider_place_id if ref else None
         if not pid or ref.kind == "hotel":
             continue
@@ -350,7 +379,7 @@ def _repeated_places(turn: Turn, operations: list) -> list[str]:
 def _doubled_places(turn: Turn, operations: list) -> list[str]:
     """Places added more than once in this one change. Hotels are not counted: one stay can span several nights."""
     seen, found = set(), []
-    for ref in _added_refs(turn, operations):
+    for ref in _added_refs(turn, operations, ("add", "replace")):
         pid = ref.provider_place_id
         if not pid or ref.kind == "hotel":
             continue
@@ -360,8 +389,8 @@ def _doubled_places(turn: Turn, operations: list) -> list[str]:
     return found
 
 
-def _added_refs(turn: Turn, operations: list) -> list[itinerary_edits.PlaceRef]:
-    return [ref for op in operations if isinstance(op, dict) and op.get("action") == "add"
+def _added_refs(turn: Turn, operations: list, actions: tuple = ("add",)) -> list[itinerary_edits.PlaceRef]:
+    return [ref for op in operations if isinstance(op, dict) and op.get("action") in actions
             and (ref := turn.refs.get(str(op.get("place_ref")))) is not None]
 
 
@@ -378,6 +407,8 @@ def _far_places(turn: Turn, operations: list) -> list[str]:
         trip = db.get(Trip, turn.trip_id)
         days = itinerary_edits.trip_days(db, trip)
         cities = _day_cities(trips.summary(db, trip, "owner").destinations, trip.stages, days)
+        # A traveller who likes waterfalls or national parks gets days a drive away; others keep to the city.
+        limit = DAY_TRIP_METERS if "Day trips" in ((trip.preferences or {}).get("themes") or []) else FAR_FROM_CITY_METERS
     found = []
     for op in operations:
         if not isinstance(op, dict) or op.get("action") != "add":
@@ -386,7 +417,7 @@ def _far_places(turn: Turn, operations: list) -> list[str]:
         if type(number) is not int or not 1 <= number <= len(cities) or ref is None or not ref.latitude:
             continue
         center = _city_point(cities[number - 1])
-        if center and day_routes.meters_between(center, day_routes.Stop(id="p", latitude=ref.latitude, longitude=ref.longitude)) > FAR_FROM_CITY_METERS:
+        if center and day_routes.meters_between(center, day_routes.Stop(id="p", latitude=ref.latitude, longitude=ref.longitude)) > limit:
             found.append(f"{ref.name} is far from {cities[number - 1]}, where day {number} is")
     return found
 
@@ -417,8 +448,9 @@ def _get_itinerary(turn: Turn) -> dict:
                      "preferences": trip.preferences or {}, "brief": {k: v for k, v in brief.items() if k in (
                          "pace", "interests", "themes", "companions", "budget", "notes", "travelers")},
                      "stages": trip.stages or []},
-            "days": _with_outline(turn, db, [
-                {"day": index + 1, "date": str(day), "weekday": day.strftime("%A"), "city": city, "stops": by_day.get(day, [])}
+            "days": _with_outline(turn, db, trip.preferences or {}, [
+                {"day": index + 1, "date": str(day), "weekday": day.strftime("%A"), "city": city,
+                 **({"sunset": dusk} if (dusk := _sunset(city, day, trip.timezone)) else {}), "stops": by_day.get(day, [])}
                 for index, (day, city) in enumerate(zip(days, _day_cities(summary.destinations, trip.stages, days)))]),
             "fixed_commitments": [
                 {"title": row.title, "from": row.start_zone and f"{row.starts_at.replace(tzinfo=UTC).astimezone(ZoneInfo(row.start_zone)):%Y-%m-%d %H:%M}",
@@ -427,6 +459,11 @@ def _get_itinerary(turn: Turn) -> dict:
             "live_place_search": not turn.sample_only,
             **({"focused_stop": focused} if focused else {}),
         }
+
+
+def _sunset(city: str | None, day: date, zone: str | None) -> str | None:
+    point = _city_point(city)
+    return day_checks.sunset(point.latitude, point.longitude, day, zone) if point else None
 
 
 OUTLINE_LOOKBACK = 80  # messages searched for the trip's latest outline
@@ -482,7 +519,19 @@ def _outline_place(turn: Turn, place_id: str) -> str | None:
     return ref
 
 
-def _with_outline(turn: Turn, db: Session, days: list[dict]) -> list[dict]:
+def _pacing(day: dict, preferences: dict) -> dict:
+    """When this day's parts should fall, so the first save is already right: sunset, dinner, an evening stop."""
+    late = str(preferences.get("rhythm") or "").casefold().startswith("late")
+    pacing = {"start": "10:30" if late else "08:30-09:00", "lunch": "12:00-13:30", "dinner": "18:30-19:30"}
+    if preferences.get("pace") != "relaxed":
+        pacing["after_dinner_stop"] = "20:00-21:45 (a night view, illuminated sight, izakaya or night street, show or night market)"
+    if day.get("sunset"):
+        pacing["sunset"] = day["sunset"]
+        pacing["viewpoint"] = f"start about {day_checks.clock(max(0, day_checks.minutes(day['sunset']) - 75))} so the view covers sunset"
+    return pacing
+
+
+def _with_outline(turn: Turn, db: Session, preferences: dict, days: list[dict]) -> list[dict]:
     outline = latest_outline(db, turn.trip_id) if turn.use_outline and not turn.context else None
     # An outline describes the days it was written for; once the dates or cities change it no longer fits.
     if not outline or outline.get("fits") != outline_fit(days):
@@ -495,8 +544,12 @@ def _with_outline(turn: Turn, db: Session, days: list[dict]) -> list[dict]:
             continue
         day["outline"] = {key: entry.get(key, "") for key in ("title", "area", "theme")}
         if day["day"] in wanted:
+            day["outline"]["pacing"] = _pacing(day, preferences)
             refs = [_outline_place(turn, place_id) for place_id in entry.get("place_ids") or [] if isinstance(place_id, str)]
             day["outline"]["planned_places"] = [{"ref": ref, "name": turn.cards[ref]["name"]} for ref in refs if ref]
+            # Good places in walking range that the day does not use yet: what fills a gap without another search.
+            spare = [_outline_place(turn, place_id) for place_id in entry.get("spare_place_ids") or [] if isinstance(place_id, str)]
+            day["outline"]["spare_places"] = [{"ref": ref, "name": turn.cards[ref]["name"]} for ref in spare if ref]
     return days
 
 
@@ -703,11 +756,12 @@ LATE_FIRST_STOP = "10:30"  # a planned day that starts later than this leaves th
 
 
 def _gaps(turn: Turn) -> list[str]:
-    """Free stretches over an hour between timed stops, so the model can fill them when it is building a plan."""
+    """Free stretches over an hour between timed stops, and days that end before the evening, so the model can fill them."""
     plan = _get_itinerary(turn)
-    found = []
+    found = day_checks.early_finish(plan["days"], (plan["trip"]["preferences"] or {}).get("pace") == "relaxed")
     for day in plan["days"]:
-        timed = sorted((stop for stop in day["stops"] if stop["start_time"]), key=lambda stop: stop["start_time"])
+        timed = sorted((stop for stop in day["stops"] if stop["start_time"] and stop["category"] != "Stay"),
+                       key=lambda stop: stop["start_time"])
         if timed and timed[0]["start_time"] > LATE_FIRST_STOP:
             found.append(f"Day {day['day']} ({day['weekday']}): first stop {timed[0]['name']} is not until "
                          f"{timed[0]['start_time']}; add morning sights before it")
@@ -719,11 +773,11 @@ def _gaps(turn: Turn) -> list[str]:
             if gap > GAP_MINUTES:
                 found.append(f"Day {day['day']} ({day['weekday']}): {gap // 60} h {gap % 60:02d} min free between "
                              f"{before['name']} and {after['name']}")
-    return found[:12]
+    return found[:14]
 
 
 MEAL_MINUTES = 45  # a shorter food stop is a café or snack, not a meal
-LUNCH, DINNER = ("11:00", "14:30"), ("17:30", "21:30")
+LUNCH, DINNER = ("11:00", "14:30"), ("17:00", "21:30")
 MAX_FOOD_STOPS = 3  # lunch, dinner and one café or snack
 
 
@@ -755,7 +809,7 @@ def _dishes(stop: dict) -> set[str]:
 
 
 def _repeated_dishes(days: list[dict], touched: set) -> list[str]:
-    """The same dish at two meals on one day, or on a day next to it, so a city's food is not one thing all week."""
+    """The same dish at two meals on one day, or within two days of it, so a city's food is not one thing all week."""
     meals = {day["day"]: [(stop, _dishes(stop)) for stop in day["stops"]
                           if stop["category"] == "Food" and (stop["duration_minutes"] or 0) >= MEAL_MINUTES] for day in days}
     found = []
@@ -765,7 +819,7 @@ def _repeated_dishes(days: list[dict], touched: set) -> list[str]:
             for other, other_dishes in today[index + 1:]:
                 for dish in sorted(dishes & other_dishes):
                     found.append(f"Day {number} has {dish} twice ({stop['name']} and {other['name']}); pick another kind of food for one")
-        for near in (number - 1, number + 1):
+        for near in (number - 2, number - 1, number + 1, number + 2):
             if near in touched and near < number:
                 continue  # already compared from the other side
             for stop, dishes in today:
@@ -793,8 +847,8 @@ def _meal_checks(turn: Turn, operations: list, edited: set[int] = frozenset()) -
     for day in days:
         if day["day"] not in touched:
             continue
-        food = [stop for stop in day["stops"] if stop["category"] == "Food"]
-        meals = [stop for stop in food if stop["start_time"] and (stop["duration_minutes"] or 0) >= MEAL_MINUTES]
+        food = [stop for stop in day["stops"] if _is_meal_stop(stop["category"], stop["name"])]
+        meals =[stop for stop in food if stop["start_time"] and (stop["duration_minutes"] or 0) >= MEAL_MINUTES]
         label = f"Day {day['day']}"
         if len(food) > MAX_FOOD_STOPS:
             found.append(f"{label} has {len(food)} food stops; keep one lunch, one dinner and at most one café or snack")
@@ -807,7 +861,8 @@ def _meal_checks(turn: Turn, operations: list, edited: set[int] = frozenset()) -
     return (found + _repeated_dishes(days, touched))[:10]
 
 
-SPREAD_METERS = 4_000  # a stop this far from the middle of its day pulls the day across the city
+SPREAD_METERS = 3_000  # a stop this far from the middle of its day pulls the day across the city
+DAY_TRIP_SPREAD_METERS = 60_000  # on a day trip the stops are along one drive, not in one district
 
 
 def _area_checks(turn: Turn, operations: list, edited: set[int] = frozenset()) -> list[str]:
@@ -817,21 +872,553 @@ def _area_checks(turn: Turn, operations: list, edited: set[int] = frozenset()) -
     with Session(turn.engine) as db:
         trip = db.get(Trip, turn.trip_id)
         days = itinerary_edits.trip_days(db, trip)
+        cities = _day_cities(trips.summary(db, trip, "owner").destinations, trip.stages, days)
         for number in sorted(day for day in touched if isinstance(day, int) and 1 <= day <= len(days)):
-            rows = db.execute(select(Place).join(Activity, Activity.place_id == Place.id)
-                              .where(Activity.trip_id == trip.id, Activity.day == days[number - 1])).scalars().all()
+            pairs = db.execute(select(Place, Activity).join(Activity, Activity.place_id == Place.id)
+                               .where(Activity.trip_id == trip.id, Activity.day == days[number - 1])).all()
+            rows = [place for place, _ in pairs]
             points = [place for place in rows if place.category != "Stay" and place.latitude is not None and place.longitude is not None]
             if len(points) < 3:
                 continue
             # The median, not the mean: one far stop must not drag the middle of the day toward itself.
             middle = day_routes.Stop(id="middle", latitude=sorted(p.latitude for p in points)[len(points) // 2],
                                      longitude=sorted(p.longitude for p in points)[len(points) // 2])
+            home = _city_point(cities[number - 1])
+            trip_day = home is not None and day_routes.meters_between(home, middle) > DAY_TRIP_FROM_METERS
+            if trip_day:
+                limit = day_checks.day_trip_last_end(day_routes.meters_between(home, middle))
+                late = max((day_checks.minutes(str(act.start_time)[:5]) + (act.duration_minutes or 0)
+                            for place, act in pairs if place.category != "Stay" and act.start_time), default=0)
+                if late > limit:
+                    found.append(f"Day {number} is a day trip but its last stop ends at {day_checks.clock(late)}; the drive back "
+                                 f"means it should end by {day_checks.clock(limit)}. Drop the last stop or move it earlier")
             for place in points:
                 meters = day_routes.meters_between(middle, day_routes.Stop(id=place.id, latitude=place.latitude, longitude=place.longitude))
-                if meters > SPREAD_METERS:
+                if meters > (DAY_TRIP_SPREAD_METERS if trip_day else SPREAD_METERS):
                     found.append(f"Day {number}: {place.name} is {meters / 1000:.1f} km from the rest of the day; replace it with "
                                  f"something near the other stops, or leave it for a day in its own area")
     return found[:8]
+
+
+def _second_hotel(turn: Turn, operations: list) -> str | None:
+    """One hotel per city: a second one in a city that already has a place to stay is a mistake, not a plan."""
+    days = _get_itinerary(turn)["days"]
+    stays = {day["city"] for day in days if any(stop["category"] == "Stay" for stop in day["stops"])}
+    cities = {day["day"]: day["city"] for day in days}
+    for op in operations:
+        ref = turn.refs.get(str(op.get("place_ref"))) if isinstance(op, dict) and op.get("action") in ("add", "replace") else None
+        if ref and (ref.kind == "hotel" or ref.category == "Stay") and cities.get(op.get("day")) in stays:
+            return f"{cities[op.get('day')]} already has a place to stay in the itinerary. Add no second hotel there; leave this day without one."
+    return None
+
+
+def _extra_deck(turn: Turn, operations: list) -> tuple[str, dict] | None:
+    """Observation decks are kept to the trip's cap, and to one a day, when a change is saved, not just reported afterwards:
+    a deck costs a ticket and a clear sky, and a second one the same day repeats the same view. A deck the traveller named is
+    always allowed. Returns the reason and the operation at fault."""
+    days = _get_itinerary(turn)["days"]
+    have = [stop["name"] for day in days for stop in day["stops"] if stop["category"] != "Stay" and day_checks.is_view_deck(stop["name"])]
+    per_day = {day["day"]: [stop["name"] for stop in day["stops"] if stop["category"] != "Stay" and day_checks.is_view_deck(stop["name"])]
+               for day in days}
+    cap, asked = day_checks.deck_cap(len(days)), turn.request_text.casefold()
+    for op in operations:
+        ref = turn.refs.get(str(op.get("place_ref"))) if isinstance(op, dict) and op.get("action") in ("add", "replace") else None
+        if (ref is None or ref.kind == "hotel" or ref.category in ("Food", "Stay") or not day_checks.is_view_deck(ref.name)
+                or ref.name.casefold() in asked):
+            continue
+        if len(have) >= cap:
+            return (f"{ref.name} would be observation deck {len(have) + 1} of this trip (already {', '.join(have[:cap])}); the cap is "
+                    f"{cap}. Choose a different kind of view (a hill shrine, a garden, a riverside walk, a rooftop café)."), op
+        same_day = per_day.get(op.get("day")) or []
+        if same_day:
+            return (f"Day {op.get('day')} already has {same_day[0]}; {ref.name} would be a second view on the same day. "
+                    f"Choose a different kind of stop."), op
+        have.append(ref.name)
+        per_day.setdefault(op.get("day"), []).append(ref.name)
+    return None
+
+
+def _is_meal_stop(category: str, name: str) -> bool:
+    """A food stop that counts toward the day's limit: a bar or pub after dinner is the evening, not a fourth meal."""
+    return category == "Food" and not day_checks.DRINKS.search(name)
+
+
+def _poor_adds(turn: Turn, operations: list) -> tuple[str, dict] | None:
+    """Stops that are saved only to be reported afterwards, which the model tends to keep: a fourth food stop in a day,
+    a mall or a low-rated shop as the day's "shopping district". Refused up front; the traveller can still name one.
+    Returns the reason and the operation at fault."""
+    asked = turn.request_text.casefold()
+    days = {day["day"]: day for day in _get_itinerary(turn)["days"]}
+    food = {number: sum(_is_meal_stop(stop["category"], stop["name"]) for stop in day["stops"]) for number, day in days.items()}
+    for op in operations:
+        ref = turn.refs.get(str(op.get("place_ref"))) if isinstance(op, dict) and op.get("action") in ("add", "replace") else None
+        if ref is None or ref.kind == "hotel" or ref.category == "Stay" or ref.name.casefold() in asked:
+            continue
+        card = turn.cards.get(str(op.get("place_ref"))) or {}
+        if ref.category == "Food":
+            number = op.get("day") if isinstance(op.get("day"), int) else None
+            if number in food and _is_meal_stop(ref.category, ref.name):
+                food[number] += 1
+                if food[number] > MAX_FOOD_STOPS:
+                    return (f"Day {number} would have {food[number]} food stops. Keep one lunch, one dinner and at most one café or "
+                            f"snack, and use the time for a sight or an evening stop instead of {ref.name}."), op
+            if (card.get("rating_count") is not None and card["rating_count"] < day_checks.MIN_FOOD_REVIEWS) or (
+                    card.get("rating") is not None and card["rating"] < day_checks.MIN_RATING):
+                return (f"{ref.name} has too few or too low ratings to recommend a meal there. Choose a better-reviewed place "
+                        f"nearby."), op
+        elif (ref.category not in ("Shopping", "Airport", "Train station") and (
+                day_checks.SUB_PLACE.search(ref.name) or day_checks.CORRIDOR.search(ref.name) or day_checks.PHOTO_OP.search(ref.name) or day_checks.BOOKED_EVENT.search(ref.name)
+                or (card.get("rating_count") is not None and card["rating_count"] < POOR_REVIEWS)
+                or (card.get("rating") is not None and card["rating"] < day_checks.MIN_RATING))):
+            return (f"{ref.name} is a thin choice (a side street or part of a place already planned, or with very few or low ratings). "
+                    f"Choose a better-known place instead."), op
+        elif ref.category == "Shopping" and (day_checks.MALL.search(ref.name) or day_checks.CORRIDOR.search(ref.name)
+                                             or (card.get("rating") or 5) < day_checks.MIN_RATING):
+            return (f"{ref.name} is a mall or a low-rated shop, not a shopping district. Choose a street, market or district "
+                    f"people travel to this city for."), op
+    return None
+
+
+def _same_landmark(turn: Turn, operations: list) -> tuple[str, dict] | None:
+    """An add that is the same visit as a stop already in the trip or earlier in this change ("Tokyo Skytree" and "Tokyo
+    Skytree Town"). A place the traveller named is allowed."""
+    with Session(turn.engine) as db:
+        have = [{"name": name, "latitude": lat, "longitude": lng} for name, lat, lng, cat in db.execute(
+            select(Place.name, Place.latitude, Place.longitude, Place.category)
+            .join(Activity, Activity.place_id == Place.id).where(Activity.trip_id == turn.trip_id)) if cat not in ("Food", "Stay")]
+    asked = turn.request_text.casefold()
+    for op in operations:
+        # Only adds: a replace may swap the very twin out.
+        ref = turn.refs.get(str(op.get("place_ref"))) if isinstance(op, dict) and op.get("action") == "add" else None
+        if ref is None or ref.kind == "hotel" or ref.category in ("Food", "Stay") or ref.name.casefold() in asked:
+            continue
+        card = turn.cards.get(str(op.get("place_ref"))) or {}
+        new ={"name": ref.name, "latitude": card.get("latitude"), "longitude": card.get("longitude")}
+        twin = next((other for other in have if day_checks.same_landmark(new, other)), None)
+        if twin:
+            return (f"{ref.name} is the same visit as {twin['name']}, which is already planned. Count it as one stop and use the "
+                    f"time for another sight."), op
+        have.append(new)
+    return None
+
+
+def _drop_wrong_time_notes(operations: list) -> list:
+    """Remove a tip written for another time of day than the stop's start (an "after-dark stroll" at midday).
+
+    A stop with no tip is better than one that is wrong; the rest of the operation is kept."""
+    cleaned = []
+    for op in operations:
+        start = re.fullmatch(r"(\d{1,2}):(\d{2})", str(op.get("start_time") or "")) if isinstance(op, dict) else None
+        if start and isinstance(op.get("notes"), str) and not day_checks.note_fits_time(op["notes"], int(start[1]) * 60 + int(start[2])):
+            op = {**op, "notes": None if op.get("action") not in ("add", "replace") else ""}
+        cleaned.append(op)
+    return cleaned
+
+
+def _clean_notes(turn: Turn) -> None:
+    """After the turn, clear a tip that does not fit the time its stop ended up at (a stop saved without a time and placed by
+    the server, or moved later). One quiet save with no entry in the change list; a failed save leaves the tip as it is."""
+    if not turn.touched_days:
+        return
+    stale = [{"action": "retime", "activity_id": stop["activity_id"], "start_time": stop["start_time"], "notes": ""}
+             for day in _get_itinerary(turn)["days"] if day["day"] in turn.touched_days for stop in day["stops"]
+             if not stop["locked"] and stop.get("notes") and stop["start_time"]
+             and not day_checks.note_fits_time(stop["notes"], day_checks.minutes(stop["start_time"]))]
+    if not stale:
+        return
+    with Session(turn.engine, expire_on_commit=False) as db:
+        trip = db.get(Trip, turn.trip_id)
+        before = trip.revision
+        try:
+            itinerary_edits.apply(db, trip, turn.actor_id, stale, turn.refs)
+        except Exception:
+            db.rollback()
+            return
+        db.commit()
+        if turn.base_revision is None:
+            turn.base_revision = before
+        turn.applied_revision = trip.revision
+
+
+def _drop_refused(turn: Turn, operations: list) -> tuple[list, list[str], str | None]:
+    """Leave out the stops the guards refuse and keep the rest, so one weak pick does not cost the traveller the whole day.
+
+    Returns the operations that remain, a note for each stop left out, and a reason when nothing usable is left."""
+    left, notes = list(operations), []
+    for _ in range(6):
+        hit = _poor_adds(turn, left) or _extra_deck(turn, left) or _same_landmark(turn, left)
+        if hit is None:
+            return left, notes, None
+        reason, op = hit
+        others = [item for item in left if item is not op and isinstance(item, dict) and item.get("action") in ("add", "replace")]
+        if not others:
+            return left, notes, reason
+        left = [item for item in left if item is not op]
+        notes.append(reason)
+    return left, notes, None
+
+
+def _repair_times(turn: Turn, operations: list, edited: set[int]) -> list[str]:
+    """Put night streets after dinner, observation decks at sunset and the hotel last, on the days this change touched.
+
+    Doing it in code is faster and safer than asking the model to retime: a model that is asked to fix times tends to
+    move the wrong stop or drop one. The moves are a second small save, so the whole turn still undoes in one click."""
+    touched = {op.get("day") for op in operations if isinstance(op, dict) and op.get("action") in ("add", "move")} | edited
+    plan = _get_itinerary(turn)
+    relaxed = (plan["trip"]["preferences"] or {}).get("pace") == "relaxed"
+    moves = [move for day in plan["days"] if day["day"] in touched for move in day_checks.repairs(day, relaxed)]
+    if not moves:
+        return []
+    with Session(turn.engine, expire_on_commit=False) as db:
+        trip = db.get(Trip, turn.trip_id)
+        try:
+            itinerary_edits.apply(db, trip, turn.actor_id, [{"action": "retime", "activity_id": move["activity_id"],
+                                                             "start_time": move["start_time"]} for move in moves], turn.refs)
+        except Exception:  # a clash or a conflicting edit: leave the times as saved, the checks will still report them
+            db.rollback()
+            return []
+        db.commit()
+        turn.applied_revision = trip.revision
+    return [move["why"] for move in moves]
+
+
+def _open_issues(turn: Turn) -> list[str]:
+    """What is still wrong on the days this turn saved, for the one chance to fix it before the model replies."""
+    if not turn.touched_days:
+        return []
+    plan = _get_itinerary(turn)
+    days = [day for day in plan["days"] if day["day"] in turn.touched_days]
+    relaxed = (plan["trip"]["preferences"] or {}).get("pace") == "relaxed"
+    found = (day_checks.early_finish(days, relaxed) + day_checks.deck_checks(plan["days"], turn.touched_days)
+             + day_checks.holes(days) + day_checks.late_finish(days))
+    return list(dict.fromkeys(found))[:8]
+
+
+FILL_PER_TURN = 4
+POOR_REVIEWS = 100  # a sight with fewer ratings than this is refused when saved
+FILL_RADIUS_METERS = 1800
+FILL_MIN_RATING = 4.2
+EVENING_MIN_RATING, EVENING_MIN_REVIEWS = 4.0, 100
+MORNING_START = 9 * 60
+EVENING_QUERIES = ("night views, illuminated sights and nightlife", "lively night street, old-town evening walk or wine bar")
+NO_FILL = re.compile(r"free time|relax|lighter|slow(er)? |rest\b|chill|leisure", re.IGNORECASE)
+
+
+def _hole_spares(turn: Turn, plan: dict, number: int) -> list[str]:
+    """Refs of the outline's spare places for one day, or none when the outline no longer fits the trip."""
+    with Session(turn.engine) as db:
+        outline = latest_outline(db, turn.trip_id) if turn.use_outline and not turn.context else None
+    if not outline or outline.get("fits") != outline_fit(plan["days"]):
+        return []
+    entry = next((item for item in outline.get("days") or [] if isinstance(item, dict) and item.get("day") == number), {})
+    return [ref for place_id in entry.get("spare_place_ids") or [] if isinstance(place_id, str)
+            and (ref := _outline_place(turn, place_id))]
+
+
+def _usable_for_hole(card: dict, center: tuple[float, float], taken: tuple[set, set], decks_full: bool, evening: bool = False) -> bool:
+    """A place that is worth a stop here: rated, not a meal or hotel, not already in the trip, close to the gap."""
+    ids, names, *rest = taken
+    name = card.get("name") or ""
+    if card.get("category") in ("Food", "Stay") or card.get("provider_id") in ids or name.casefold() in names:
+        return False
+    # "Shinjuku Gyoen Cherry Tree Area" beside "Shinjuku Gyoen" is the same visit.
+    if any(day_checks.same_landmark(card, other) for other in (rest[0] if rest else [])):
+        return False
+    # A view deck is a sunset stop, never a filler for a morning or an afternoon gap.
+    if not evening and day_checks.is_view_deck(name):
+        return False
+    # A night street or view is judged on fewer ratings than a daytime sight: a lane of bars is rated less often.
+    floor, best = (EVENING_MIN_REVIEWS, EVENING_MIN_RATING) if evening else (day_checks.MIN_REVIEWS, FILL_MIN_RATING)
+    if (day_checks.weak_stop(name, card, floor) or (day_checks.NIGHT_PLACE.search(name) and not evening) or day_checks.ENTRANCE.search(name)
+            or (decks_full and day_checks.is_view_deck(name))):
+        return False
+    if day_checks.MALL.search(name) or day_checks.TOUR.search(name):
+        return False
+    if ((card.get("rating") or 0) < best or (card.get("rating_count") or 0) < floor
+            or card.get("latitude") is None or card.get("longitude") is None):
+        return False
+    return day_checks.meters(center, (card["latitude"], card["longitude"])) <= FILL_RADIUS_METERS
+
+
+def _hole_score(card: dict, center: tuple[float, float]) -> float:
+    count = card.get("rating_count") or 0
+    return card["rating"] * math.log10(1 + count) - day_checks.meters(center, (card["latitude"], card["longitude"])) / 400
+
+
+def _hole_card(turn: Turn, center: tuple[float, float], taken: tuple[set, set], decks_full: bool, spares: list[str],
+               query: str = "top rated sights, gardens and parks", kind: str | None = "attraction", evening: bool = False) -> str | None:
+    """The best ref for a gap: an outline spare when one fits, otherwise one nearby search."""
+    cards = [turn.cards[ref] for ref in spares if ref in turn.cards and _usable_for_hole(turn.cards[ref], center, taken, decks_full, evening)]
+    if not cards:
+        request = place_search.PlaceSearch(query=query, kind=kind, limit=10,
+                                           radius_meters=FILL_RADIUS_METERS)
+        try:
+            found = place_search.search(turn.places_provider, request, place_search.Point(latitude=center[0], longitude=center[1]),
+                                        lambda key: provider_budget.reserve(turn.engine, key))
+        except ProviderUnavailable:
+            return None
+        for place in found:
+            card = place.model_dump(mode="json", exclude={"weekly_windows", "wheelchair_entrance"}) | {"source": turn.places_provider.name}
+            if _usable_for_hole(card, center, taken, decks_full, evening):
+                cards.append(turn.cards[turn.remember(card, _ref_from_card(card))])
+    best = max(cards, key=lambda card: _hole_score(card, center), default=None)
+    return best["ref"] if best else None
+
+
+DAY_QUERIES = (("top rated sights, gardens and parks", "attraction"), ("museums, shrines, markets and landmarks", None))
+
+
+def _day_hole_card(turn: Turn, center: tuple[float, float], taken: tuple[set, set], decks_full: bool, spares: list[str]) -> str | None:
+    """A daytime stop for a gap: the first of the queries that has a usable place, so a busy area with every park and
+    sight already planned still gets a museum or a market."""
+    return next(filter(None, (_hole_card(turn, center, taken, decks_full, spares, query, kind) for query, kind in DAY_QUERIES)), None)
+
+
+def _is_day_trip(day: dict, points: dict[str, tuple[float, float]]) -> bool:
+    """A day whose stops are centred a drive from its city."""
+    home = _city_point(day.get("city"))
+    spots = sorted(points[stop["activity_id"]] for stop in day["stops"] if stop["category"] != "Stay" and stop["activity_id"] in points)
+    if not home or not spots:
+        return False
+    return day_checks.meters((home.latitude, home.longitude), spots[len(spots) // 2]) > DAY_TRIP_FROM_METERS
+
+
+def _fill_holes(turn: Turn) -> list[str]:
+    """Fill a gap over two hours, and an evening that never started, on a day this turn saved, so a day is never left half empty.
+
+    The model is told about gaps and usually fills them; this is the fallback for when it replies without doing so.
+    One save, so the whole turn still undoes in one click. Relaxed trips and "free time" requests are left alone."""
+    if turn.places_provider is None or not turn.touched_days or NO_FILL.search(turn.request_text):
+        return []
+    plan = _get_itinerary(turn)
+    if (plan["trip"]["preferences"] or {}).get("pace") == "relaxed":
+        return []
+    wanted = [(day, gap) for day in plan["days"] if day["day"] in turn.touched_days
+              and len([stop for stop in day["stops"] if stop["category"] != "Stay"]) >= 4
+              for gap in sorted(day_checks.gaps(day), key=lambda gap: -gap["length"])[:2]][:FILL_PER_TURN]
+    evenings = [day for day in plan["days"] if day["day"] in turn.touched_days and day_checks.early_finish([day], False)]
+    mornings = [(day, first) for day in plan["days"] if day["day"] in turn.touched_days and (first := day_checks.late_start(day))]
+    if not wanted and not evenings and not mornings:
+        return []
+    with Session(turn.engine) as db:
+        rows = db.execute(select(Activity.id, Place.latitude, Place.longitude, Place.provider_place_id, Place.name)
+                          .join(Place, Place.id == Activity.place_id).where(Activity.trip_id == turn.trip_id)).all()
+    points = {row.id: (row.latitude, row.longitude) for row in rows if row.latitude is not None and row.longitude is not None}
+    # A day trip is not padded with city stops: its gaps are the drive, and it is back late.
+    away = {day["day"] for day in plan["days"] if _is_day_trip(day, points)}
+    wanted = [item for item in wanted if item[0]["day"] not in away]
+    evenings = [day for day in evenings if day["day"] not in away]
+    mornings = [item for item in mornings if item[0]["day"] not in away]
+    if not wanted and not evenings and not mornings:
+        return []
+    taken = ({row.provider_place_id for row in rows if row.provider_place_id}, {row.name.casefold() for row in rows},
+             [{"name": row.name, "latitude": row.latitude, "longitude": row.longitude} for row in rows])
+    decks_full = sum(day_checks.is_view_deck(stop["name"]) for day in plan["days"] for stop in day["stops"]
+                     if stop["category"] != "Stay") >= day_checks.deck_cap(len(plan["days"]))
+    operations = []
+    for day, gap in wanted:
+        ends = [points.get(gap["before"]["activity_id"]), points.get(gap["after"]["activity_id"])]
+        ends = [point for point in ends if point]
+        if not ends:
+            continue
+        center = (sum(p[0] for p in ends) / len(ends), sum(p[1] for p in ends) / len(ends))
+        # A gap of four hours or more takes two stops, so the afternoon is not one stop and three empty hours.
+        start, room = gap["start"] + 19, gap["length"] - 30
+        for _ in range(2 if gap["length"] >= 240 else 1):
+            ref = _day_hole_card(turn, center, taken, decks_full, _hole_spares(turn, plan, day["day"]))
+            if ref is None:
+                break
+            card = turn.cards[ref]
+            length = min(card.get("duration_minutes") or 75, room) // 5 * 5
+            if length < 45:
+                break
+            taken[0].add(card.get("provider_id"))
+            taken[1].add(card["name"].casefold())
+            taken[2].append({"name": card["name"], "latitude": card["latitude"], "longitude": card["longitude"]})
+            operations.append({"action": "add", "day": day["day"], "place_ref": ref, "start_time": day_checks.clock(start // 5 * 5),
+                               "duration_minutes": length, "notes": None})
+            start, room = start + length + 20, room - length - 20
+    evening_names: set[str] = set()
+    morning_names: set[str] = set()
+    for day in evenings:
+        # A full day that ends before the evening gets one after-dinner stop near its last stop (a night view, an
+        # illuminated sight, a night street), starting once dinner is over.
+        last = max((stop for stop in day["stops"] if stop["category"] != "Stay" and stop["start_time"]),
+                   key=lambda stop: day_checks.minutes(stop["start_time"]) + (stop["duration_minutes"] or 0))
+        center = points.get(last["activity_id"])
+        start = (max(day_checks.day_end(day) + 15, 19 * 60 + 30) + 4) // 5 * 5
+        if center is None or start > 21 * 60 + 30:
+            continue
+        ref = next(filter(None, (_hole_card(turn, center, taken, decks_full, [], query, None, True) for query in EVENING_QUERIES)), None)
+        if ref is None:
+            continue
+        taken[0].add(turn.cards[ref].get("provider_id"))
+        taken[1].add(turn.cards[ref]["name"].casefold())
+        evening_names.add(turn.cards[ref]["name"])
+        operations.append({"action": "add", "day": day["day"], "place_ref": ref, "start_time": day_checks.clock(start),
+                           "duration_minutes": 75, "notes": None})
+    for day, first in mornings:
+        # A full day whose first stop is late gets a sight in the morning, so the day doesn't start at lunch.
+        center = points.get(first["activity_id"])
+        opens = day_checks.minutes(first["start_time"])
+        if center is None:
+            continue
+        ref = _day_hole_card(turn, center, taken, decks_full, _hole_spares(turn, plan, day["day"]))
+        if ref is None:
+            continue
+        length = min(turn.cards[ref].get("duration_minutes") or 75, 90, opens - MORNING_START + 45 - 15) // 5 * 5
+        if length < 45:
+            continue
+        start = MORNING_START if MORNING_START + length + 15 <= opens else opens - length - 15
+        taken[0].add(turn.cards[ref].get("provider_id"))
+        taken[1].add(turn.cards[ref]["name"].casefold())
+        morning_names.add(turn.cards[ref]["name"])
+        operations.append({"action": "add", "day": day["day"], "place_ref": ref, "start_time": day_checks.clock(start // 5 * 5),
+                           "duration_minutes": length, "notes": None})
+    if not operations:
+        return []
+    with Session(turn.engine, expire_on_commit=False) as db:
+        trip = db.get(Trip, turn.trip_id)
+        before = trip.revision
+        try:
+            changes, _ = itinerary_edits.apply(db, trip, turn.actor_id, operations, turn.refs)
+        except Exception:  # a clash or a conflicting edit: the gap stays, and the traveller can still ask for a stop
+            db.rollback()
+            return []
+        db.commit()
+        if turn.base_revision is None:
+            turn.base_revision = before
+        turn.applied_revision = trip.revision
+    turn.touched_days |= {op["day"] for op in operations}
+    # A hotel saved for the end of the day has to stay last, now that something comes after dinner.
+    def reason(change: str) -> str:
+        if any(f"Added {name} " in change for name in evening_names):
+            return f"{change} as an evening stop"
+        if any(f"Added {name} " in change for name in morning_names):
+            return f"{change} so the day starts in the morning"
+        return f"{change} to fill a long gap"
+    changes = [reason(change) if change.startswith("Added") else change for change in changes]
+    return changes + _repair_times(turn, operations, set())
+
+
+STAY_ASKED = re.compile(r"to stay in as the last stop of the day|add an? [\w -]+ to stay", re.IGNORECASE)
+
+
+def _add_hotel(turn: Turn) -> list[str]:
+    """The place to stay the plan request asked for, when the model left it out: the best-rated hotel near the last stop of
+    each city's first day, as that day's last stop. A city that already has one is left alone."""
+    if turn.places_provider is None or not turn.touched_days or not STAY_ASKED.search(turn.request_text):
+        return []
+    plan = _get_itinerary(turn)
+    stays = {day["city"] for day in plan["days"] if any(stop["category"] == "Stay" for stop in day["stops"])}
+    firsts: dict = {}
+    for day in plan["days"]:
+        if day["city"] and day["city"] not in firsts:
+            firsts[day["city"]] = day
+    jobs = [day for city, day in firsts.items() if city not in stays and day["day"] in turn.touched_days and day["stops"]][:2]
+    if not jobs:
+        return []
+    with Session(turn.engine) as db:
+        rows = {row.id: (row.latitude, row.longitude) for row in db.execute(
+            select(Activity.id, Place.latitude, Place.longitude).join(Place, Place.id == Activity.place_id)
+            .where(Activity.trip_id == turn.trip_id)).all() if row.latitude is not None}
+    operations = []
+    for day in jobs:
+        last = max((stop for stop in day["stops"] if stop["start_time"] and stop["category"] != "Stay"),
+                   key=lambda stop: stop["start_time"], default=None)
+        center = rows.get(last["activity_id"]) if last else None
+        if center is None:
+            continue
+        try:
+            found = place_search.search(turn.places_provider, place_search.PlaceSearch(query="hotels", kind="hotel", limit=10, radius_meters=3000),
+                                        place_search.Point(latitude=center[0], longitude=center[1]),
+                                        lambda key: provider_budget.reserve(turn.engine, key))
+        except ProviderUnavailable:
+            continue
+        good = [place for place in found if (place.rating or 0) >= 4.0 and (place.rating_count or 0) >= day_checks.MIN_REVIEWS]
+        if not good:
+            continue
+        best = max(good, key=lambda place: place.rating * math.log10(1 + place.rating_count)
+                   - day_checks.meters(center, (place.latitude, place.longitude)) / 500)
+        card = best.model_dump(mode="json", exclude={"weekly_windows", "wheelchair_entrance"}) | {"source": turn.places_provider.name}
+        ref = turn.remember(card, _ref_from_card(card))
+        operations.append({"action": "add", "day": day["day"], "place_ref": ref, "start_time": "22:00", "duration_minutes": 30,
+                           "notes": "Nearby stay option; check the date and rates on a booking site."})
+    if not operations:
+        return []
+    with Session(turn.engine, expire_on_commit=False) as db:
+        trip = db.get(Trip, turn.trip_id)
+        before = trip.revision
+        try:
+            changes, _ = itinerary_edits.apply(db, trip, turn.actor_id, operations, turn.refs)
+        except Exception:
+            db.rollback()
+            return []
+        db.commit()
+        if turn.base_revision is None:
+            turn.base_revision = before
+        turn.applied_revision = trip.revision
+    return changes + _repair_times(turn, operations, set())
+
+
+def _fresh(turn: Turn, lines: list[str]) -> list[str]:
+    """The check messages not yet shown in this turn. Raising the same one every round only burns the model's rounds."""
+    new = [line for line in lines if line not in turn.reported]
+    turn.reported.update(new)
+    return new
+
+
+def _outline_checks(turn: Turn, operations: list) -> list[str]:
+    """Places the trip outline planned for a day that the saved day does not have."""
+    days = {op.get("day") for op in operations if isinstance(op, dict) and op.get("action") == "add"}
+    with Session(turn.engine) as db:
+        outline = latest_outline(db, turn.trip_id) if turn.use_outline else None
+        trip = db.get(Trip, turn.trip_id)
+        trip_days = itinerary_edits.trip_days(db, trip)
+        planned = {entry.get("day"): entry for entry in (outline or {}).get("days") or [] if isinstance(entry, dict)}
+        found = []
+        for number in sorted(day for day in days if isinstance(day, int) and day in planned and 1 <= day <= len(trip_days)):
+            saved = set(db.scalars(select(Place.provider_place_id).join(Activity, Activity.place_id == Place.id)
+                                   .where(Activity.trip_id == trip.id, Activity.day == trip_days[number - 1])))
+            known = {card.get("provider_id"): card.get("name") for card in turn.cards.values()}
+            for place_id in planned[number].get("place_ids") or []:
+                if place_id not in saved and known.get(place_id):
+                    found.append(f"Day {number}: the trip outline planned {known[place_id]} for this day but it is not saved; "
+                                 f"add it (or say in the reply why it does not fit)")
+    return found[:5]
+
+
+def _stop_checks(turn: Turn, operations: list) -> dict:
+    """Problems with the places just added: thin ratings, corridors, a gate beside its sight, tickets to book ahead."""
+    cards = [turn.cards[str(op.get("place_ref"))] for op in operations
+             if isinstance(op, dict) and op.get("action") == "add" and str(op.get("place_ref")) in turn.cards]
+    weak = [issue for card in cards if (issue := day_checks.weak_stop(card.get("name", ""), card))]
+    result = {}
+    if weak:
+        result["weak_stops"] = weak[:6]
+    merged = day_checks.same_visit(cards)
+    if merged:
+        result["same_visit"] = merged[:4]
+    tickets = day_checks.book_ahead([card.get("name", "") for card in cards])
+    if tickets:
+        result["book_ahead"] = tickets[:4]
+    return result
+
+
+def _timing_checks(turn: Turn, operations: list, edited: set[int] = frozenset()) -> dict:
+    touched = {op.get("day") for op in operations if isinstance(op, dict) and op.get("action") in ("add", "move", "retime")} | edited
+    days = _get_itinerary(turn)["days"]
+    result = {}
+    wrong_time = day_checks.time_checks(days, touched) + day_checks.hotel_last(days, touched)
+    if wrong_time:
+        result["time_checks"] = wrong_time[:8]
+    balance = day_checks.balance_checks(days, touched)
+    if balance:
+        result["balance_checks"] = balance[:4]
+    variety = day_checks.deck_checks(days, touched) + day_checks.late_finish([day for day in days if day["day"] in touched])
+    if variety:
+        result["variety_checks"] = variety[:4]
+    return result
 
 
 def _today() -> date:
@@ -871,8 +1458,15 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
                  and (ref := turn.refs.get(str(op.get("place_ref")))) is not None
                  and (ref.kind == "hotel" or ref.category == "Stay"))
     if hotels and turn.hotels_added + hotels > 1:
-        return {"error": "Add at most one place to stay, and only when the traveller asks to add it. List hotel options in "
+        return {"error": "Add at most one place to stay, and only when the traveller asks you to add it. List the other hotel options in "
                          "the reply's \"Where to stay\" section instead.", "applied": False}
+    second = _second_hotel(turn, operations) if hotels else None
+    if second:
+        return {"error": second, "applied": False}
+    operations, left_out, refused = _drop_refused(turn, operations)
+    operations = _drop_wrong_time_notes(operations)
+    if refused:
+        return {"error": "Nothing was changed. " + refused, "applied": False}
     repeated = _repeated_places(turn, operations)
     if repeated:
         return {"error": "Nothing was changed. Already in the itinerary: " + "; ".join(repeated[:8]) + ". Choose different places "
@@ -920,19 +1514,30 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
         turn.visit_checks.update(visit_checks)
         turn.step_free = step_free
         turn.hotels_added += hotels
+        turn.touched_days |= {op["day"] for op in operations if isinstance(op, dict) and isinstance(op.get("day"), int)
+                              and op.get("action") in ("add", "move")} | edited
+    moved = _repair_times(turn, operations, edited)
+    if moved:
+        changes = [*changes, *moved]
+        turn.changes.extend(moved)  # the traveller sees these in the answer's list of changes, like any other
     result = {"applied": True, "changes": changes, "schedule_warnings": warnings}
+    if left_out:
+        result["left_out"] = [f"{note} It was left out; the rest was saved." for note in left_out]
+    if moved:
+        result["moved_by_the_server"] = moved
     result["visit_checks"] = [issue for day in sorted(visit_checks) for issue in visit_checks[day]]
     closed = _closures(turn, operations)
     if closed:
         result["closed_that_day"] = closed
-    meals = _meal_checks(turn, operations, edited)
-    if meals:
-        result["meal_checks"] = meals
-    spread = _area_checks(turn, operations, edited)
-    if spread:
-        result["area_checks"] = spread
-    gaps = _gaps(turn)
-    if gaps:
+    # Every check is shown once per turn: a problem the model chose to keep is not worth another round.
+    checks = {"meal_checks": _meal_checks(turn, operations, edited), "area_checks": _area_checks(turn, operations, edited),
+              "outline_checks": _outline_checks(turn, operations)}
+    for key, value in {**_stop_checks(turn, operations), **_timing_checks(turn, operations, edited)}.items():
+        checks[key] = value
+    for key, lines in checks.items():
+        if lines := _fresh(turn, lines):
+            result[key] = lines
+    if gaps := _fresh(turn, _gaps(turn)):
         result["free_time_over_an_hour"] = gaps
         result["note"] = ("When building or filling days, fill these with nearby stops. Leave them when the traveller asked "
                           "for free time or a lighter day.")
@@ -1019,6 +1624,39 @@ def run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Chat
         _active_trips.discard(trip_id)
 
 
+KEEP_RECENT_ITEMS = 8      # the latest rounds stay whole; older tool results are shrunk
+SHRINK_ABOVE_CHARS = 1500
+SEARCH_KEYS = ("ref", "name", "category", "rating", "reviews", "lat", "lng")
+
+
+def _shrink_output(output: str) -> str:
+    """An older tool result without what the model has already used: each model call resends them all, so a week of
+    search results (hours, summaries, addresses) is most of the input tokens. Refs and names are what later rounds need."""
+    try:
+        data = json.loads(output)
+    except ValueError:
+        return output
+    if not isinstance(data, dict):
+        return output
+    if isinstance(data.get("places"), list):
+        return json.dumps({"places": [{key: place[key] for key in SEARCH_KEYS if key in place} for place in data["places"]
+                                      if isinstance(place, dict)]}, ensure_ascii=False)
+    if isinstance(data.get("days"), list) and "trip" in data:
+        # The stops are stale by now (call get_itinerary again); what the outline planned for each day is not.
+        days = [{key: day[key] for key in ("day", "date", "city", "sunset", "outline") if key in day}
+                for day in data["days"] if isinstance(day, dict)]
+        return json.dumps({"note": "Earlier itinerary read; stops omitted, call get_itinerary for the current ones.", "days": days},
+                          ensure_ascii=False)
+    return output
+
+
+def _shrink_items(items: list[dict]) -> None:
+    for index, item in enumerate(items[:-KEEP_RECENT_ITEMS]):
+        output = item.get("output") if item.get("type") == "function_call_output" else None
+        if isinstance(output, str) and len(output) > SHRINK_ABOVE_CHARS:
+            items[index] = item | {"output": _shrink_output(output)}
+
+
 def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: ChatModel,
               places: place_search.PlacesProvider | None, *, charge: Callable[[], None] | None = None,
               routes: day_routes.RoutesProvider | None = None, context: StopContext | None = None) -> Iterator[dict]:
@@ -1046,6 +1684,7 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
             if round_number >= limit or remaining < 5:
                 break
             charge()
+            _shrink_items(items)
             output, used = model.respond(INSTRUCTIONS, items, TOOLS, round_number == limit - 1,
                                          min(CALL_SECONDS, remaining))
             usage.input_tokens += used.input_tokens
@@ -1066,8 +1705,16 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
                     args = {}
                 name = call.get("name")
                 if name == "reply":
-                    final = args if isinstance(args, dict) else {}
-                    result = {"ok": True}
+                    open_issues = _open_issues(turn) if turn.reply_gate < 1 and round_number < limit - 2 else []
+                    if open_issues:
+                        # One more round for what is still wrong, so a saved day isn't left with a late hotel or an empty evening.
+                        turn.reply_gate += 1
+                        result = {"ok": False, "not_done": open_issues,
+                                  "note": "Fix these now with one update_itinerary call (add, replace, retime or remove), then call "
+                                          "reply again. If one truly cannot be fixed, reply anyway and say why."}
+                    else:
+                        final = args if isinstance(args, dict) else {}
+                        result = {"ok": True}
                 else:
                     yield {"type": "step", "label": _step_label(name, args)}
                     try:
@@ -1092,6 +1739,14 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
         if turn.applied_revision is None:
             yield {"type": "error", "message": "The assistant is unavailable right now. Try again in a moment."}
             return
+    try:
+        filled = _fill_holes(turn) + _add_hotel(turn)
+    except ProviderUnavailable:
+        filled = []
+    _clean_notes(turn)
+    if filled:
+        turn.changes.extend(filled)
+        yield {"type": "itinerary", "revision": turn.applied_revision, "changes": filled}
     if final is None:
         final = {"text": "I made the changes below." if turn.changes else
                  "I couldn't finish that request. Try asking for something more specific.", "sections": [], "suggestions": []}

@@ -21,10 +21,20 @@ EXPLICIT_DATE = re.compile(rf"\b(?:\d{{4}}-\d{{2}}-\d{{2}}|({MONTH_PATTERN})\.? 
 MONTH_RANGE = re.compile(rf"\b({MONTH_PATTERN})\.? (\d{{1,2}})(?:st|nd|rd|th)?\s*(?:to|until|through|[-–—])\s*"
                          rf"(?:({MONTH_PATTERN})\.? )?(\d{{1,2}})(?:st|nd|rd|th)?,? (\d{{4}})\b")
 INTERESTS: dict[Category, str] = {
-    "Culture": r"culture|cultural|history|historic|heritage|museums?|temples?|monasteries",
+    "Culture": r"culture|cultural|history|historic|heritage|museums?|temples?|monasteries|castles?|palaces?|cathedrals?|churches|galleries",
     "Nature": r"nature|parks?|gardens?|outdoors|wildlife|pandas?",
     "Food": r"food|markets?|dining|street food",
-    "Sightseeing": r"sightseeing|architecture|landmarks?|viewpoints?",
+    "Sightseeing": r"sightseeing|architecture|landmarks?|viewpoints?|old towns?|old city",
+    "Shopping": r"shopping|shops?|boutiques?|souvenirs?",
+}
+# Interests the trip form keeps as "themes" because they are not place categories.
+THEMES = {
+    "Nightlife": r"nightlife|night life|nightclubs?|bars|izakayas?|live music",
+    "Christmas markets": r"christmas markets?",
+    "Scenic views": r"scenic|sunsets?|city views?",
+    "Relaxation": r"spas?|onsen|hot springs?",
+    # Places a drive from the city: a day of their own, not a stop in the day.
+    "Day trips": r"day trips?|road trips?|waterfalls?|geysers?|glaciers?|lagoons?|volcano(?:es)?|national parks?|fjords?|countryside|safari",
 }
 PACE_SIGNALS: dict[StarterPace, str] = {
     "relaxed": r"relaxed|slow pace|slow-paced|easygoing|leisurely",
@@ -72,6 +82,7 @@ class PromptBrief(Payload):
     pace: StarterPace | None = None
     travelers: int | None = Field(default=None, ge=1, le=20)
     interests: list[Category] = Field(default_factory=list)
+    themes: list[str] = Field(default_factory=list)
     must_visit: list[str] = Field(default_factory=list)
     protect_arrival: bool = False
     questions: list[str] = Field(default_factory=list)
@@ -137,7 +148,7 @@ def _plain(value: str) -> str:
 
 
 _DESTINATIONS = re.compile(r"\b(?:destinations?\s*:\s*|(?:trip|holiday|vacation|days?|weeks?|stay|staying|start)\s+(?:in|to)\s+|visit\s+)", re.I)
-_DETAILS = re.compile(rf"\s+(?:starting|from|between|on|with|during|next|for(?!\s+(?:{NUMBER_PATTERN})\s+days?\b))\b|(?<!\bSt)(?<!\bMt)\.|[!?;\n]", re.I)
+_DETAILS = re.compile(rf"\s+(?:starting|from|between|on|with|during|next|in\s+(?:january|february|march|april|may|june|july|august|september|october|november|december|spring|summer|autumn|fall|winter)\b|for(?!\s+(?:{NUMBER_PATTERN})\s+days?\b))\b|(?<!\bSt)(?<!\bMt)\.|[!?;:\n]", re.I)
 _SEPARATORS = re.compile(r"\s*(?:→|->)\s*|\s+(?:and then|then|and)\s+", re.I)
 _STOP_DAYS = re.compile(rf"\s+(?:for\s+({NUMBER_PATTERN})\s+days?|\(({NUMBER_PATTERN})\s+days?\))(?=\s|[,;.!?]|$)", re.I)
 
@@ -146,6 +157,24 @@ def read_destinations(prompt: str, text: str) -> tuple[list[DestinationSuggestio
     heading = _DESTINATIONS.search(prompt)
     start = heading.end() if heading else 0
     raw = _DETAILS.split(prompt[start:], maxsplit=1)[0]
+    suggestions = _suggest(raw, bool(heading))
+    if not suggestions and not heading and ":" in prompt:
+        # "5 days from September 10: Rome then Florence" names the cities after the colon, not after "in".
+        start = prompt.index(":") + 1
+        raw = re.split(r"\s+by\s+", _DETAILS.split(prompt[start:], maxsplit=1)[0], maxsplit=1)[0]
+        suggestions = _suggest(raw, False)
+    if not suggestions:
+        for match in re.finditer(r"\b(?:lisbon|lisboa|chengdu)\b", text):
+            key = city_key(match.group())
+            name, zone, _ = DRAFT_CATALOGS[key]
+            suggestions.setdefault(key, DestinationSuggestion(name=name, timezone=zone))
+    values = list(suggestions.values())[:10]
+    if any(city.days for city in values):
+        text = _plain(prompt[:start] + _STOP_DAYS.sub("", raw) + prompt[start + len(raw):])
+    return values, text
+
+
+def _suggest(raw: str, headed: bool) -> dict[str, DestinationSuggestion]:
     suggestions = {}
     for segment in _SEPARATORS.split(raw):
         length = _STOP_DAYS.search(segment)
@@ -159,17 +188,9 @@ def read_destinations(prompt: str, text: str) -> tuple[list[DestinationSuggestio
             days = count if 1 <= count <= 60 else None
         known = DRAFT_CATALOGS.get(city_key(name))
         found, zone = (True, known[1]) if known else city_index.suggest_timezone(name)
-        if heading or found:
+        if headed or found:
             suggestions.setdefault(city_key(name), DestinationSuggestion(name=known[0] if known else name, timezone=zone, days=days))
-    if not suggestions:
-        for match in re.finditer(r"\b(?:lisbon|lisboa|chengdu)\b", text):
-            key = city_key(match.group())
-            name, zone, _ = DRAFT_CATALOGS[key]
-            suggestions.setdefault(key, DestinationSuggestion(name=name, timezone=zone))
-    values = list(suggestions.values())[:10]
-    if any(city.days for city in values):
-        text = _plain(prompt[:start] + _STOP_DAYS.sub("", raw) + prompt[start + len(raw):])
-    return values, text
+    return suggestions
 
 
 def interpret(data: PromptRequest) -> PromptBrief:
@@ -251,5 +272,6 @@ def interpret(data: PromptRequest) -> PromptBrief:
     if counts and result.travelers is None:
         result.questions.append("Confirm a group size from 1 to 20 travelers.")
     result.interests = [item for item, words in INTERESTS.items() if re.search(rf"\b(?:{words})\b", text)]
+    result.themes = [item for item, words in THEMES.items() if re.search(rf"\b(?:{words})\b", text)]
     result.protect_arrival = bool(re.search(r"\b(?:leave|keep) (?:the )?arrival day (?:open|free)\b", text))
     return result

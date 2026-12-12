@@ -137,12 +137,12 @@ def test_a_stop_far_from_the_rest_of_its_day_is_reported(app, monkeypatch):
 
     plan = [add("P1", start="09:00"), add("P2", start="11:00"), add("P3", start="14:00"), add("P4", start="16:00")]
     model = FakeModel([call("search_places", {"query": "sights", "kind": None, "destination": None})],
-                      [call("update_itinerary", {"operations": plan})], [reply()])
+                      [call("update_itinerary", {"operations": plan})], [reply()], [reply()])
     use(monkeypatch, model, Spread())
     with TestClient(app) as client:
         trip = start_trip(client)
         ask(client, trip["id"], "Plan day 1")
-        result = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"][-1]
+        result = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"][1]
         assert result["applied"], result
         far, = result["area_checks"]
         assert far.startswith("Day 1: Far Away is 6.") and "km from the rest of the day" in far

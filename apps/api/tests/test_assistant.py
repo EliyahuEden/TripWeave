@@ -524,7 +524,7 @@ def test_ai_plan_reorders_and_reports_long_travel_then_undoes_the_whole_plan(app
 
     model = FakeModel([call("search_places", {"query": "sights", "kind": "attraction", "destination": None})],
                       [call("update_itinerary", {"operations": [add("P1", start="11:00"), add("P2", start="14:00"),
-                                                               add("P3", start="17:00")]})], [reply()])
+                                                               add("P3", start="17:00")]})], [reply()], [reply()])
     use(monkeypatch, model, Sights())
     monkeypatch.setattr(day_routes, "configured", lambda: Routes())
     monkeypatch.setenv(day_routes.LEG_COST, "100")
@@ -546,7 +546,7 @@ def test_ai_plan_reorders_and_reports_long_travel_then_undoes_the_whole_plan(app
             ("Castle", "09:00:00"), ("Museum", "10:10:00"), ("Tower", "12:35:00"), ("Garden", "14:25:00"),
         ]
         result = next(json.loads(item["output"]) for item in reversed(model.seen[-1])
-                      if item.get("type") == "function_call_output")
+                      if item.get("type") == "function_call_output" and "long_travel" in item["output"])
         assert len(result["long_travel"]) == 1 and "Museum to Tower: 32 min" in result["long_travel"][0]
 
         undo = client.post(path + f"/assistant/messages/{message['id']}/undo", json={"revision": saved["revision"]})
@@ -864,20 +864,21 @@ def test_a_day_that_is_mostly_food_or_missing_a_meal_is_reported(app, monkeypatc
                                                     "location": {"latitude": 38.707 + index * 0.002, "longitude": -9.146}}, args[1])
                     for index, name in enumerate(names)]
 
-    busy = [add("P1", start="09:00"), add("P2", start="11:30"), add("P3", start="12:45"), add("P4", start="15:00")]
+    busy = [add("P1", start="09:00"), add("P2", start="11:30"), add("P3", start="12:45")]
     model = FakeModel([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
                       [call("update_itinerary", {"operations": busy})],
+                      [call("update_itinerary", {"operations": [add("P4", start="15:00")]})],
                       [call("update_itinerary", {"operations": [add("P5", day=2, start="12:30"), add("P6", day=2, start="19:00")]})],
-                      [reply()])
+                      [reply()], [reply()])
     use(monkeypatch, model, Restaurants())
     with TestClient(app) as client:
         trip = start_trip(client)
         ask(client, trip["id"], "Plan our food")
-        _, crowded, simple = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"]
+        _, crowded, fourth, simple, *_ = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"]
         checks = crowded["meal_checks"]
-        assert "Day 1 has 4 food stops; keep one lunch, one dinner and at most one café or snack" in checks
+        # A fourth food stop in a day is refused up front, not just reported.
+        assert fourth["applied"] is False and "Day 1 would have 4 food stops" in fourth["error"]
         assert any(line.startswith("Day 1 has two lunches: Cervejaria Ramiro and") for line in checks)
-        assert "Day 1 has no dinner between 17:30 and 21:30" in checks
         assert simple["applied"] and "meal_checks" not in simple  # one lunch and one dinner
 
 
@@ -963,7 +964,7 @@ def test_warnings_cover_only_the_days_a_change_touched(app, monkeypatch):
     with TestClient(app) as client:
         trip = start_trip(client)
         ask(client, trip["id"], "Plan lunches")
-        _, day_two, day_one = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"]
+        _, day_two, day_one, *_ = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"]
         assert "activity_past_day_end" in day_two["schedule_warnings"]
         assert day_one["applied"] is True and "activity_past_day_end" not in day_one["schedule_warnings"]
 

@@ -24,7 +24,7 @@ from difflib import SequenceMatcher
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from . import assistant, itinerary_edits, place_search, provider_budget, trips
+from . import assistant, day_checks, itinerary_edits, place_search, provider_budget, trips
 from .models import AssistantMessage, Trip
 from .provider_http import ProviderUnavailable
 
@@ -36,6 +36,9 @@ PLACES_PER_DAY = 7         # how many candidates per day of the city go to the m
 MAX_POOL = 60
 MAX_PLACES_PER_DAY = 5     # sights an outline day may fix in advance; meals and extras come later
 MAX_MUST_SEE_PER_DAY = 3
+DAY_TRIP_MIN_REVIEWS = 500   # a place worth a day of driving is known by many people
+DAY_TRIP_POOL = 10
+MAX_QUERIES = 12           # searches per city: the base ones, then one for each interest and theme the traveller picked
 
 # What every city is searched for, then extra searches for what the traveller likes.
 BASE_QUERIES = [
@@ -61,6 +64,7 @@ INTEREST_QUERIES = {
     "Adventure": ("outdoor activities and adventures", None),
     "Relaxation": ("hot springs, spas and quiet gardens", None),
     "Christmas markets": ("christmas markets", None),
+    "Day trips": ("waterfalls, national parks and natural wonders near the city", None),
 }
 
 INSTRUCTIONS = """You are TripWeave's trip planner. You get a trip (its days, each day's city and the traveller's
@@ -79,7 +83,19 @@ Write the trip outline by calling reply once:
   area it belongs to, at most 3 per day. Use this when the list runs short of good areas: a week in a big city has
   more famous neighbourhoods than any search returns. Never name restaurants; meals are planned later.
 - Every day has at least two sights in one walkable area. Never build a day around one park or sight far from the
-  centre; a quieter day is a calm central neighbourhood with a garden, not a long trip to the city's edge.
+  centre; a quieter day is a calm central neighbourhood with a garden, not a long trip to the city's edge. The one
+  exception is a day trip (next point).
+- Day trips: when the list has "Day-trip areas" (the traveller likes waterfalls, national parks or other nature a drive
+  from the city), give ONE day to ONE of those areas: 2-4 places from that same area, a title that says it is a day trip
+  ("Golden Circle day trip"), never the first or the last day, and only on a trip of 3 days or more. Every other day stays
+  in the city. Never mix a day-trip area with city areas on one day. Pick the area with the best-known places.
+- Interests: every interest of the traveller gets at least one real pick on some day (shopping: a shopping district such
+  as Ginza or Akihabara, not a mall corridor; food: a market or food street). Where the list has none for an interest,
+  name one in must_see. Meals themselves are planned later, so don't spend a day's sights on restaurants.
+- Observation decks and tall-tower views: at most 2 in the whole trip (3 for a trip of 7 days or more), each on a day
+  whose area it belongs to. Choose other kinds of views (a hill shrine, a garden, a riverside) for the rest.
+- Skip stops that are only a corridor of shops, a station mall, or a gate or statue beside a sight that is already
+  there: they are part of that sight's visit.
 - Pace: relaxed 2-3 sights a day, balanced 3-4, packed 4-5. Leave room for meals and a café.
 - A travel day between cities gets the arrival city's central area and lighter plans.
 - title: the area names and theme in a few words ("Asakusa & Ueno: old Tokyo"). theme: one sentence on why the
@@ -115,7 +131,12 @@ def popularity(place: place_search.PlaceCandidate) -> float:
 def queries(preferences: dict) -> list[tuple[str, str | None]]:
     likes = [*(preferences.get("interests") or []), *(preferences.get("themes") or [])]
     extra = [INTEREST_QUERIES[like] for like in likes if like in INTEREST_QUERIES]
-    return list(dict.fromkeys([*BASE_QUERIES, *extra]))[:10]
+    found = list(dict.fromkeys([*BASE_QUERIES, *extra]))[:MAX_QUERIES]
+    # The cap would cut it behind the interests, and without it the outline never sees a place outside the city.
+    trip_query = INTEREST_QUERIES["Day trips"]
+    if "Day trips" in likes and trip_query not in found:
+        found[-1] = trip_query
+    return found
 
 
 def _meters(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -200,6 +221,89 @@ def choose(places: list[place_search.PlaceCandidate], days: int, center: tuple[f
     return rated[:min(MAX_POOL, max(12, days * PLACES_PER_DAY))]
 
 
+def outlying(places: list[place_search.PlaceCandidate], center: tuple[float, float] | None) -> list[place_search.PlaceCandidate]:
+    """The best well-known places a drive from the city (waterfalls, hot springs, national parks) for a day-trip trip.
+
+    Only for trips that like them: they sit beyond the city's own radius and would otherwise be cut by `choose`."""
+    if not center:
+        return []
+    seen, kept = set(), []
+    for place in places:
+        distance = _meters(center, (place.latitude, place.longitude))
+        if (place.provider_id in seen or place.category in ("Food", "Stay") or (place.rating_count or 0) < DAY_TRIP_MIN_REVIEWS
+                or not assistant.DAY_TRIP_FROM_METERS < distance <= assistant.DAY_TRIP_METERS):
+            continue
+        seen.add(place.provider_id)
+        kept.append(place)
+    return sorted(kept, key=popularity, reverse=True)[:DAY_TRIP_POOL]
+
+
+def drive_note(places: list[place_search.PlaceCandidate], center: tuple[float, float]) -> str:
+    """What the drive means for the day: how long it takes each way, so the stops start later and end earlier.
+
+    A straight-line distance stretched for roads at a country road speed; the planner's own travel times come later."""
+    km = sum(_meters(center, (place.latitude, place.longitude)) for place in places) / max(1, len(places)) / 1000
+    minutes = day_checks.drive_minutes(km * 1000)
+    first = min(10 * 60, 8 * 60 + (minutes + 29) // 30 * 30)
+    last = day_checks.day_trip_last_end(km * 1000)
+    clock = lambda total: f"{total // 60:02d}:{total % 60:02d}"
+    return (f" The drive is about {minutes // 60} h {minutes % 60:02d} min each way from the city: the first stop starts no earlier "
+            f"than {clock(first)} and the last one ends by {clock(last)}, so the way back is not at night.")
+
+
+def settle_day_trips(plan: dict, outlying_areas: dict[str, str], pool: dict[str, place_search.PlaceCandidate] | None = None,
+                     centers: dict[int, tuple[float, float]] | None = None) -> list[int]:
+    """Make every day all city or all day trip, and keep the day trips to one in three days.
+
+    A day trip keeps only the places of its main area (a drive to two far places in opposite directions is no day), and its
+    title says so, because the planner reads that. `outlying_areas` maps a ref to its day-trip area. Returns the day trips."""
+    taken, found = 0, []
+    allowed = max(1, len(plan["days"]) // 3)
+    for day in plan["days"]:
+        refs = day["place_refs"]
+        far = [ref for ref in refs if ref in outlying_areas]
+        if not far:
+            continue
+        if len(far) * 2 > len(refs) and taken < allowed:
+            main = max(set(outlying_areas[ref] for ref in far), key=[outlying_areas[ref] for ref in far].count)
+            day["place_refs"] = [ref for ref in far if outlying_areas[ref] == main][:MAX_PLACES_PER_DAY]
+            day["must_see"] = []
+            if "day trip" not in day["title"].casefold():
+                day["title"] = f"Day trip: {day['title']}"[:90]
+            if pool and centers and day["day"] in centers:
+                day["theme"] = (day["theme"] + drive_note([pool[ref] for ref in day["place_refs"]], centers[day["day"]]))[:600]
+            taken += 1
+            found.append(day["day"])
+        else:
+            day["place_refs"] = [ref for ref in refs if ref not in outlying_areas]
+    return found
+
+
+def force_day_trip(plan: dict, pool: dict[str, place_search.PlaceCandidate], outlying_areas: dict[str, str],
+                   centers: dict[int, tuple[float, float]] | None = None) -> int | None:
+    """When the traveller likes day trips and the model planned none, the middle day becomes a day trip to the best-known area.
+
+    The model is asked to do this itself, but a city-only outline is the easy answer, and the nature the traveller asked
+    for lives outside the city. Returns the day it changed, or None."""
+    days = len(plan["days"])
+    if not outlying_areas or days < 3 or any(day["title"].startswith("Day trip") for day in plan["days"]):
+        return None
+    best: dict[str, list[str]] = {}
+    for ref, label in outlying_areas.items():
+        best.setdefault(label, []).append(ref)
+    top = {label: sorted(refs, key=lambda ref: popularity(pool[ref]), reverse=True)[:4] for label, refs in best.items()}
+    label = max(top, key=lambda name: sum(popularity(pool[ref]) for ref in top[name]))
+    day = plan["days"][(days + 1) // 2 - 1]
+    day["place_refs"] = top[label]
+    day["must_see"] = []
+    day["title"] = f"Day trip: {pool[top[label][0]].name} and nearby"[:90]
+    day["area"] = label
+    day["theme"] = "A drive out of the city to the best-known places of this kind, with the day built around them."
+    if centers and day["day"] in centers:
+        day["theme"] += drive_note([pool[ref] for ref in day["place_refs"]], centers[day["day"]])
+    return day["day"]
+
+
 def _line(ref: str, place: place_search.PlaceCandidate, likes: set[str]) -> str:
     parts = [ref, place.name, place.category or place.kind]
     if place.rating is not None:
@@ -256,6 +360,8 @@ def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:
 
     city_days = _city_days(trip)
     lines, pool_cards, by_ref = [], [], {}
+    day_trips = "Day trips" in (trip["trip"]["preferences"].get("themes") or []) and len(trip["days"]) >= 3
+    outlying_areas: dict[str, str] = {}
     for city, numbers in city_days.items():
         center = assistant._city_point(city)
         chosen = choose(found.get(city, []), len(numbers), (center.latitude, center.longitude) if center else None, likes)
@@ -270,6 +376,23 @@ def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:
                 by_ref[ref] = place
                 lines.append("  " + _line(ref, place, likes))
                 pool_cards.append(turn.cards[ref] | {"area": f"{city}-{index + 1}", "popularity": popularity(place)})
+        far = outlying(found.get(city, []), (center.latitude, center.longitude) if center else None) if day_trips and center else []
+        if far:
+            lines.append(f"\nDay-trip areas from {city} (each is a drive; use at most one as a whole day trip):")
+            far_groups = areas([(place.latitude, place.longitude) for place in far], min(3, len(far)))
+            for index in sorted(set(far_groups)):
+                members = [place for place, group in zip(far, far_groups) if group == index]
+                label = f"{city}-trip-{index + 1}"
+                km = round(sum(_meters((center.latitude, center.longitude), (place.latitude, place.longitude)) for place in members)
+                           / len(members) / 1000)
+                lines.append(f"Day-trip area {label} ({len(members)} places, about {km} km from {city}):")
+                for place in members:
+                    card = _card(place, places.name)
+                    ref = turn.remember(card, assistant._ref_from_card(card))
+                    by_ref[ref] = place
+                    outlying_areas[ref] = label
+                    lines.append("  " + _line(ref, place, likes))
+                    pool_cards.append(turn.cards[ref] | {"area": label, "popularity": popularity(place)})
     if not by_ref:
         yield {"type": "error", "message": "No places were found for this trip. Try again in a moment."}
         return
@@ -296,8 +419,19 @@ def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:
     except ValueError:
         raw = {}
     plan = clean(raw, len(trip["days"]), set(by_ref))
+    centers = {day["day"]: (point.latitude, point.longitude) for day in trip["days"] if day["city"]
+               and (point := assistant._city_point(day["city"]))}
+    settle_day_trips(plan, outlying_areas, by_ref, centers)
+    if day_trips:
+        force_day_trip(plan, by_ref, outlying_areas, centers)
+    cover_interests(plan, by_ref, [*(trip["trip"]["preferences"].get("interests") or []),
+                                   *(theme for theme in trip["trip"]["preferences"].get("themes") or [] if theme not in NO_PICK_THEMES)],
+                    set(outlying_areas))
     yield {"type": "step", "label": "Adding well-known sights the search missed"}
+    seed_interests(turn, plan, by_ref, trip, engine)
     _add_must_sees(turn, plan, trip, engine)
+    cap_decks(plan, turn.cards)
+    add_spares(plan, by_ref)
 
     content = message_content(turn, plan, assistant.outline_fit(trip["days"]), model.name, usage)
     with Session(engine, expire_on_commit=False) as db:
@@ -328,6 +462,105 @@ def clean(raw: dict, day_count: int, refs: set[str]) -> dict:
                for number in range(1, day_count + 1)]
     return {"summary": str(raw.get("summary") or "")[:600] if isinstance(raw, dict) else "",
             "left_out": str(raw.get("left_out") or "")[:600] if isinstance(raw, dict) else "", "days": ordered}
+
+
+FOOD_PLACE = re.compile(r"\b(market|food (street|hall|alley|court)|yokoch[oō]|arcade|depachika|izakaya (street|alley))\b", re.IGNORECASE)
+MALL = day_checks.MALL
+# What a missing interest is searched for by name, so it lands on a famous district and not on the first shop.
+DISTRICT_QUERIES = {"Shopping": "famous shopping district or street", "Food": "famous food market or food street",
+                    "Nightlife": "famous nightlife district", "Culture": "famous historic old town district"}
+SPARES_PER_DAY = 4
+# Not a kind of place: day trips have their own day and Christmas markets are seasonal.
+NO_PICK_THEMES = {"Day trips", "Christmas markets"}
+SPARE_RADIUS_METERS = 2500
+
+
+# Places have no Relaxation category, so a spa or hot spring is told apart by its name.
+SPA_PLACE = re.compile(r"\b(spa|lagoon|hot springs?|geothermal|thermal|baths?|onsen|hammam|sauna)\b", re.IGNORECASE)
+
+
+def covers(place: place_search.PlaceCandidate, like: str) -> bool:
+    """Whether a place is a real pick for an interest. Meals are planned later, so Food means a market or food street."""
+    if like == "Food":
+        return bool(FOOD_PLACE.search(place.name))
+    if like == "Shopping":
+        return place.category == like and not MALL.search(place.name)
+    if like == "Relaxation":
+        return bool(SPA_PLACE.search(place.name))
+    return place.category == like
+
+
+def _card_popularity(card: dict) -> float:
+    rating, count = card.get("rating"), card.get("rating_count")
+    return rating * math.log10(1 + count) if rating and count else 0.0
+
+
+def cap_decks(plan: dict, cards: dict[str, dict]) -> list[str]:
+    """Keep observation decks to the trip's cap: after it, the least popular ones are dropped from their days.
+
+    A deck costs a ticket and a clear sky, and a fourth in a week is the same view again. The model is asked to keep
+    to the cap; this is what holds it when it doesn't. Returns the names it dropped."""
+    decks = [(day, ref) for day in plan["days"] for ref in day["place_refs"]
+             if ref in cards and day_checks.is_view_deck(cards[ref]["name"])]
+    cap = day_checks.deck_cap(len(plan["days"]))
+    dropped = []
+    for day, ref in sorted(decks, key=lambda pair: _card_popularity(cards[pair[1]]), reverse=True)[cap:]:
+        day["place_refs"].remove(ref)
+        dropped.append(cards[ref]["name"])
+    return dropped
+
+
+def add_spares(plan: dict, pool: dict[str, place_search.PlaceCandidate]) -> None:
+    """For each day, the best unused places within walking range of its sights: what fills a gap without a new search."""
+    used = {ref for day in plan["days"] for ref in day["place_refs"]}
+    for day in plan["days"]:
+        spots = [(pool[ref].latitude, pool[ref].longitude) for ref in day["place_refs"] if ref in pool]
+        day["spare_refs"] = []
+        if not spots:
+            continue
+        center = (sum(s[0] for s in spots) / len(spots), sum(s[1] for s in spots) / len(spots))
+        options = []
+        for ref, place in pool.items():
+            distance = _meters(center, (place.latitude, place.longitude))
+            card = place.model_dump(mode="json")
+            if (ref in used or distance > SPARE_RADIUS_METERS or day_checks.is_view_deck(place.name)
+                    or day_checks.NIGHT_PLACE.search(place.name) or day_checks.ENTRANCE.search(place.name)
+                    or day_checks.MALL.search(place.name) or day_checks.TOUR.search(place.name) or day_checks.weak_stop(place.name, card)):
+                continue
+            options.append((popularity(place) - distance / 500, ref))
+        day["spare_refs"] = [ref for _, ref in sorted(options, reverse=True)[:SPARES_PER_DAY]]
+
+
+def uncovered(plan: dict, pool: dict[str, place_search.PlaceCandidate], likes: list[str]) -> list[str]:
+    """Interests that still have no real pick after the model's outline and the pool fallback."""
+    used = [pool[ref] for day in plan["days"] for ref in day["place_refs"] if ref in pool]
+    return [like for like in dict.fromkeys(likes) if like in DISTRICT_QUERIES and not any(covers(place, like) for place in used)]
+
+
+def cover_interests(plan: dict, pool: dict[str, place_search.PlaceCandidate], likes: list[str],
+                    skip: frozenset[str] | set[str] = frozenset()) -> list[str]:
+    """Make sure every interest has a pick: the best unused place for it goes to the day whose sights are nearest.
+
+    The model is asked to do this itself; this is the fallback for when it didn't. Returns the interests it had to cover.
+    """
+    used = {ref for day in plan["days"] for ref in day["place_refs"]}
+    added = []
+    for like in dict.fromkeys(likes):
+        if any(covers(pool[ref], like) for ref in used if ref in pool):
+            continue
+        options = sorted((ref for ref in pool if ref not in used and ref not in skip and covers(pool[ref], like)),
+                         key=lambda ref: popularity(pool[ref]), reverse=True)
+        for ref in options[:1]:
+            spot = (pool[ref].latitude, pool[ref].longitude)
+            open_days = [day for day in plan["days"] if 0 < len(day["place_refs"]) < MAX_PLACES_PER_DAY]
+            if not open_days:
+                break
+            nearest = min(open_days, key=lambda day: min(_meters(spot, (pool[r].latitude, pool[r].longitude))
+                                                         for r in day["place_refs"] if r in pool))
+            nearest["place_refs"].append(ref)
+            used.add(ref)
+            added.append(like)
+    return added
 
 
 def _add_must_sees(turn: "assistant.Turn", plan: dict, trip: dict, engine: Engine) -> None:
@@ -368,6 +601,56 @@ def _add_must_sees(turn: "assistant.Turn", plan: dict, trip: dict, engine: Engin
         taken.add(place.provider_id)
 
 
+def seed_interests(turn: "assistant.Turn", plan: dict, pool: dict[str, place_search.PlaceCandidate], trip: dict,
+                   engine: Engine) -> list[str]:
+    """One search per interest that has no pick yet ("famous shopping district in Tokyo"); the best district goes to the
+    day whose sights are nearest. Returns what it added."""
+    likes = uncovered(plan, pool, list(trip["trip"]["preferences"].get("interests") or []))
+    days_by_city: dict[str, list[dict]] = {}
+    for day in trip["days"]:
+        if day["city"]:
+            days_by_city.setdefault(day["city"], []).append(plan["days"][day["day"] - 1])
+    jobs = [(like, city) for like in likes for city in list(days_by_city)[:2]]
+    if not jobs or turn.places_provider is None:
+        return []
+    try:
+        provider_budget.reserve(engine, place_search.SEARCH_COST, len(jobs))
+    except ProviderUnavailable:
+        return []
+
+    def run(job):
+        like, city = job
+        center = assistant._city_point(city)
+        point = place_search.Point(latitude=center.latitude, longitude=center.longitude) if center else None
+        request = place_search.PlaceSearch(query=f"{DISTRICT_QUERIES[like]} in {city}"[:120], limit=8, radius_meters=CITY_RADIUS_METERS)
+        try:
+            return like, city, place_search.search(turn.places_provider, request, point, lambda _key: None)
+        except ProviderUnavailable:
+            return like, city, []
+
+    with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as executor:
+        results = list(executor.map(run, jobs))
+    taken = {turn.cards[ref].get("provider_id") for day in plan["days"] for ref in day["place_refs"]}
+    added = []
+    for like, city, found in results:
+        if like in added:
+            continue
+        good = [place for place in found if place.provider_id not in taken and covers(place, like)
+                and (place.rating_count or 0) >= 1000 and not day_checks.weak_stop(place.name, place.model_dump(mode="json"))]
+        open_days = [day for day in days_by_city[city] if len(day["place_refs"]) < MAX_PLACES_PER_DAY and day["place_refs"]]
+        if not good or not open_days:
+            continue
+        place = max(good, key=popularity)
+        spot = (place.latitude, place.longitude)
+        nearest = min(open_days, key=lambda day: min(_meters(spot, (turn.cards[r]["latitude"], turn.cards[r]["longitude"]))
+                                                     for r in day["place_refs"] if r in turn.cards))
+        card = _card(place, turn.places_provider.name)
+        nearest["place_refs"].append(turn.remember(card, assistant._ref_from_card(card)))
+        taken.add(place.provider_id)
+        added.append(like)
+    return added
+
+
 def _plain(text: str) -> str:
     """Lower case without accents, so "Sensō-ji" and "Senso-ji" match."""
     return "".join(ch for ch in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(ch))
@@ -402,7 +685,9 @@ def message_content(turn: "assistant.Turn", plan: dict, fit: dict, model_name: s
         "places": {ref: card for ref, card in turn.cards.items() if ref in used},
         # What later day requests read: the model's own titles and Google place ids only.
         "outline": {"fits": fit, "days": [{"day": day["day"], "title": day["title"], "area": day["area"], "theme": day["theme"],
-                              "place_ids": [turn.cards[ref].get("provider_id") for ref in day["place_refs"]]}
+                              "place_ids": [turn.cards[ref].get("provider_id") for ref in day["place_refs"]],
+                              "spare_place_ids": [turn.cards[ref].get("provider_id") for ref in day.get("spare_refs") or []
+                                                  if ref in turn.cards]}
                              for day in plan["days"]]},
         "generated_by": model_name, "changes": [], "warnings": [],
         "usage": usage.model_dump() | {"estimated_usd": assistant._estimate_cost(usage.input_tokens, usage.output_tokens)},

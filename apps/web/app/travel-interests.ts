@@ -7,6 +7,7 @@ export const travelThemes = {
   Relaxation: "spa",
   Entertainment: "theatre",
   "Scenic views": "viewpoint",
+  "Day trips": "waterfall",
 } as const;
 
 export type TravelTheme = keyof typeof travelThemes;

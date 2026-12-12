@@ -34,3 +34,31 @@ def test_two_ranges_or_a_range_and_another_date_ask_instead_of_guessing():
 ])
 def test_group_words_without_numbers(text, travelers):
     assert read(text).travelers == travelers
+
+
+def test_shopping_and_nightlife_are_kept_as_interests_and_themes():
+    brief = trip_prompt.interpret(trip_prompt.PromptRequest(
+        prompt="5 days in Tokyo from December 1 2027, I love sightseeing, food, shopping and nightlife."))
+    assert "Shopping" in brief.interests and "Food" in brief.interests
+    assert brief.themes == ["Nightlife"]
+
+
+def test_cities_listed_after_a_colon_are_read_in_order():
+    brief = read("5 days from September 10 2028: Rome then Florence by train, balanced pace, I love history, art and food.")
+    assert [city.name for city in brief.destinations] == ["Rome", "Florence"]
+
+
+def test_a_colon_after_the_words_in_does_not_change_headed_prompts():
+    brief = read("5 days in Tokyo from December 1 2027: I love food.")
+    assert [city.name for city in brief.destinations] == ["Tokyo"]
+
+
+def test_castles_and_old_towns_are_read_as_interests():
+    brief = read("3 days in Prague, I love castles, old towns and local food.")
+    assert {"Culture", "Sightseeing", "Food"} <= set(brief.interests)
+
+
+def test_a_month_and_a_colon_end_the_destination_name():
+    prompt = "4 days in Reykjavik in March, relaxed pace: see the waterfalls and glaciers, soak in hot springs."
+    names = [city.name for city in trip_prompt.read_destinations(prompt, trip_prompt._plain(prompt))[0]]
+    assert names == ["Reykjavik"]

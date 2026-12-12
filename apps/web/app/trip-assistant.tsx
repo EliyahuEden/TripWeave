@@ -521,7 +521,7 @@ function planRequests(trip: Trip, days: number) {
     p?.budget && `Budget: ${p.budget}.`,
     p?.instructions,
   ].filter(Boolean).join(" ");
-  const stay = `Include lunch and dinner each day${p?.accommodation ? ` and suggest a ${p.accommodation.toLowerCase()} to stay in` : " and suggest where to stay"}.`;
+  const stay = `Include lunch and dinner each day${p?.accommodation ? ` and add a ${p.accommodation.toLowerCase()} to stay in as the last stop of the day` : " and add a hotel to stay in as the last stop of the day"}.`;
   const range = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => first + index);
   if (days <= CHUNK_DAYS) return [{ numbers: range(1, days),
     text: `Plan every day of my ${days}-day trip to ${trip.destinations.join(" and ")} with plenty to do each day. ${wishes} ${stay}`.slice(0, 1900) }];

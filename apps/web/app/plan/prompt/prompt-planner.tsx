@@ -33,6 +33,7 @@ type Brief = {
   pace: StarterBrief["pace"] | null;
   travelers: number | null;
   interests: StarterBrief["interests"];
+  themes?: string[];
   must_visit: string[];
   protect_arrival: boolean;
   questions: string[];
@@ -396,6 +397,9 @@ export function PromptPlanner({ structured = false, initialDestination }: {
       }
       const resolved = await Promise.all(routeStops(interpreted.destinations ?? []).map(resolvePromptStop));
       setBrief({ ...interpreted, pace: interpreted.pace ?? preferredPace.current ?? "balanced" });
+      // Nightlife, scenic views and the like are themes on the trip form, not place categories.
+      const themes = (interpreted.themes ?? []).filter((theme): theme is TravelTheme => theme in travelThemes);
+      if (themes.length) setPreferences(current => ({ ...current, themes: [...new Set([...(current.themes ?? []), ...themes])] }));
       setRoute(resolved);
       setPlaces([]);
       setUndated(!interpreted.start_date && !interpreted.end_date);

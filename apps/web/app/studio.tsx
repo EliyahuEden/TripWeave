@@ -644,7 +644,7 @@ export default function Studio() {
         <label>Preferred daily activity minutes<input name="preferred" type="number" min="1" max="1440" defaultValue={trip.preferred_daily_minutes ?? ""} /></label>
         <button className="button primary form-submit" disabled={busy}>Save daily limits</button>
       </form>}
-      {modal === "activity" && <ActivityForm activity={editing} catalog={catalog} presetPlace={presetPlace} busy={busy}
+      {modal === "activity" && <ActivityForm activity={editing} catalog={cityCatalog} presetPlace={presetPlace} busy={busy}
         onAdd={(value: NewActivity) => updateActivity("POST", "", { ...value, day }, "Activity added", saved => {
           if (!presetPlace) return;
           const added = saved.activities.filter(item => item.day === day).at(-1);
@@ -676,14 +676,27 @@ export default function Studio() {
   })} disabled={busy} title={"Sign out " + identity.email}><LogOut size={17} aria-hidden="true" /></button> :
     <button className="tp-icon-button" type="button" aria-label={identity ? "Save account" : "Sign in"} title={identity ? "Save account" : "Sign in"}
       onClick={() => open(identity ? "sign-up" : "sign-in")} disabled={busy}><UserRound size={17} aria-hidden="true" /></button>;
+  // On a phone the header icons only have tooltips, so the same actions are listed here with words.
+  const menuAction = (key: Modal, label: string, Icon: typeof Ticket) => <button key={key} type="button" disabled={busy} onClick={event => {
+    (event.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open");
+    open(key);
+  }}><Icon size={16} aria-hidden="true" /><span>{label}</span></button>;
   const menu = <StudioMenu tripId={preview ? undefined : trip?.id} canManage={trip?.role !== "viewer"}>
+    {trip && !preview && <nav className="tp-menu-actions" aria-label="Trip actions">
+      <p>Trip actions</p>
+      {menuAction("journey", "Commitments", Ticket)}
+      {editable && menuAction("import", "Import visits", ListPlus)}
+      {editable && menuAction("trip", "Trip details", Pencil)}
+      {editable && menuAction("history", "Trip history", History)}
+      {editable && trip.role === "owner" && menuAction("access", "People & sharing", Share2)}
+    </nav>}
     <nav aria-label="Switch trip">
       <p>Open a trip</p>
       {trips.map(entry => <button key={entry.id} type="button" onClick={event => {
         (event.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open");
         switchTrip(entry.id);
       }} disabled={busy} aria-current={trip?.id === entry.id || undefined}>
-        <MapPin size={16} aria-hidden="true" /><span>{entry.name}{entry.archived ? " · Archived" : ""}</span>{trip?.id === entry.id && <Check size={15} aria-hidden="true" />}
+        <MapPin size={16} aria-hidden="true" /><span>{entry.name}{entry.start_date ? <small> · {dateRange(entry)}</small> : null}{entry.archived ? " · Archived" : ""}</span>{trip?.id === entry.id && <Check size={15} aria-hidden="true" />}
       </button>)}
       <button type="button" onClick={() => switchTrip("sample")} disabled={busy}><MapPin size={16} aria-hidden="true" /><span>Chengdu sample itinerary</span>{trip?.id === "sample" && <Check size={15} aria-hidden="true" />}</button>
       <button type="button" onClick={() => switchTrip("sample-lisbon")} disabled={busy}><MapPin size={16} aria-hidden="true" /><span>Lisbon sample itinerary</span>{trip?.id === "sample-lisbon" && <Check size={15} aria-hidden="true" />}</button>
