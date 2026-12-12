@@ -6,6 +6,7 @@ import { JourneyHeader } from "./public-shell";
 import { destinationPresets } from "./destination-presets";
 import { localDestinationPhoto } from "./destination-photos";
 import { DestinationPhotoCredit } from "./destination-picture";
+import { LandingHero } from "./landing-hero";
 import { LandingMotion } from "./landing-motion";
 import "./landing.css";
 
@@ -14,8 +15,7 @@ function city(slug: string) {
   return { ...preset, photo: localDestinationPhoto(`${preset.name}, ${preset.country}`) };
 }
 
-// Real places with their own credited photographs. Captions use the country: the preset landmark names are not always what the photo shows.
-const field = ["lisbon", "rome", "tokyo", "rio", "new-york"].map(city);
+// Real places with their own credited photographs.
 const strip = ["lisbon", "rome", "paris", "tokyo", "new-york", "bucharest", "rio", "sydney"].map(city);
 const chengdu = city("chengdu");
 
@@ -36,38 +36,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
     <a className="skip-link" href="#journey">Skip to main content</a>
     <JourneyHeader />
     <main id="journey">
-      <section className="landing-hero" aria-labelledby="journey-title">
-        <div className="hero-field">
-          {field.map((item, index) => <figure className={`field-card field-card-${index + 1}`} key={item.slug} data-depth={[26, 40, 18, 34, 22][index]}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={item.photo?.src} alt={`${item.name}, ${item.country}`} width={850} height={500} loading={index < 3 ? "eager" : "lazy"} fetchPriority={index === 0 ? "high" : "auto"} />
-            <figcaption><strong>{item.name}</strong><span>{item.country}</span></figcaption>
-            <DestinationPhotoCredit photo={item.photo} />
-          </figure>)}
-        </div>
-        <svg className="hero-string" aria-hidden="true" focusable="false">
-          <path className="hero-string-glow" /><path className="hero-string-core" />
-        </svg>
-        <div className="landing-hero-inner shell">
-          <div className="landing-copy">
-            <h1 id="journey-title"><span className="hero-line">The world is</span> <span className="hero-line landing-accent-line">yours to explore.</span></h1>
-            <div className="landing-foot">
-              <p className="hero-sub">Start with a place you want to go. Turn it into a trip with AI, a map, and an itinerary you can make your own.</p>
-              <div className="landing-actions hero-actions">
-                <Link className="button primary" href="/plan">Start planning <ArrowUpRight size={18} aria-hidden="true" /></Link>
-                <Link className="landing-demo-link" href="/explore">Explore trips <Compass size={16} aria-hidden="true" /></Link>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+      <LandingHero />
 
       <section className="day-scene" aria-labelledby="day-title">
         <div className="day-pin">
           <div className="day-sky" aria-hidden="true"><span className="day-stars" /><span className="day-sun" /></div>
           <div className="day-head shell">
             <h2 id="day-title">Watch a day come together.</h2>
-            <p>A sample day in {chengdu.name}, from the app&rsquo;s own example. Pick a place and TripWeave builds one like it for you.</p>
+            <p>A sample day in {chengdu.name}. Pick a place and TripWeave builds one like it for you.</p>
           </div>
           <svg className="day-route" aria-hidden="true" focusable="false"><path /></svg>
           <div className="day-stops" role="group" aria-label={`Sample day in ${chengdu.name}`}>
@@ -104,14 +80,15 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
       </section>
 
       <section className="weave-final" aria-labelledby="final-title">
-        <div className="city-marquee" aria-hidden="true"><div className="marquee-track">
-          {[0, 1].map(copy => <span className="marquee-run" key={copy}>{strip.map(item => <span key={item.slug}>{item.name}</span>)}</span>)}
-        </div></div>
+        <div className="final-horizon" aria-hidden="true">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/globe/horizon.webp" alt="" width={2000} height={760} loading="lazy" />
+        </div>
         <div className="shell">
           <h2 id="final-title">Your next trip starts with one place.</h2>
           <div className="landing-actions">
             <Link className="button primary" href="/plan">Start with a place <ArrowUpRight size={18} aria-hidden="true" /></Link>
-            <Link className="landing-demo-link" href="/explore">See ready-made trips <Compass size={16} aria-hidden="true" /></Link>
+            <Link className="landing-demo-link" href="/explore">Explore trips <Compass size={16} aria-hidden="true" /></Link>
           </div>
         </div>
       </section>

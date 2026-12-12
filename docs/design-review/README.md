@@ -4,7 +4,7 @@ Browser captures from the working application, using an isolated guest account a
 
 | Reference | Desktop capture |
 | --- | --- |
-| 01 | [Landing page](01-landing.webp) |
+| 01 | [Landing page](cinematic-v2/01-hero-1440.webp) ([all pictures and recordings](cinematic-v2/)) |
 | 02 | [Authentication](02-sign-in.webp) |
 | 03 | [My Trips](03-library.webp) |
 | 04 | [Create new trip](04-create.webp) |

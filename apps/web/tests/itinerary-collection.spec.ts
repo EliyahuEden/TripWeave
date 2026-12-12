@@ -8,17 +8,23 @@ test("shows the day scene and the city strip with every photograph credited and 
   await expect(page.getByRole("heading", { name: "Where to first?" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Sample day in Chengdu" }).getByText("Chengdu Panda Base")).toBeVisible();
   // A photograph never appears without its credit, and a credit is never hidden.
-  expect(await page.locator(".field-card, .day-photo").evaluateAll(nodes => nodes.every(node => node.querySelector(".destination-photo-credit a")))).toBe(true);
+  await page.getByRole("group", { name: "Choose a destination" }).getByRole("button", { name: "Tokyo" }).click();
+  await expect(page.getByRole("region", { name: "Chosen destination" }).locator(".destination-photo-credit a").first()).toBeVisible();
+  const photos = page.locator(".place-card figure, .day-photo");
+  await expect(photos).toHaveCount(2);
+  expect(await photos.evaluateAll(nodes => nodes.every(node => node.querySelector(".destination-photo-credit a")))).toBe(true);
+  await expect(page.locator(".globe-credit a")).toBeVisible();
   await expect(page.locator(".city-credits .destination-photo-credit a").first()).toBeVisible();
   expect(await page.locator(".city-credits .destination-photo-credit").count()).toBe(8);
   await expect(page.getByRole("link", { name: /\bPlan [A-Z]/ })).toHaveCount(8);
-  await expect(page.locator(".globe-stage, canvas")).toHaveCount(0);
+  // The globe is a picture to a screen reader; the row of names is the way in.
+  await expect(page.locator("canvas:not([aria-hidden='true'])")).toHaveCount(0);
 });
 
 test("leaves everything visible and still when reduced motion is on", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  const state = await page.evaluate(() => [...document.querySelectorAll(".hero-line, .hero-sub, .field-card, .day-stop, .city-item")]
+  const state = await page.evaluate(() => [...document.querySelectorAll(".hero-line, .hero-sub, .hero-actions, .globe-frame, .day-stop, .city-item")]
     .map(node => ({ opacity: getComputedStyle(node).opacity, moved: (node as HTMLElement).style.transform !== "" })));
   expect(state.length).toBeGreaterThan(14);
   expect(state.every(item => item.opacity === "1" && !item.moved)).toBe(true);

@@ -135,7 +135,7 @@ The 18 reference screens map to the existing workflows below. The [browser galle
 
 | Screen | Entry | Interaction |
 | --- | --- | --- |
-| 01 Landing | `/` | Explore the globe or city selector, start a prefilled trip, or open the Lisbon sample. |
+| 01 Landing | `/` | Choose a city on the globe or from the row of names, fly into a prefilled trip, or start an empty one. |
 | 02 Authentication | `/sign-in` | Sign in, reveal the password or enter account recovery. |
 | 03 My Trips | `/trips` | Filter, sort and switch between grid and list beside a map of saved destinations. |
 | 04 Create | `/plan` | Add destinations under Heading to, set exact or flexible dates in Date/Duration, and choose companions, style, pace, stay and rhythm in Preferences. Recent trips sit below the form. The form also links to prompt entry, import and samples. |
@@ -158,7 +158,7 @@ From 1180 CSS pixels, the assistant, editor and map start at approximately 26%, 
 
 Shared semantic colors, compact spacing, panel radii, shadows, and short transitions live in the atlas and travel experience stylesheets; the studio and start pages take their tokens from the planner stylesheet, loaded last. Day colors mark day pills, overview rows and map pins. Small grey text keeps at least 4.5:1 contrast on every panel background. DM Sans is served locally. The [photograph registry](apps/web/app/place-photography.ts) records authors, source pages, and licenses for sample images. Activity categories provide a fallback for places with no attributed photograph. Transitions communicate selection and respect reduced motion.
 
-The public globe uses a locally optimized [NASA Blue Marble mosaic](https://svs.gsfc.nasa.gov/2915), 3D landmarks mounted at their geographic coordinates, and three 3D passenger jets that bank around the Earth with glowing trails. The landmarks rotate with the Earth and cast shadows on its surface. The loading poster shows the same scene. The globe loads only on the landing page. Explore and planning use the separate interactive street map and existing coordinate fallback.
+The public globe uses a locally optimized [NASA Blue Marble mosaic](https://svs.gsfc.nasa.gov/2915), 19 original landmarks drawn in code and standing at their geographic coordinates, and small airliners on great-circle paths. The still poster is rendered from the same scene and stays when WebGL is missing. The globe loads only on the landing page, after it has painted. Explore and planning use the separate interactive street map and existing coordinate fallback. See [the landing page record](docs/CINEMATIC_LANDING_V2.md).
 
 ## Components
 

@@ -1,90 +1,143 @@
-/* The home page: a dark hero, then one trip woven through photographs as you scroll. GSAP (landing-motion.tsx) only adds motion;
-   every section is complete and readable without it. */
+/* The home page: an Earth you can turn, a day in Chengdu, the places, and the way into the planner. GSAP (landing-motion.tsx)
+   and WebGL (globe/) only add to it; every section is complete and readable without them. */
 .travel-landing {
   --lp-bg: #07162f; --lp-surface: #0c2346; --lp-surface-2: #0f2c55; --lp-line: #234466; --lp-line-soft: #1a3556;
   --lp-ink: #f5fbff; --lp-soft: #c8dbf3; --lp-muted: #9cb6d6; --lp-aqua: #8ee5f1; --lp-aqua-strong: #2fbdb8;
   --lp-outline: #5f8bb8; --lp-mint: #b7efff; --lp-mint-ink: #102843; --lp-blue: #1862a1; --lp-blue-deep: #0e315f;
   --lp-photo-shadow: 0 24px 60px #02091a99, 0 4px 14px #02091a66;
-  --t-hero: clamp(3rem, 6.2vw, 7.15rem); --t-lead: 1.125rem; --t-body: .9375rem; --t-small: .8125rem;
+  --lp-gutter: clamp(16px, 4vw, 64px); --lp-header: 76px; --t-lead: 1.125rem; --t-body: .9375rem; --t-small: .8125rem;
   --ease-out: cubic-bezier(.16, 1, .3, 1);
   min-height: 100svh; display: flex; flex-direction: column; background: var(--lp-bg); color: var(--lp-ink);
   overflow-x: clip;
+  /* Where one scene ends the next begins in the same colour: the hero runs into the sky of the day, and its night into the page. */
+  --sky-join: #34285f;
 }
+@media (min-width: 901px) and (prefers-reduced-motion: no-preference) { .travel-landing { --sky-join: #24477a; } }
 .travel-landing > main { flex: 1; display: flex; flex-direction: column; }
-.travel-landing .journey-header { background: var(--lp-bg); border-color: var(--lp-line); color: var(--lp-ink); }
+.travel-landing .shell { width: min(1480px, calc(100% - 2 * var(--lp-gutter))); }
+/* The header lies over the sky of the first screen instead of cutting it off. */
+.travel-landing { position: relative; }
+.travel-landing .journey-header { position: absolute; inset: 0 0 auto; z-index: 5; background: none; border: 0; color: var(--lp-ink); }
+.travel-landing .journey-header .topbar { min-height: var(--lp-header); }
 .travel-landing .journey-header .brand { color: var(--lp-ink); font: 760 var(--t-lead)/1 var(--title); letter-spacing: -.05em; }
 .travel-landing .journey-header .brand span { background: var(--lp-blue-deep); color: var(--lp-aqua); }
+.travel-landing .journey-nav a { text-decoration: none; }
 .travel-landing .journey-nav .quiet { color: var(--lp-soft); }
 .travel-landing .journey-nav .quiet:hover { color: var(--lp-ink); background: var(--lp-line-soft); }
 .travel-landing .journey-nav :is(.secondary, .primary) { background: transparent; color: var(--lp-soft); border-color: transparent; }
 .travel-landing .journey-nav :is(.secondary, .primary):hover { color: var(--lp-ink); background: var(--lp-line-soft); }
 .travel-landing :is(a, button):focus-visible { outline: 3px solid var(--lp-aqua); outline-offset: 3px; }
 
-/* ---------------------------------------------------------------- hero */
+/* ---------------------------------------------------------------- hero: the Earth, and the words beside it */
 .landing-hero {
-  position: relative; isolation: isolate; overflow: clip; min-height: calc(100svh - 72px); display: grid; align-items: center;
-  background: radial-gradient(ellipse at 82% 38%, #0f6f8a66, transparent 55%),
-    radial-gradient(ellipse at 66% 55%, var(--lp-blue) 0, var(--lp-blue-deep) 40%, var(--lp-bg) 80%);
-  color: var(--lp-ink);
+  position: relative; isolation: isolate; overflow: clip; min-height: max(100svh, 620px); display: grid; align-items: center; color: var(--lp-ink);
+  background: linear-gradient(to bottom, transparent 80%, var(--sky-join)), radial-gradient(circle at 70% 46%, #14508f 0, #0d3264 26%, #0a2248 48%, transparent 72%), var(--lp-bg);
 }
-.landing-hero-inner { position: relative; z-index: 3; padding-block: 40px 56px; pointer-events: none; }
+/* This square is the globe: the still picture fills it, and the 3D scene reads its place and size from it. */
+.globe-frame {
+  position: absolute; z-index: 0; top: 49%; right: calc(var(--lp-gutter) + 1.5vw); width: min(54vw, 78svh, 860px); aspect-ratio: 1; translate: 0 -50%;
+}
+/* The picture was drawn with room around the disc for the landmarks and the glow. */
+.globe-poster { position: absolute; inset: -25%; width: 150%; height: 150%; max-width: none; transition: opacity 700ms var(--ease-out); }
+.landing-hero[data-globe="ready"] .globe-poster { opacity: 0; }
+.globe-stage { position: absolute; inset: 0; z-index: 1; }
+/* Vertical swipes scroll the page; only sideways ones turn the Earth. */
+.globe-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: pan-y; opacity: 0; transition: opacity 500ms var(--ease-out); }
+.landing-hero[data-globe="ready"] .globe-canvas { opacity: 1; }
+.globe-label { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; opacity: 0; }
+.globe-label b {
+  position: absolute; bottom: 10px; left: 0; translate: -50% 0; white-space: nowrap; font: 650 .9375rem/1 var(--title); color: var(--lp-ink);
+  text-shadow: 0 0 2px #02091a, 0 1px 10px #02091a, 0 0 22px #02091a;
+}
+
+.landing-hero-inner { position: relative; z-index: 3; padding-block: calc(var(--lp-header) + 12px) 84px; pointer-events: none; }
 .landing-hero-inner :is(a, button) { pointer-events: auto; }
-.landing-copy { display: grid; gap: clamp(28px, 5vh, 52px); max-width: min(100%, 62rem); }
+.landing-copy { display: grid; gap: clamp(24px, 4.4vh, 44px); max-width: min(100%, 40rem); }
 .landing-copy h1 {
-  margin: 0; font: 520 clamp(3.2rem, 8.4vw, 9.5rem)/.93 var(--title); letter-spacing: -.055em; text-wrap: balance;
-  overflow-wrap: break-word; min-width: 0;
+  margin: 0; font: 520 clamp(3.2rem, min(7.4vw, 13.4svh), 8rem)/.94 var(--title); letter-spacing: -.055em; overflow-wrap: break-word; min-width: 0;
 }
 /* Each line clips its letters, so they rise out of it; the padding keeps descenders. */
-.landing-copy h1 .hero-line { display: block; overflow: clip; padding-block-end: .12em; margin-block-end: -.12em; }
+.landing-copy h1 .hero-line { display: block; overflow: clip; padding-block-end: .14em; margin-block-end: -.14em; }
 .hero-word { display: inline-block; white-space: nowrap; }
 .hero-char { display: inline-block; will-change: transform; }
-/* The second line carries the accent as a whole, not one coloured word. */
+/* The last line carries the accent as a whole, not one coloured word. */
 .landing-copy h1 .landing-accent-line { color: var(--lp-aqua); }
-.landing-copy p { margin: 0; max-width: 33ch; color: var(--lp-soft); font-size: var(--t-lead); line-height: 1.53; }
-.landing-foot { display: grid; gap: 22px; }
+.landing-copy p { margin: 0; color: var(--lp-soft); font-size: clamp(1.125rem, 1.5vw, 1.375rem); line-height: 1.4; }
+.landing-foot { display: grid; gap: 24px; }
 .landing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; }
-.travel-landing .landing-actions .button.primary {
-  min-height: 54px; padding-inline: 28px; border-radius: 999px; background: var(--lp-mint); border-color: var(--lp-mint); color: var(--lp-mint-ink); font-weight: 700;
+.travel-landing :is(.landing-actions, .place-card) .button.primary {
+  min-height: 54px; padding-inline: 28px; border-radius: 999px; background: var(--lp-mint); border-color: var(--lp-mint); color: var(--lp-mint-ink); font-weight: 700; font-size: 1rem;
   transition: background-color 180ms var(--ease-out);
 }
-.travel-landing .landing-actions .button.primary:hover { background: #e3f9ff; }
+.travel-landing :is(.landing-actions, .place-card) .button.primary:hover { background: #e3f9ff; }
 .landing-demo-link {
-  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--lp-soft); font-weight: 600; text-decoration: none;
-  border-bottom: 1px solid var(--lp-line);
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0; background: none; border: 0; border-bottom: 1px solid var(--lp-outline);
+  color: var(--lp-ink); font: 600 1rem/1.2 var(--title); text-decoration: none; cursor: pointer; transition: border-color 180ms var(--ease-out);
 }
-.landing-demo-link:hover { color: var(--lp-ink); border-color: var(--lp-aqua); }
+.landing-demo-link:hover { border-color: var(--lp-aqua); }
 
-/* A field of photographs behind the headline; a glowing thread follows the pointer and weaves over them. */
-.hero-field { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
-.field-card {
-  position: absolute; margin: 0; overflow: hidden; border-radius: 16px; background: var(--lp-surface); border: 1px solid var(--lp-line);
-  box-shadow: var(--lp-photo-shadow); pointer-events: auto; transition: filter 300ms var(--ease-out);
+/* The buttons and the chosen place share one spot, so nothing around them moves when one takes over from the other. */
+.hero-choice { display: grid; align-items: start; }
+.hero-choice > * { grid-area: 1 / 1; transition: opacity 260ms var(--ease-out), transform 420ms var(--ease-out); }
+.landing-foot[data-away] { opacity: 0 !important; transform: translateY(-10px); transition-duration: 140ms; }
+.landing-foot[data-away] :is(a, button), .place-card:not([data-open]) { pointer-events: none; }
+.place-card { position: relative; justify-self: start; display: grid; grid-template-columns: minmax(0, 13.5rem) auto; gap: 22px; justify-content: start; align-items: center; min-height: 148px; }
+.place-card:not([data-open]) { opacity: 0; transform: translateY(16px); }
+.place-card figure { margin: 0; overflow: hidden; border-radius: 16px; background: var(--lp-surface); animation: place-in 520ms var(--ease-out); }
+.place-card img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; }
+.place-card .destination-photo-credit { display: block; padding: 4px 10px; background: var(--lp-surface); color: var(--lp-soft); font-size: .6875rem; line-height: 1.45; pointer-events: auto; }
+.place-card .destination-photo-credit a { color: inherit; }
+.place-text { display: grid; justify-items: start; gap: 2px; padding-inline-end: 44px; }
+.place-text strong { font: 620 clamp(1.6rem, 2.4vw, 2.2rem)/1.05 var(--title); letter-spacing: -.03em; }
+.place-text span { color: var(--lp-soft); }
+.place-text .button.primary { margin-top: 16px; }
+.place-close {
+  position: absolute; inset: 0 0 auto auto; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; color: var(--lp-soft); cursor: pointer;
 }
-/* height: auto, or the height attribute of the img wins over the aspect ratio. */
-.field-card img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; }
-.field-card figcaption { position: absolute; inset-inline: 0; bottom: 22px; display: grid; gap: 1px; padding: 26px 12px 6px; background: linear-gradient(to top, #02091acc, transparent); }
-.field-card figcaption strong { font: 650 1rem/1.2 var(--title); }
-.field-card figcaption span { font-size: var(--t-small); color: var(--lp-soft); }
-.field-card .destination-photo-credit {
-  position: absolute; inset-inline: 0; bottom: 0; display: block; padding: 3px 10px; background: #02091acc; color: var(--lp-soft); font-size: .6875rem; line-height: 1.5; overflow-wrap: anywhere;
+.place-close:hover { color: var(--lp-ink); background: var(--lp-line-soft); }
+@keyframes place-in { from { clip-path: inset(0 100% 0 0 round 16px); } to { clip-path: inset(0 round 16px); } }
+
+/* Every place, by name: the way to choose one without a mouse. */
+.globe-cities {
+  position: absolute; inset-inline: 0; bottom: 26px; z-index: 3; display: flex; gap: 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+  mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent); padding: 4px 72px 4px 0; margin-inline: auto;
 }
-.field-card .destination-photo-credit a { color: inherit; }
-.field-card:hover { filter: brightness(1.12); }
-.field-card-1 { right: 4%; top: 9%; width: 24%; rotate: 5deg; }
-.field-card-2 { right: 27%; top: 44%; width: 21%; rotate: -6deg; }
-.field-card-3 { right: 3%; bottom: 7%; width: 20%; rotate: 4deg; }
-.field-card-4 { right: 36%; top: 7%; width: 14%; rotate: -4deg; }
-.field-card-5 { right: 52%; bottom: 3%; width: 15%; rotate: 7deg; }
-.hero-string { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-.hero-string path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.hero-string-core { stroke: var(--lp-aqua); stroke-width: 3; }
-.hero-string-glow { stroke: var(--lp-aqua-strong); stroke-width: 12; opacity: .35; filter: blur(7px); }
+.globe-cities::-webkit-scrollbar { display: none; }
+.globe-cities button {
+  position: relative; flex: none; min-height: 44px; padding: 0 12px; border: 0; background: none; color: var(--lp-soft); font: 560 .9375rem/1 var(--title); white-space: nowrap; cursor: pointer; transition: color 140ms;
+}
+.globe-cities button:first-child { margin-inline-start: -12px; }
+.globe-cities button::after { content: ""; position: absolute; inset: auto 12px 7px; height: 2px; border-radius: 2px; background: var(--lp-aqua); transform: scaleX(0); transform-origin: left; transition: transform 260ms var(--ease-out); }
+.globe-cities button:hover { color: var(--lp-ink); }
+.globe-cities button[aria-pressed="true"] { color: var(--lp-ink); }
+.globe-cities button[aria-pressed="true"]::after { transform: none; }
+.globe-cities button:focus-visible { outline-offset: -3px; }
+.globe-credit { position: absolute; right: var(--lp-gutter); bottom: 6px; z-index: 3; margin: 0; color: var(--lp-muted); font-size: .6875rem; line-height: 1.5; }
+.globe-credit a { color: inherit; }
+
+/* In flight the scene takes the whole window, header included. */
+.landing-hero[data-flying] { z-index: 20; }
+.landing-hero[data-flying] .globe-stage { position: fixed; z-index: 30; }
+.landing-hero::before { content: ""; position: fixed; inset: 0; z-index: 25; background: radial-gradient(circle at 60% 50%, #0d3264, var(--lp-bg) 75%); opacity: 0; pointer-events: none; transition: opacity 450ms var(--ease-out); }
+.landing-hero[data-flying]::before { opacity: 1; }
+.landing-hero[data-flying] :is(.landing-hero-inner, .globe-cities, .globe-credit) { opacity: 0; transition: opacity 260ms var(--ease-out); }
+.flight-bar { position: fixed; inset: auto 0 max(28px, env(safe-area-inset-bottom)); z-index: 90; display: flex; justify-content: center; align-items: center; gap: 18px; color: var(--lp-ink); }
+.flight-bar p { margin: 0; font: 560 .9375rem/1.2 var(--title); text-shadow: 0 1px 12px #02091a; }
+.flight-bar button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 999px; background: #f5fbff; color: var(--lp-mint-ink); font: 700 .9375rem/1 var(--title); cursor: pointer; }
+.flight-curtain { position: fixed; inset: 0; z-index: 80; overflow: hidden; background: #07162f; opacity: 0; pointer-events: none; }
+.flight-curtain img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: brightness(.82); }
+.flight-curtain strong { position: absolute; inset: auto 0 22%; text-align: center; color: #fff; font: 560 clamp(3.4rem, 11vw, 10rem)/1 var(--title); letter-spacing: -.05em; text-shadow: 0 8px 60px #02091acc; }
+.flight-curtain small { position: absolute; right: 16px; bottom: 8px; color: #f5fbff; font-size: .6875rem; text-shadow: 0 0 6px #02091a, 0 0 2px #02091a; }
 
 /* ---------------------------------------------------------------- one day, from first coffee to last light */
 .day-scene { position: relative; background: var(--lp-bg); }
 /* Without the pinned scene (phones, reduced motion, no scripts) this is a calm dusk panel with the day listed in order. */
 .day-pin { position: relative; isolation: isolate; overflow: clip; display: grid; gap: 28px; padding-block: clamp(64px, 10vh, 120px); }
-.day-sky { position: absolute; inset: 0; z-index: -1; background: linear-gradient(to bottom, var(--sky-top, #34285f), var(--sky-bottom, #c46a58)); }
+.day-sky { position: absolute; inset: 0; z-index: -1; background: linear-gradient(to bottom, #34285f, #8f4c60 48%, #07162f); }
+.day-live .day-sky { background: linear-gradient(to bottom, var(--sky-top), var(--sky-bottom)); }
+/* Blue to orange through rose, as a real dawn does, and not through grey. */
+@supports (background: linear-gradient(in oklch, red, blue)) { .day-live .day-sky { background: linear-gradient(to bottom in oklch, var(--sky-top), var(--sky-bottom)); } }
+.day-live + .weave-cities { background: linear-gradient(to bottom, #1d2f63, var(--lp-bg) 260px); }
 .day-sun, .day-stars, .day-clock, .day-route, .day-photo { display: none; }
 .day-head { display: grid; gap: 12px; position: relative; z-index: 3; }
 .day-head h2 { margin: 0; font: 520 clamp(2.2rem, 5.2vw, 4.6rem)/1 var(--title); letter-spacing: -.04em; max-width: 14ch; text-wrap: balance; }
@@ -152,32 +205,32 @@
 .city-credits a { color: inherit; }
 .city-credits strong { color: var(--lp-soft); font-weight: 650; }
 
-/* ---------------------------------------------------------------- final */
-.weave-final { padding-block: clamp(56px, 9vh, 110px) clamp(72px, 12vh, 140px); border-top: 1px solid var(--lp-line-soft); overflow: clip; text-align: center; }
-.city-marquee { margin-bottom: clamp(32px, 6vh, 64px); white-space: nowrap; user-select: none; }
-.marquee-track { display: inline-flex; will-change: transform; }
-.marquee-run { display: inline-flex; flex: none; }
-.marquee-run span { padding-inline: .45em; font: 520 clamp(3rem, 9vw, 8rem)/1 var(--title); letter-spacing: -.04em; color: transparent; -webkit-text-stroke: 1.5px var(--lp-outline); }
-.marquee-run span:nth-child(3n) { -webkit-text-stroke-color: var(--lp-aqua-strong); }
-.weave-final .shell { display: grid; justify-items: center; gap: 32px; }
-.weave-final h2 { margin: 0; max-width: 14ch; font: 520 clamp(2.2rem, 5.4vw, 4.6rem)/1 var(--title); letter-spacing: -.04em; text-wrap: balance; }
+/* ---------------------------------------------------------------- final: the same Earth, seen from close by */
+.weave-final { display: grid; overflow: clip; text-align: center; }
+.final-horizon { position: relative; grid-area: 1 / 1; align-self: end; left: 50%; width: max(100%, 1100px); translate: -50% 0; mask-image: linear-gradient(to bottom, #000 62%, transparent 98%); }
+.final-horizon img { display: block; width: 100%; height: auto; }
+.weave-final .shell { grid-area: 1 / 1; position: relative; z-index: 1; display: grid; justify-items: center; align-content: start; gap: 30px; padding-block: clamp(56px, 10vh, 120px) clamp(290px, 37vw, 660px); }
+.weave-final h2 { margin: 0; max-width: 14ch; font: 520 clamp(2.4rem, 5.8vw, 5.4rem)/1 var(--title); letter-spacing: -.045em; text-wrap: balance; }
 .weave-final .landing-actions { justify-content: center; }
 
 /* ---------------------------------------------------------------- tablets and phones */
-@media (max-width: 1000px) {
-  .landing-copy h1 { font-size: clamp(3rem, 12vw, 6.4rem); }
-  .field-card-4, .field-card-5 { display: none; }
-  .field-card-1 { right: 3%; top: 5%; width: 36%; }
-  .field-card-2 { right: 30%; top: auto; bottom: 18%; width: 32%; }
-  .field-card-3 { right: 4%; bottom: 3%; width: 30%; }
+@media (min-width: 901px) and (max-width: 1200px) {
+  .globe-frame { width: min(50vw, 78svh); right: var(--lp-gutter); }
+  .landing-copy h1 { font-size: min(6.6vw, 13.4svh); }
+  .place-card { grid-template-columns: 10rem auto; gap: 16px; }
+  .travel-landing .place-card .button.primary { padding-inline: 20px; }
 }
 @media (max-width: 900px) {
-  .landing-hero { display: grid; align-content: start; min-height: 0; }
-  .landing-hero-inner { order: 1; padding-block: 28px 8px; }
-  .hero-field { order: 2; position: relative; inset: auto; height: min(88vw, 420px); margin-top: 8px; }
-  .field-card-1 { right: 4%; top: 2%; width: 46%; }
-  .field-card-2 { right: auto; left: 2%; top: 22%; bottom: auto; width: 42%; }
-  .field-card-3 { right: 8%; bottom: 0; width: 44%; }
+  /* One column: the Earth first, then the words, so the globe is still the first thing on a phone. */
+  .landing-hero { align-content: start; min-height: 0; background: linear-gradient(to bottom, transparent 80%, var(--sky-join)), radial-gradient(circle at 50% 30%, #14508f 0, #0d3264 30%, #0a2248 56%, transparent 80%), var(--lp-bg); }
+  .globe-frame { position: relative; top: auto; right: auto; translate: none; width: min(86vw, 46svh, 620px); margin: calc(var(--lp-header) + 14px) auto 42px; }
+  .landing-hero-inner { padding-block: 0; }
+  .landing-copy { gap: 16px; max-width: none; }
+  .landing-copy h1 { font-size: clamp(2.7rem, 12.2vw, 4.6rem); }
+  .landing-foot { gap: 16px; }
+  .landing-actions { gap: 12px 18px; }
+  .globe-cities { position: relative; inset: auto; margin-block: 14px 26px; }
+  .weave-final .shell { padding-bottom: 410px; }
   .day-stop { max-width: none; }
   .city-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); height: auto; gap: 12px; }
   .city-item { aspect-ratio: 4 / 5; }
@@ -185,22 +238,32 @@
   .city-meta { opacity: 1; transform: none; }
 }
 @media (max-width: 520px) {
-  .field-card figcaption { bottom: 34px; }
+  .travel-landing { --lp-header: 64px; }
+  .travel-landing .journey-header .topbar { flex-wrap: nowrap; gap: 4px; padding: 0; }
+  .travel-landing .journey-header .brand { font-size: 1rem; gap: 5px; }
+  .travel-landing .journey-nav { flex-wrap: nowrap; gap: 0; }
+  .travel-landing .journey-nav .button { padding-inline: 5px; font-size: .8125rem; }
+  .travel-landing .journey-nav .button:last-child { padding-inline-end: 0; }
+  .travel-landing .hero-actions .button.primary { padding-inline: 18px; }
+  .place-card { grid-template-columns: minmax(0, 8.4rem) minmax(0, 1fr); gap: 14px; }
+  .place-text { padding-inline-end: 0; }
+  .place-text strong { padding-inline-end: 40px; }
+  .travel-landing .place-card .button.primary { min-height: 48px; padding-inline: 18px; margin-top: 10px; }
   .city-link { padding: 12px; }
   .city-name { font-size: 1.05rem; }
 }
 
+@media (max-width: 400px) { .travel-landing .journey-header .brand { letter-spacing: -.06em; font-size: .9375rem; } }
+@media (max-width: 385px) { .travel-landing .journey-header .brand { font-size: 0; } }
+
 /* ---------------------------------------------------------------- motion */
 /* The script marks <html> before paint, so the intro starts from its first frame instead of flashing in and jumping back.
-   Photographs and the headline are painted at once (they are what the page is measured on); only small copy waits.
+   The Earth is painted at once (it is what the page is measured on); the words rise when the scripts are there.
    If the script bundle never arrives, the failsafe shows everything after three seconds. */
 @media (prefers-reduced-motion: no-preference) {
   html.lp-motion .landing-copy h1, html.lp-motion .hero-sub, html.lp-motion .hero-actions { opacity: 0; animation: lp-failsafe .01s 3s forwards; }
-  html.lp-motion .field-card { transform: translateY(70px); animation: lp-failsafe-card .01s 3s forwards; }
 }
 @keyframes lp-failsafe { to { opacity: 1; } }
-@keyframes lp-failsafe-card { to { transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .travel-landing .landing-actions .button.primary, .city-item img, .city-meta, .field-card { transition: none; }
-  .hero-string, .city-marquee { display: none; }
+  .travel-landing *, .travel-landing *::before, .travel-landing *::after { transition: none !important; animation: none !important; }
 }

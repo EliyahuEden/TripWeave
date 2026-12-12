@@ -21,7 +21,7 @@ Everything described below is committed. The last full runs passed: backend 384,
 4. **Needs a real phone:** the timed Google Maps link (task 6 below).
 5. **Lighthouse (mobile, production build, December 12):** home 81-88 performance / 95 accessibility, /plan 74 / 96,
    /plan/prompt 100 / 100, /explore 96-99 / 100; best practices and SEO 96-100. Added `app/icon.svg` (the missing
-   favicon was a console 404 on every page). Still open: home blocking time (about 390 ms, the globe's JavaScript),
+   favicon was a console 404 on every page). Still open (home blocking time is fixed, see item 7):
    /plan largest paint about 5.7 s (the My trips text waits for the trips request; 221 KiB unused JavaScript), globe
    pins too close together for the touch-target rule, and 401 console errors on /plan for a signed-out visitor.
    Fixed since: the destination map on /plan now waits a second before it loads its 1 MB library
@@ -45,24 +45,16 @@ Everything described below is committed. The last full runs passed: backend 384,
    scrollbar is never 48 px, so no overflow), the day strip's sticky rule (it did not stick in a browser check), about 60
    literal colours in `landing.css` and 300 in `planner.css` (the linter wants them as tokens; a refactor, not a bug).
    UI/UX Pro Max suggested an orange and kids-font system, which clashes with the blue/aqua DM Sans brand, so it was not used.
-7. **New home page (December 12, GSAP, second version).** The spinning globe, its three.js code and the Earth textures are
-   gone. The page is: (a) a hero where the headline is cut into letters that rise out of their lines (SplitText), five
-   credited city photographs lean away from the pointer, and a glowing thread follows the cursor and weaves over them
-   (it wanders by itself on touch screens); (b) a pinned scene, "Watch a day come together", where scrolling runs a clock
-   from 09:00 to 18:00 while the sky goes from dawn to noon to dusk to night, a sun crosses it and the app's own Chengdu
-   sample stops (09:00, 13:30, 17:00) arrive on a dotted route; (c) a strip of eight city photographs that opens under the
-   pointer or keyboard focus and links to `/plan?destination=...`, with the photo credits listed under it; (d) a marquee
-   of city names that speeds up with the scroll, and a closing call to action. Files: `app/page.tsx` (complete markup),
-   `app/landing-motion.tsx` (all GSAP: ScrollTrigger, SplitText, `@gsap/react`), `app/landing.css`. Rules it keeps: with
-   reduced motion, on phones and tablets (under 901 px) and without scripts the page is a calm static version (the day
-   scene becomes a dusk panel listing the three stops); elements fade with `opacity`, never `visibility`; the headline
-   and photographs paint at once, only the small copy starts hidden (3 s CSS failsafe); every photograph has its credit;
-   captions use the country, because preset landmark names do not always match the photo. Gotchas found while building:
-   an `img` with width and height attributes needs `height: auto` in CSS or the attribute beats `aspect-ratio`; SplitText
-   needs `words,chars` or a long headline stops wrapping; CSS custom properties do not tween from nothing, so the sky
-   colours are mixed in code. Lighthouse mobile: performance 88, accessibility 100 after the marquee outline got a lighter
-   colour, best practices and SEO 100. Tests: three home tests in `tests/itinerary-collection.spec.ts`. Ideas not built:
-   a real studio screenshot (needs care with Google content), a custom cursor, per-city story routes.
+7. **New home page (December 13, third version): the 3D globe is back, with a flight into the planner.** Read
+   [CINEMATIC_LANDING_V2.md](CINEMATIC_LANDING_V2.md) first: what was kept, how the scene works, measurements and limits. In
+   short: a Three.js Earth with 19 landmarks fills the hero; choosing a city turns to it, shows its photo, and "Plan
+   this trip" flies to `/plan?destination=...`; then the pinned Chengdu day, the city strip and a closing horizon. Files:
+   `app/landing-hero.tsx`, `app/globe/`, `app/flight-curtain.ts`, `app/landing-motion.tsx`, `app/landing.css`. Rules it keeps:
+   every section is complete without scripts, WebGL or motion; elements fade with `opacity`, never `visibility`; every
+   photograph has its credit; captions use the country, because preset landmark names do not always match the photo.
+   Gotchas: an `img` with width and height attributes needs `height: auto` in CSS or the attribute beats `aspect-ratio`;
+   SplitText needs `words,chars` or a long headline stops wrapping; CSS custom properties do not tween from nothing, so
+   the sky colours are mixed in code. Open: try it on a real mid-range phone.
 8. **Small:** empty trips left by failed attempts only get an "Empty trip" label (no cleanup); the first page load
    after a fresh API start can need a reload.
 
