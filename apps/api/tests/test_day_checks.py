@@ -764,3 +764,87 @@ def test_a_day_trip_must_end_before_the_drive_back_runs_into_the_night():
     assert day_checks.day_trip_last_end(110_000) == 19 * 60 + 30
     assert day_checks.day_trip_last_end(30_000) == 21 * 60  # a short drive: back by 21:30 still
     assert assistant.DINNER[0] == "17:00"  # a food hall at 17:25 is a dinner, so a second dinner after it is caught
+
+
+def test_one_castle_or_district_named_twice_is_one_visit():
+    def at(name, lat, lng=14.4):
+        return {"name": name, "latitude": lat, "longitude": lng}
+    assert day_checks.same_landmark(at("Prague Castle", 50.0910), at("St. Vitus Cathedral", 50.0909))
+    assert day_checks.same_landmark(at("Sistine Chapel", 41.9029, 12.4545), at("Vatican Museums", 41.9065, 12.4536))
+    assert day_checks.same_landmark(at("Chinatown", 40.7158, -73.997), at("Chinatown Heritage Walk", 40.7160, -73.998))
+    assert not day_checks.same_landmark(at("Prague Castle", 50.0910), at("Charles Bridge", 50.0865))
+
+
+def test_day_trips_are_never_back_to_back_or_on_the_first_or_last_day():
+    plan = {"days": [{"day": number, "title": "Drive", "theme": "", "place_refs": [f"g{number}a", f"g{number}b"], "must_see": []}
+                     for number in range(1, 7)]}
+    areas = {ref: "A" for day in plan["days"] for ref in day["place_refs"]}
+    found = trip_outline.settle_day_trips(plan, areas)
+    assert found == [2, 4]  # one in three days (two of six), apart, and not day 1 or 6
+    assert plan["days"][0]["place_refs"] == [] and plan["days"][2]["place_refs"] == []
+
+
+def test_a_relaxed_day_over_by_lunch_gets_one_afternoon_stop(app, monkeypatch):
+    class Gardens(FakeProvider):
+        def search(self, query, kind, center, radius, limit, timeout):
+            if query.startswith("top rated"):
+                return [place_search.parse_place(raw("fill", "Sunset Park", EAST, 4.6, 8_000, offset=1), None)]
+            return [place_search.parse_place(raw(f"p{n}", f"Garden {n}", EAST, 4.5, 5_000, offset=n), None) for n in range(4)]
+
+    plan = [add("P1", start="09:00"), add("P2", start="10:30"), add("P3", start="12:00")]
+    model = FakeModel([call("search_places", {"query": "gardens", "kind": None, "destination": None})],
+                      [call("update_itinerary", {"operations": plan})], [reply("Done.")], [reply("Done.")])
+    use(monkeypatch, model, Gardens())
+    with app_client(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = client.post("/api/v1/trips", json=dict(name="Slow", destinations=["Lisbon"], start_date="2027-05-10",
+                                                      end_date="2027-05-12", timezone="Europe/Lisbon",
+                                                      preferences={"pace": "relaxed"})).json()
+        ask(client, trip["id"], "Plan day 1")
+        saved = client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]
+        assert any(row["place"]["name"] == "Sunset Park" and row["start_time"] >= "13:00" for row in saved), saved
+
+
+def test_the_pace_line_of_a_plan_request_is_not_a_request_for_free_time():
+    text = "Plan day 4 of my 4-day trip. Pace: relaxed. We like food."
+    assert not assistant.NO_FILL.search(assistant.PACE_WORDING.sub("", text))
+    assert assistant.NO_FILL.search(assistant.PACE_WORDING.sub("", "Make day 2 more relaxed"))
+
+
+def test_a_dinner_tip_on_an_afternoon_meal_moves_it_to_the_evening():
+    def stop(aid, name, cat, start, length, notes=""):
+        return {"activity_id": aid, "name": name, "category": cat, "start_time": start, "duration_minutes": length,
+                "notes": notes, "locked": False}
+    day = {"day": 1, "stops": [stop("a", "Old Town Square", "Sightseeing", "10:00", 60),
+                               stop("b", "Mincovna", "Food", "14:30", 75, "Czech dinner in a traditional hall."),
+                               stop("c", "Havelska", "Food", "12:00", 60, "A hearty lunch before dinner.")]}
+    moves = day_checks.repairs(day)
+    assert [(move["activity_id"], move["start_time"]) for move in moves] == [("b", "18:30")]
+
+
+def test_a_park_planned_for_the_night_moves_to_the_afternoon():
+    def stop(aid, name, cat, start, length):
+        return {"activity_id": aid, "name": name, "category": cat, "start_time": start, "duration_minutes": length,
+                "notes": "", "locked": False}
+    day = {"day": 4, "stops": [stop("a", "National Museum", "Culture", "10:00", 120), stop("b", "Vysehrad", "Nature", "19:55", 120)]}
+    moves = day_checks.repairs(day)
+    assert len(moves) == 1 and moves[0]["activity_id"] == "b" and "16:" in moves[0]["start_time"]
+
+
+def test_a_palace_with_its_garden_and_wings_is_one_visit():
+    def at(name, lat, lng=16.38):
+        return {"name": name, "latitude": lat, "longitude": lng}
+    assert day_checks.same_landmark(at("Belvedere Palace", 48.1915), at("Austrian Gallery Belvedere", 48.1920))
+    assert day_checks.same_landmark(at("Schönbrunn Palace", 48.1845), at("Imperial Carriage Museum Vienna", 48.1850))
+    assert not day_checks.same_landmark(at("Belvedere Palace", 48.1915), at("St. Stephen's Cathedral", 48.2085))
+
+
+def test_a_night_park_that_fits_nowhere_is_shortened_to_fit_the_afternoon():
+    def stop(aid, name, cat, start, length):
+        return {"activity_id": aid, "name": name, "category": cat, "start_time": start, "duration_minutes": length,
+                "notes": "", "locked": False}
+    day = {"day": 4, "stops": [stop("a", "National Museum", "Culture", "10:00", 240), stop("c", "Lunch", "Food", "14:20", 60),
+                               stop("d", "Dancing House", "Sightseeing", "15:30", 60), stop("e", "Dinner", "Food", "18:30", 75),
+                               stop("b", "Vysehrad", "Nature", "19:55", 120)]}
+    moves = day_checks.repairs(day)
+    assert moves and moves[0]["activity_id"] == "b" and moves[0]["duration_minutes"] in (60, 90) and moves[0]["start_time"] < "17:30"

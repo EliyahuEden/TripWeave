@@ -264,7 +264,9 @@ def settle_day_trips(plan: dict, outlying_areas: dict[str, str], pool: dict[str,
         far = [ref for ref in refs if ref in outlying_areas]
         if not far:
             continue
-        if len(far) * 2 > len(refs) and taken < allowed:
+        # Never two long drives in a row, and never the day of arrival or departure.
+        spaced = not found or day["day"] - found[-1] > 1
+        if len(far) * 2 > len(refs) and taken < allowed and spaced and 1 < day["day"] < len(plan["days"]):
             main = max(set(outlying_areas[ref] for ref in far), key=[outlying_areas[ref] for ref in far].count)
             day["place_refs"] = [ref for ref in far if outlying_areas[ref] == main][:MAX_PLACES_PER_DAY]
             day["must_see"] = []

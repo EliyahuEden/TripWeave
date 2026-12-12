@@ -227,6 +227,8 @@ export function PromptPlanner({ structured = false, initialDestination }: {
   const [city, setCity] = useState<City>("lisbon");
   const [busy, setBusy] = useState<"reading" | "researching" | "creating">();
   const [aiPlanning, setAiPlanning] = useState(false);
+  // The submit button waits for the answer, or a quick click would take the no-AI path and leave an empty draft.
+  const [aiKnown, setAiKnown] = useState(false);
   const [error, setError] = useState("");
   const [needsAccount, setNeedsAccount] = useState(false);
   const [canUseModel, setCanUseModel] = useState(false);
@@ -282,7 +284,8 @@ export function PromptPlanner({ structured = false, initialDestination }: {
     } catch { /* The planner works without browser storage. */ }
     let live = true;
     request<SamplePlace[]>("/sample/places").then(data => { if (live) setCatalog(data); }, () => {});
-    request<{ available: boolean }>("/assistant/capabilities").then(data => { if (live) setAiPlanning(data.available); }, () => {});
+    request<{ available: boolean }>("/assistant/capabilities").then(data => { if (live) setAiPlanning(data.available); }, () => {})
+      .finally(() => { if (live) setAiKnown(true); });
     request<{ pace: StarterBrief["pace"]; reuse_pace: boolean }>("/settings").then(data => {
       if (live && data.reuse_pace) {
         preferredPace.current = data.pace;
@@ -424,7 +427,8 @@ export function PromptPlanner({ structured = false, initialDestination }: {
 
   async function create(research = false, generate = true) {
     if (!brief || !canCreate) return;
-    const flexibleAi = aiPlanning && generate && undated && structured;
+    // An undated trip gets placeholder dates (the studio's "Choose dates" changes them), so the AI plans it too.
+    const flexibleAi = aiPlanning && generate && undated && (structured || !manual);
     setBusy("creating");
     setError("");
     setNeedsAccount(false);
@@ -769,7 +773,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
           </div>
           <span className="tp-spacer" />
           <button type="button" className="button secondary" disabled={Boolean(busy) || !canCreate} onClick={() => { setPanel(null); void create(false, false); }}>Create it myself</button>
-          <button type="submit" className="button primary tp-ai-button" disabled={Boolean(busy) || !canCreate}><Sparkles size={16} aria-hidden="true" /> Plan with AI</button>
+          <button type="submit" className="button primary tp-ai-button" disabled={Boolean(busy) || !canCreate || !aiKnown}><Sparkles size={16} aria-hidden="true" /> Plan with AI</button>
         </div>
         <p className="tp-plan-hint" role="status">{busy ? busy === "researching" ? "Finding places for your trip…" : "Saving your trip brief…" :
           blocker || (aiPlanning ? "The AI assistant plans every day with real places, meals and a place to stay. You can keep its plan or go back." :
@@ -793,12 +797,12 @@ export function PromptPlanner({ structured = false, initialDestination }: {
       <header>
         <h1>{structured ? "Plan a trip" : "Plan a trip from a prompt"}</h1>
         {structured ? <Link className="travel-prompt-link" href="/plan/prompt"><Sparkles size={16} aria-hidden="true" /> Start from a prompt</Link> :
-          <p>Say where, when and what you love, in your own words. Check the brief, then {aiPlanning ? "the AI fills every day with real places, meals and travel times." : "get day-by-day drafts."}</p>}
+          <p>Say where, when and what you love, in your own words. Check the brief, then {!aiKnown ? "get your plan." : aiPlanning ? "the AI fills every day with real places, meals and travel times." : "get day-by-day drafts."}</p>}
       </header>
       {!structured && <ol className="prompt-steps" aria-label="Trip planning steps">
         <li aria-current={!brief ? "step" : undefined}><Sparkles size={17} aria-hidden="true" /> Describe</li>
         <li aria-current={brief ? "step" : undefined}><CalendarDays size={17} aria-hidden="true" /> Confirm</li>
-        <li><Compass size={17} aria-hidden="true" /> {aiPlanning ? "Plan with AI" : "Compare drafts"}</li>
+        <li><Compass size={17} aria-hidden="true" /> {!aiKnown ? "Plan" : aiPlanning ? "Plan with AI" : "Compare drafts"}</li>
       </ol>}
       {!brief ? <form className="atlas-form prompt-intake" onSubmit={event => { event.preventDefault(); void interpret(); }}>
         <label>Your trip idea<textarea value={prompt} onChange={event => setPrompt(event.target.value)} required minLength={3}
@@ -906,15 +910,20 @@ export function PromptPlanner({ structured = false, initialDestination }: {
           cityIds={Object.fromEntries(route.flatMap(stop => stop.cityId ? [[stop.name.trim(), stop.cityId]] : []))}
           open={names.length > 0 && cityPlaces.length === 0} />}
         <TripPreferenceFields value={preferences} onChange={setPreferences} />
-        {aiPlanning && !structured && !undated && <p className="prompt-help">The AI assistant plans every day with real places, meals and a place to stay. You can keep its plan or go back.</p>}
-        {(structured || (undated && !manual)) && <p className="prompt-help">{structured ? "Get a draft with places to visit, lunch, and dinner for each stay day. Review the draft before saving it." :
+        {aiPlanning && !structured && !manual && <p className="prompt-help">The AI assistant plans every day with real places, meals and a place to stay. You can keep its plan or go back.</p>}
+        {(structured || (undated && !manual && !aiPlanning)) && <p className="prompt-help">{structured ? "Get a draft with places to visit, lunch, and dinner for each stay day. Review the draft before saving it." :
           "Plan with AI can search Wikipedia using your destinations and interests. You review suggested visits before they’re added."}</p>}
+        {!structured && !canCreate && <p className="prompt-help" role="status">{
+          !names.length ? "Pick a destination from the city matches above to continue." :
+          !confirmations.every(stop => stop.timezone) ? "Choose the matching city from the list, or add a time zone for each destination." :
+          !uniqueNames ? "Each destination can appear once." : !lengthValid ? "Choose how many days you’ll travel." :
+          "Give every trip day a destination."}</p>}
         <div className="prompt-actions">
           {structured ? <button type="button" className="button secondary" disabled={Boolean(busy) || !canCreate}
             onClick={event => { if (event.currentTarget.form?.reportValidity()) void create(false, false); }}>Create it myself</button> :
             <button type="button" className="button quiet" disabled={Boolean(busy)} onClick={() => { setBrief(undefined); setError(""); setNeedsAccount(false); }}>Edit prompt</button>}
           {!structured && undated && !manual && <button type="button" className="button secondary" disabled={Boolean(busy) || !canCreate} onClick={() => void create()}>Start with a blank draft</button>}
-          <button type="submit" className="button primary" disabled={Boolean(busy) || !canCreate}>{structured || (aiPlanning && !undated) ? "Plan with AI" : undated ? manual ? "Save editable draft" : "Plan with AI" : places.length || cityPlaces.length ? "Generate drafts" : "Save trip brief"} <ArrowRight size={16} aria-hidden="true" /></button>
+          <button type="submit" className="button primary" disabled={Boolean(busy) || !canCreate || !aiKnown}>{structured || (aiPlanning && !undated) ? "Plan with AI" : undated ? manual ? "Save editable draft" : "Plan with AI" : places.length || cityPlaces.length ? "Generate drafts" : "Save trip brief"} <ArrowRight size={16} aria-hidden="true" /></button>
         </div>
       </form>}
       {busy && <p role="status">{busy === "reading" ? "Reading your trip idea…" : busy === "researching" ? "Finding places for your trip…" : "Saving your trip brief…"}</p>}
@@ -947,7 +956,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
         })}</ol>
       </section>}
       {!structured && <div className="prompt-local-note"><Compass size={22} aria-hidden="true" />
-        <p>{aiPlanning ? "The AI searches live places for your dates, checks opening hours, and says how to get from one stop to the next." :
+        <p>{!aiKnown ? "Your plan uses your chosen destinations, dates and interests." : aiPlanning ? "The AI searches live places for your dates, checks opening hours, and says how to get from one stop to the next." :
           "Drafts use your chosen places and available sample catalogs. Opening hours and travel times stay unknown until evidence is added."}</p>
       </div>}
       {!structured && photoCity && heroPhoto && <p className="library-credits"><DestinationPhotoCredit photo={heroPhoto} /></p>}

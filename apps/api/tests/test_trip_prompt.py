@@ -62,3 +62,9 @@ def test_a_month_and_a_colon_end_the_destination_name():
     prompt = "4 days in Reykjavik in March, relaxed pace: see the waterfalls and glaciers, soak in hot springs."
     names = [city.name for city in trip_prompt.read_destinations(prompt, trip_prompt._plain(prompt))[0]]
     assert names == ["Reykjavik"]
+
+
+def test_a_region_name_offers_its_biggest_places():
+    from tripweave import city_index
+    assert city_index.search("bali")[0].region == "Bali"
+    assert city_index.search("paris")[0].country_code == "FR"  # a famous city still beats a region

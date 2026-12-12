@@ -293,13 +293,50 @@ def note_fits_time(note: str, minutes: int) -> bool:
     return not (AFTERNOON_NOTE.search(note) and (minutes < 11 * 60 or minutes >= 19 * 60))
 
 
+DINNER_NOTE = re.compile(r"\b(dinner|supper)\b", re.IGNORECASE)
+LUNCH_NOTE = re.compile(r"\blunch\b", re.IGNORECASE)
 SQUARE = re.compile(r"\b(piazza|piazzale|plaza|square|platz|place|plein)\b", re.IGNORECASE)
+
+
+# One visit made of several named sights: a castle with its cathedral, a museum with its famous room.
+COMPLEXES = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    r"prague castle|st\.? vitus|golden lane|old royal palace|st\.? george'?s? basilica|hradčany|hradcany",
+    r"vatican|sistine|st\.? peter'?s|raphael rooms|saint peter'?s",
+    r"alhambra|generalife|nasrid|alcazaba",
+    r"forbidden city|palace museum|jingshan",
+    r"acropolis|parthenon|erechtheion",
+    r"louvre|tuileries",
+    r"versailles",
+    r"topkap[iı]|hagia irene",
+    r"sagrada fam[ií]lia",
+    r"belvedere",
+    r"sch[oö]nbrunn|gloriette|imperial carriage|palm house",
+    r"hofburg|heldenplatz|burggarten|imperial palace",
+))
+# A district named in two stops is one visit to that district.
+DISTRICT = re.compile(r"\b(chinatown|little italy|old town|latin quarter|jewish quarter|gothic quarter|medina)\b", re.IGNORECASE)
+
+
+def same_complex(a: dict, b: dict) -> bool:
+    """Two stops of one castle, palace or district within 1 km: the second is not another visit."""
+    if any(place.get("latitude") is None or place.get("longitude") is None for place in (a, b)):
+        return False
+    if any(place.get("category") in ("Food", "Stay") for place in (a, b)):
+        return False
+    if _meters((a["latitude"], a["longitude"]), (b["latitude"], b["longitude"])) > 1000:
+        return False
+    if any(pattern.search(a["name"]) and pattern.search(b["name"]) for pattern in COMPLEXES):
+        return True
+    first, second = DISTRICT.search(a["name"]), DISTRICT.search(b["name"])
+    return bool(first and second and first.group().casefold() == second.group().casefold())
 
 
 def same_landmark(a: dict, b: dict) -> bool:
     """One name inside the other and the two within 700 m: "Tokyo Skytree" and "Tokyo Skytree Town" are one visit."""
     if any(place.get("latitude") is None or place.get("longitude") is None for place in (a, b)):
         return False
+    if same_complex(a, b):
+        return True
     meters = _meters((a["latitude"], a["longitude"]), (b["latitude"], b["longitude"]))
     # A square beside a landmark is that landmark's setting: "Piazza del Duomo" and the cathedral on it are one visit.
     squares = [bool(SQUARE.search(place["name"])) for place in (a, b)]
@@ -350,6 +387,14 @@ def repairs(day: dict, relaxed: bool = False) -> list[dict]:
         start, length = minutes(stop["start_time"]), stop["duration_minutes"] or 60
         if stop["category"] != "Food" and NIGHT_PLACE.search(stop["name"]) and start < max(dusk or 0, EARLIEST_NIGHT):
             moving[stop["activity_id"]] = (stop, max(after_dinner, 19 * 60 + 45), max(after_dinner, 19 * 60), LAST_START - length)
+        elif stop["category"] == "Food" and _only(stop, DINNER_NOTE, LUNCH_NOTE) and start < 16 * 60 + 30:
+            # A "Czech dinner" tip on a 14:30 stop: the meal is planned as dinner, so it belongs in the evening.
+            moving[stop["activity_id"]] = (stop, 18 * 60 + 30, 17 * 60 + 30, 20 * 60 + 30)
+        elif stop["category"] == "Food" and _only(stop, LUNCH_NOTE, DINNER_NOTE) and start >= 15 * 60:
+            moving[stop["activity_id"]] = (stop, 12 * 60 + 30, 11 * 60 + 30, 14 * 60 + 30)
+        elif stop["category"] != "Food" and start >= 19 * 60 + 30 and _daytime_place(stop):
+            # A park, castle or museum planned for the night: closed or dark, so it goes to the afternoon.
+            moving[stop["activity_id"]] = (stop, 16 * 60 + 30, 10 * 60, 18 * 60)
         elif stop["category"] != "Food" and is_view_deck(stop["name"]):
             low, high = (dusk - 150, dusk + 90) if dusk else (14 * 60 + 30, 21 * 60)
             if not low <= start <= high:
@@ -360,12 +405,19 @@ def repairs(day: dict, relaxed: bool = False) -> list[dict]:
     for activity_id, (stop, desired, low, high) in sorted(moving.items(), key=lambda item: item[1][1]):
         length = stop["duration_minutes"] or 60
         slot = _free_slot(busy, length, desired, low, high)
+        shortened = None
+        if slot is None and low == 10 * 60 and _daytime_place(stop):
+            # A night park that fits nowhere at full length is kept shorter, down to an hour, rather than left in the dark.
+            for shorter in (90, 60):
+                if shorter < length and (slot := _free_slot(busy, shorter, desired, low, high)) is not None:
+                    shortened, length = shorter, shorter
+                    break
         if slot is None or slot == minutes(stop["start_time"]):
             busy.append((minutes(stop["start_time"]), minutes(stop["start_time"]) + length))
             continue
         busy.append((slot, slot + length))
-        moves.append({"activity_id": activity_id, "start_time": clock(slot), "why": f"Moved {stop['name']} to {clock(slot)} "
-                      + ("after dinner" if NIGHT_PLACE.search(stop["name"]) else "to catch the sunset view")})
+        moves.append({"activity_id": activity_id, "start_time": clock(slot), "why": f"Moved {stop['name']} to {clock(slot)} " + _move_reason(stop)}
+                     | ({"duration_minutes": shortened} if shortened else {}))
     ends = [end for _, end in busy]
     for stop in timed:
         if stop["category"] == "Stay" and not stop.get("locked") and ends and minutes(stop["start_time"]) <= max(ends):
@@ -374,6 +426,29 @@ def repairs(day: dict, relaxed: bool = False) -> list[dict]:
                 moves.append({"activity_id": stop["activity_id"], "start_time": clock(slot),
                               "why": f"Moved {stop['name']} to {clock(slot)} so it is the last stop of the day"})
     return moves
+
+
+DAYTIME_PLACE = re.compile(r"\b(park|gardens?|hill|fortress|castle|monastery|palace|cathedral|basilica|museum|gallery|zoo|"
+                           r"cemetery|abbey)\b", re.IGNORECASE)
+
+
+def _daytime_place(stop: dict) -> bool:
+    return (stop["category"] in ("Nature", "Culture") or bool(DAYTIME_PLACE.search(stop["name"]))) \
+        and not NIGHT_PLACE.search(stop["name"]) and not is_view_deck(stop["name"])
+
+
+def _only(stop: dict, word: re.Pattern, other: re.Pattern) -> bool:
+    """The tip names this meal and not the other ("a lunch before dinner" names both and is left alone)."""
+    notes = stop.get("notes") or ""
+    return bool(word.search(notes)) and not other.search(notes)
+
+
+def _move_reason(stop: dict) -> str:
+    if stop["category"] == "Food":
+        return "to the evening, as its tip says dinner" if DINNER_NOTE.search(stop.get("notes") or "") else "to lunchtime"
+    if _daytime_place(stop):
+        return "to the afternoon, as it is not a night visit"
+    return "after dinner" if NIGHT_PLACE.search(stop["name"]) else "to catch the sunset view"
 
 
 def drive_minutes(meters: float) -> int:

@@ -1073,7 +1073,8 @@ def _repair_times(turn: Turn, operations: list, edited: set[int]) -> list[str]:
         trip = db.get(Trip, turn.trip_id)
         try:
             itinerary_edits.apply(db, trip, turn.actor_id, [{"action": "retime", "activity_id": move["activity_id"],
-                                                             "start_time": move["start_time"]} for move in moves], turn.refs)
+                                                             "start_time": move["start_time"]} | ({"duration_minutes": move["duration_minutes"]} if "duration_minutes" in move else {})
+                                                            for move in moves], turn.refs)
         except Exception:  # a clash or a conflicting edit: leave the times as saved, the checks will still report them
             db.rollback()
             return []
@@ -1101,6 +1102,8 @@ FILL_MIN_RATING = 4.2
 EVENING_MIN_RATING, EVENING_MIN_REVIEWS = 4.0, 100
 MORNING_START = 9 * 60
 EVENING_QUERIES = ("night views, illuminated sights and nightlife", "lively night street, old-town evening walk or wine bar")
+# The plan request states the trip's pace ("Pace: relaxed."); that is not the traveller asking for free time.
+PACE_WORDING = re.compile(r"pace:\s*relaxed\.?", re.IGNORECASE)
 NO_FILL = re.compile(r"free time|relax|lighter|slow(er)? |rest\b|chill|leisure", re.IGNORECASE)
 
 
@@ -1183,22 +1186,30 @@ def _is_day_trip(day: dict, points: dict[str, tuple[float, float]]) -> bool:
     return day_checks.meters((home.latitude, home.longitude), spots[len(spots) // 2]) > DAY_TRIP_FROM_METERS
 
 
+SHORT_DAY_ENDS_BY = 15 * 60  # a relaxed day over before three in the afternoon
+
+
 def _fill_holes(turn: Turn) -> list[str]:
     """Fill a gap over two hours, and an evening that never started, on a day this turn saved, so a day is never left half empty.
 
     The model is told about gaps and usually fills them; this is the fallback for when it replies without doing so.
     One save, so the whole turn still undoes in one click. Relaxed trips and "free time" requests are left alone."""
-    if turn.places_provider is None or not turn.touched_days or NO_FILL.search(turn.request_text):
+    if turn.places_provider is None or not turn.touched_days or NO_FILL.search(PACE_WORDING.sub("", turn.request_text)):
         return []
     plan = _get_itinerary(turn)
-    if (plan["trip"]["preferences"] or {}).get("pace") == "relaxed":
-        return []
+    relaxed = (plan["trip"]["preferences"] or {}).get("pace") == "relaxed"
+    # A relaxed trip keeps its slow days, but a day that is over by lunch with three stops still gets one afternoon stop.
+    shorts = [day for day in plan["days"] if relaxed and day["day"] in turn.touched_days
+              and 2 <= len([stop for stop in day["stops"] if stop["category"] != "Stay"]) <= 3
+              and (day_checks.day_end(day) or 24 * 60) < SHORT_DAY_ENDS_BY]
     wanted = [(day, gap) for day in plan["days"] if day["day"] in turn.touched_days
               and len([stop for stop in day["stops"] if stop["category"] != "Stay"]) >= 4
               for gap in sorted(day_checks.gaps(day), key=lambda gap: -gap["length"])[:2]][:FILL_PER_TURN]
     evenings = [day for day in plan["days"] if day["day"] in turn.touched_days and day_checks.early_finish([day], False)]
     mornings = [(day, first) for day in plan["days"] if day["day"] in turn.touched_days and (first := day_checks.late_start(day))]
-    if not wanted and not evenings and not mornings:
+    if relaxed:
+        wanted, evenings, mornings = [], [], []
+    if not wanted and not evenings and not mornings and not shorts:
         return []
     with Session(turn.engine) as db:
         rows = db.execute(select(Activity.id, Place.latitude, Place.longitude, Place.provider_place_id, Place.name)
@@ -1209,7 +1220,8 @@ def _fill_holes(turn: Turn) -> list[str]:
     wanted = [item for item in wanted if item[0]["day"] not in away]
     evenings = [day for day in evenings if day["day"] not in away]
     mornings = [item for item in mornings if item[0]["day"] not in away]
-    if not wanted and not evenings and not mornings:
+    shorts = [day for day in shorts if day["day"] not in away]
+    if not wanted and not evenings and not mornings and not shorts:
         return []
     taken = ({row.provider_place_id for row in rows if row.provider_place_id}, {row.name.casefold() for row in rows},
              [{"name": row.name, "latitude": row.latitude, "longitude": row.longitude} for row in rows])
@@ -1240,6 +1252,20 @@ def _fill_holes(turn: Turn) -> list[str]:
             start, room = start + length + 20, room - length - 20
     evening_names: set[str] = set()
     morning_names: set[str] = set()
+    for day in shorts:
+        last = max((stop for stop in day["stops"] if stop["category"] != "Stay" and stop["start_time"]),
+                   key=lambda stop: day_checks.minutes(stop["start_time"]) + (stop["duration_minutes"] or 0), default=None)
+        center = points.get(last["activity_id"]) if last else None
+        if center is None:
+            continue
+        ref = _day_hole_card(turn, center, taken, decks_full, _hole_spares(turn, plan, day["day"]))
+        if ref is None:
+            continue
+        start = (max(day_checks.day_end(day) + 20, 13 * 60) + 4) // 5 * 5
+        taken[0].add(turn.cards[ref].get("provider_id"))
+        taken[1].add(turn.cards[ref]["name"].casefold())
+        operations.append({"action": "add", "day": day["day"], "place_ref": ref, "start_time": day_checks.clock(start),
+                           "duration_minutes": min(turn.cards[ref].get("duration_minutes") or 75, 90) // 5 * 5, "notes": None})
     for day in evenings:
         # A full day that ends before the evening gets one after-dinner stop near its last stop (a night view, an
         # illuminated sight, a night street), starting once dinner is over.

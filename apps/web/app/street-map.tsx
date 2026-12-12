@@ -191,7 +191,22 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
         return [addLabel(text, "Estimate from straight-line distance", center, day.color)];
       });
     });
-    return () => { for (const label of labels) label.remove(); };
+    // In a dense cluster the labels sit on top of each other and of the pins: keep the first of any that would overlap,
+    // and show the rest again as the map zooms in.
+    const declutter = () => {
+      const kept: { x: number; y: number }[] = [];
+      const pins = days.flatMap(day => day.points.flatMap(point => point ? [instance.project(point)] : []));
+      for (const label of labels) {
+        const spot = instance.project(label.getLngLat());
+        const clash = kept.some(other => Math.abs(other.x - spot.x) < 84 && Math.abs(other.y - spot.y) < 24) ||
+          pins.some(pin => Math.abs(pin.x - spot.x) < 54 && Math.abs(pin.y - spot.y) < 20);
+        label.getElement().style.visibility = clash ? "hidden" : "";
+        if (!clash) kept.push(spot);
+      }
+    };
+    declutter();
+    instance.on("zoomend", declutter);
+    return () => { instance.off("zoomend", declutter); for (const label of labels) label.remove(); };
   }, [ready, routeKey, legLabels]);
 
   return <div className="street-map map-canvas" ref={element} aria-label="Interactive street map">

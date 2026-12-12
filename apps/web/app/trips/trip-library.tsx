@@ -72,7 +72,7 @@ function TripCard({ trip, overview = false }: { trip: TripSummary; overview?: bo
         <h2>{trip.name}</h2>
         <p><CalendarDays size={14} aria-hidden="true" /> {dateRange(trip)}</p>
         <p className="library-trip-counts">{trip.place_count !== undefined && <>{placeCount(trip.place_count)} · </>}{cityCount(trip.destinations.length)}</p>
-        <span className="library-role">{trip.archived ? "Archived" : trip.role === "viewer" ? "View only" : trip.role === "editor" ? "Shared trip" : "Your trip"}
+        <span className="library-role">{trip.archived ? "Archived" : trip.place_count === 0 && trip.role === "owner" ? "Empty trip" : trip.role === "viewer" ? "View only" : trip.role === "editor" ? "Shared trip" : "Your trip"}
           {trip.updated_at && <span className="library-saved"> · {savedLabel(trip.updated_at)}</span>}</span>
       </div>
     </DestinationTripCard>

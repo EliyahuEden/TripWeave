@@ -137,6 +137,17 @@ test("selects a unique exact city from the prompt and starts planning with AI", 
   await expect(page).toHaveURL(/\/trips\/[^/]+\/studio/);
 });
 
+test("plans an undated prompt with AI instead of leaving an empty draft", async ({ page }) => {
+  await page.goto("/plan/prompt");
+  await page.getByLabel("Your trip idea").fill("Plan 4 days in RÓME, Italy in March.");
+  await page.getByRole("button", { name: "Review trip brief" }).click();
+  await expect(page.getByLabel("Decide exact dates later")).toBeChecked();
+  await page.getByRole("button", { name: "Plan with AI", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /Day 1 · Old town highlights/ })).toBeVisible({ timeout: 20_000 });
+  await expect(page).toHaveURL(/\/trips\/[^/]+\/studio/);
+  await expect(page.getByText("Research unavailable")).toHaveCount(0);
+});
+
 test("leaves ambiguous cities for the traveller to choose", async ({ page }) => {
   await page.goto("/plan/prompt");
   await page.getByLabel("Your trip idea").fill("Plan 4 days in Valencia from 2027-05-10 to 2027-05-13.");
@@ -146,6 +157,7 @@ test("leaves ambiguous cities for the traveller to choose", async ({ page }) => 
   await expect(spain).toBeVisible();
   await expect(matches.getByRole("button", { name: /^Valencia, .*Venezuela/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Plan with AI", exact: true })).toBeDisabled();
+  await expect(page.getByRole("status").filter({ hasText: "Choose the matching city" })).toBeVisible();
   await spain.click();
   const remove = page.getByRole("button", { name: /^Remove Valencia, .*Spain/ });
   await expect(remove).toBeVisible();

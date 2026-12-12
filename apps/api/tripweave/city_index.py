@@ -112,6 +112,10 @@ def search(q: str) -> list[City]:
     ranked = heapq.nsmallest(16, candidates, key=lambda entry: (entry.key != city, -entry.population, entry.name, entry.id))
     if not ranked:
         ranked = list(country_hubs().get(city, ()))
+    region = region_hubs().get(city)
+    # "Bali" is an island of towns, not the small villages that share its name: its biggest places come first.
+    if region and "," not in q and (not ranked or max((entry.population for entry in ranked if entry.key == city), default=0) < 300_000):
+        ranked = [*region, *ranked]
     distinct: dict[str, Entry] = {}
     for entry in ranked:
         distinct.setdefault(entry.id, entry)
@@ -128,3 +132,13 @@ def country_hubs() -> dict[str, tuple[Entry, ...]]:
     return {key: top for entries in places.values()
             if (top := tuple(heapq.nlargest(8, entries, key=lambda entry: entry.population)))
             for key in (normalize(top[0].country), normalize(top[0].iso))}
+
+
+@lru_cache(maxsize=1)
+def region_hubs() -> dict[str, tuple[Entry, ...]]:
+    """The biggest places of a region ("Bali", "Tuscany"), so a region name still finds somewhere to go."""
+    places: dict[str, list[Entry]] = {}
+    for entry in load()[2].values():
+        if entry.region:
+            places.setdefault(normalize(entry.region), []).append(entry)
+    return {key: tuple(heapq.nlargest(8, entries, key=lambda entry: entry.population)) for key, entries in places.items()}
