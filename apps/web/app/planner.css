@@ -43,7 +43,8 @@
 }
 .tp-icon-button:hover:not(:disabled) { background: #eef2f8; color: var(--tp-ink); }
 .tp-icon-button:active:not(:disabled) { background: #e4eaf3; }
-.tp-icon-button:disabled { opacity: .4; cursor: default; }
+/* Disabled reads three ways: a flat fill, muted ink and a not-allowed cursor, not fading alone. */
+.tp-icon-button:disabled { background: var(--tp-line); color: var(--tp-muted); opacity: .7; cursor: not-allowed; }
 .tp-icon-button[aria-pressed="true"] { background: var(--tp-blue-soft); color: var(--tp-blue); }
 .tp-app .button, .tp-start .button { font-family: inherit; }
 .tp-app .button.primary, .tp-start .button.primary { background: var(--tp-blue); border-color: var(--tp-blue); color: #fff; }
@@ -511,7 +512,8 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
   .tp-app { height: 100dvh; overflow: clip; }
 }
 @media (max-width: 1179px) {
-  .tp-titlebar { position: sticky; top: 0; flex-wrap: wrap; row-gap: 0; padding-block: 6px; }
+  /* Not sticky: the List / AI / Map switch below is the bar that stays, and two bars pinned at top 0 hid it behind this one. */
+  .tp-titlebar { position: static; flex-wrap: wrap; row-gap: 0; padding-block: 6px; }
   .tp-titlebar-main { flex: 1 1 320px; }
   .tp-titlebar-actions { flex: 1 1 auto; justify-content: safe end; overflow-x: auto; scrollbar-width: none; }
   .tp-trip-dates { display: none; }
@@ -644,7 +646,7 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .tp-plan-actions .button.secondary { border-color: var(--tp-blue); color: var(--tp-blue); }
 .tp-plan-actions .button.secondary:hover:not(:disabled) { background: var(--tp-blue-soft); border-color: var(--tp-blue); }
 .tp-ai-button { gap: 8px; }
-.tp-plan-actions .button:disabled { opacity: .55; }
+.tp-plan-actions .button:disabled { background: var(--tp-line); border-color: var(--tp-line); color: var(--tp-muted); opacity: .8; cursor: not-allowed; }
 .tp-plan-hint { margin: -4px 0 0; color: var(--tp-muted); font-size: 13px; line-height: 1.45; }
 .tp-plan-hint a { color: var(--tp-blue); font-weight: 650; }
 .tp-plan-card .message { margin: 0; }
@@ -729,7 +731,7 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .tp-chip[aria-pressed="true"], .tp-chip:has(input:checked) { border-color: var(--tp-blue); background: var(--tp-blue-soft); color: var(--tp-blue-ink); font-weight: 650; }
 .tp-chip[aria-pressed="true"] svg, .tp-chip:has(input:checked) svg { color: var(--tp-blue); }
 .tp-chip:has(input:focus-visible) { outline: 2px solid var(--tp-blue); outline-offset: 2px; }
-.tp-chip:has(input:disabled) { opacity: .5; cursor: default; }
+.tp-chip:has(input:disabled) { background: var(--tp-line); color: var(--tp-muted); opacity: .7; cursor: not-allowed; }
 .tp-date-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .tp-date-pair label { display: grid; gap: 5px; color: var(--tp-ink); font: 700 13.5px/1.3 var(--title); }
 
@@ -861,7 +863,7 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
   border-radius: 0 8px 8px 0; background: var(--tp-blue-soft); color: var(--tp-blue-ink); font: 680 12.5px/1 var(--title); cursor: pointer;
 }
 .ta-add-button:hover:not(:disabled) { background: #dbe6fb; }
-.ta-add :is(select, button):disabled { cursor: default; opacity: .6; }
+.ta-add :is(select, button):disabled { background: var(--tp-line); color: var(--tp-muted); cursor: not-allowed; opacity: .8; }
 .ta-add :is(select, button):focus-visible { outline: 2px solid var(--tp-blue); outline-offset: 1px; }
 .ta-credit { margin: 2px 0 0; color: var(--tp-faint); font-size: 11.5px; }
 .ta-credit a { color: inherit; }
@@ -1019,7 +1021,7 @@ button.tp-trip-dates:hover:not(:disabled) { background: #eef2f8; color: var(--tp
 .ta-meter span { color: var(--tp-muted); }
 .ta-meter progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: 999px; background: #e6ecf5; overflow: hidden; }
 .ta-meter progress::-webkit-progress-bar { background: #e6ecf5; }
-.ta-meter progress::-webkit-progress-value { background: var(--tp-blue); border-radius: 999px; transition: width .4s var(--tp-ease); }
+.ta-meter progress::-webkit-progress-value { background: var(--tp-blue); border-radius: 999px; }
 .ta-meter progress::-moz-progress-bar { background: var(--tp-blue); border-radius: 999px; }
 .ta-pool { display: grid; gap: 8px; }
 .ta-pool > p { margin: 0; color: var(--tp-muted); font-size: 13px; }

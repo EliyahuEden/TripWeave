@@ -2,11 +2,10 @@ import { expect, test } from "@playwright/test";
 import { openTools } from "./studio-tools";
 import type { Trip } from "../app/types";
 
-test("carries a globe destination into the flexible trip form", async ({ page }) => {
+test("carries a home page destination into the flexible trip form", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  await page.getByRole("button", { name: "Bucharest", exact: true }).click();
-  await page.getByRole("link", { name: "Plan this trip" }).click();
+  await page.getByRole("link", { name: /\bPlan Bucharest/ }).click();
   await expect(page.getByRole("button", { name: /^Remove Bucharest/ })).toBeVisible();
   await page.getByRole("button", { name: /Date\/Duration/ }).click();
   await expect(page.getByRole("radio", { name: /flexible/ })).toBeChecked();

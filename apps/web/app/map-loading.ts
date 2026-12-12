@@ -4,7 +4,7 @@
  * and a map in a hidden tab (List view on phones) never downloads it at all.
  * `now()` skips the wait (someone picked a stop, so the map is about to be looked at); `stop()` cleans up.
  */
-export function startWhenShown(element: HTMLElement, start: () => void): { now: () => void; stop: () => void } {
+export function startWhenShown(element: HTMLElement, start: () => void, settleMs = 0): { now: () => void; stop: () => void } {
   let cancelled = false;
   let idle: number | undefined;
   let timer: number | undefined;
@@ -12,8 +12,13 @@ export function startWhenShown(element: HTMLElement, start: () => void): { now: 
   const run = () => { if (cancelled || started) return; started = true; observer.disconnect(); start(); };
   const begin = () => {
     if (cancelled) return;
-    if (typeof window.requestIdleCallback === "function") idle = window.requestIdleCallback(run, { timeout: 1200 });
-    else timer = window.setTimeout(run, 150);
+    // `settleMs`: a calm moment first, for a map that is not the page's main content. The library is about a megabyte,
+    // and parsing it while the page's own text is still painting makes a slow phone wait for it.
+    const go = () => {
+      if (typeof window.requestIdleCallback === "function") idle = window.requestIdleCallback(run, { timeout: 1200 });
+      else timer = window.setTimeout(run, 150);
+    };
+    if (settleMs) timer = window.setTimeout(go, settleMs); else go();
   };
   const observer = new IntersectionObserver(entries => {
     if (!entries.some(entry => entry.isIntersecting)) return;

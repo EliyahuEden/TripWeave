@@ -16,5 +16,6 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en"><body>{children}</body></html>;
+  // suppressHydrationWarning: the home page marks <html> with a class before paint (see page.tsx).
+  return <html lang="en" suppressHydrationWarning><body>{children}</body></html>;
 }

@@ -34,7 +34,7 @@ export function DestinationMap({ points, label }: { points: WorldPoint[]; label:
         if (active) { setUnavailable(false); setReady(true); }
       });
     }).catch(() => { if (active) setUnavailable(true); });
-    }) : undefined;
+    }, 1000) : undefined;
     return () => { active = false; stop?.stop(); window.clearTimeout(timeout); map.current?.remove(); map.current = null; };
   }, []);
 

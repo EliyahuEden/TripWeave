@@ -2,7 +2,7 @@
 
 TripWeave is a trip planner: a Next.js web app (`apps/web`) and a FastAPI API (`apps/api`). The goal is to match
 Trip.com's Trip.Planner in UI and AI while keeping TripWeave's own brand. **The current task list is in
-[docs/codex-handoff.md](docs/codex-handoff.md). Read it before starting.**
+[docs/next-steps.md](docs/next-steps.md). Read it before starting.**
 
 ## Layout
 
