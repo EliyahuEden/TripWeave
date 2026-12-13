@@ -60,9 +60,11 @@ export async function mountGlobe(host: HTMLElement, frame: HTMLElement, options:
   const debug = gl.getExtension("WEBGL_debug_renderer_info");
   const software = /swiftshader|llvmpipe|software|basic render/i.test(String(debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : ""));
   const compact = window.matchMedia("(max-width: 900px)").matches;
+  // Half the 2k map faces the viewer, about 1000 pixels across the disc: enough until the globe is drawn wider than that.
+  const sharp = frame.getBoundingClientRect().width * window.devicePixelRatio > 1100;
   const quality: Quality = software ? { texture: "/globe/earth-2k.webp", clouds: null, segments: 64, stars: 160 }
     : compact ? { texture: "/globe/earth-2k.webp", clouds: "/globe/clouds-1k.webp", segments: 72, stars: 220 }
-      : { texture: "/globe/earth-4k.webp", clouds: "/globe/clouds-2k.webp", segments: 128, stars: 520 };
+      : { texture: sharp ? "/globe/earth-4k.webp" : "/globe/earth-2k.webp", clouds: "/globe/clouds-2k.webp", segments: 128, stars: 520 };
   const shadows = !software && !compact;
   renderer.setClearColor(0, 0);
   renderer.toneMapping = THREE.NeutralToneMapping;

@@ -12,7 +12,7 @@ import { atlasCity } from "./atlas-shell";
 import { StudioMenu } from "./studio-menu";
 import { PhotoCredit } from "./public-shell";
 import { sampleHref, studioHref, studioTarget, tripReturn } from "./journey-routes";
-import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { ActivityForm, Dialog, TripForm, type NewActivity } from "./forms";
 import { DraftPlanner } from "./draft-planner";
 import { StudioLayout, type StudioView } from "./studio-layout";
@@ -30,10 +30,9 @@ import { StarterWorkspace } from "./starter-workspace";
 import { PlanningWorkspace } from "./planning-workspace";
 import { ItineraryChat } from "./itinerary-chat";
 import { matchesPlaceCard, TripAssistant, type PlaceCard, type StopContext } from "./trip-assistant";
-import { PackingHints } from "./packing-hints";
 import { DaylightLine } from "./daylight";
-import { CopyDay, CopyTrip } from "./copy-tools";
-import { StudioNotes } from "./studio-notes";
+import { CopyDay } from "./copy-tools";
+import { StudioBookings, StudioOverview } from "./studio-overview";
 import { StudioStop, type StopActions } from "./studio-stop";
 import { studioRequests } from "./studio-boot";
 import { DayWeatherLine, RainSwap } from "./studio-day-conditions";
@@ -894,36 +893,12 @@ export default function Studio() {
     </nav>
   </div>;
 
-  const overview = <section className="timeline-panel signature-overview tp-overview" aria-label="Itinerary overview">
-    <h2>Overview</h2>
-    <ol className="tp-overview-days">{dates.map(date => {
-      const names = trip.activities.filter(item => item.day === date).sort((a, b) => a.position - b.position).map(item => item.place.name);
-      const stage = trip.stages.find(item => date >= item.start_date && date <= item.end_date);
-      return <li key={date}><button type="button" onClick={() => selectDay(date)} style={{ "--day": dayColors[date] } as CSSProperties}>
-        <strong><span className="tp-day-mark" aria-hidden="true" />{dateLabel(date, { weekday: "short", month: "short", day: "numeric" })} · {stage?.destination ?? trip.destinations[0]}
-          {stage && stage.kind !== "stay" && <small> · {stage.kind === "travel" ? "Travel day" : "Rest day"}</small>}</strong>
-        <span className="tp-chain">{names.length ? names.map((name, index) => <Fragment key={index}>
-          {index > 0 && <ArrowRight size={13} aria-label="then" />}<span>{name}</span></Fragment>) : "No activities planned"}</span>
-      </button></li>;
-    })}</ol>
-    {weather?.key === weatherKey && <PackingHints days={weather.days} />}
-    {!preview && <CopyTrip trip={trip} />}
-    <section className="tp-overview-section" aria-labelledby="unplanned-title">
-      <h3 id="unplanned-title">To be planned</h3>
-      {trip.activities.some(item => !item.start_time) ? <ul className="tp-unplanned">
-        {trip.activities.filter(item => !item.start_time).map(item => <li key={item.id}>
-          <button type="button" className="button quiet" onClick={() => {
-            setShowOverview(false);
-            selectStop(item.id, item.day);
-          }}><span>{item.place.name}</span><small>{dateLabel(item.day, { month: "short", day: "numeric" })}</small></button>
-        </li>)}
-      </ul> : <p className="tp-overview-empty">Stops without a start time will appear here.</p>}
-    </section>
-    <StudioNotes key={trip.id} notes={trip.notes ?? ""} editable={timelineEditable} busy={busy} onSave={notes => run(async () => {
+  const overview = <StudioOverview trip={trip} dates={dates} dayColors={dayColors} weatherDays={weather?.key === weatherKey ? weather.days : undefined}
+    preview={preview} editable={timelineEditable} busy={busy} onDay={selectDay} onStop={(id, date) => { setShowOverview(false); selectStop(id, date); }}
+    onNotes={notes => run(async () => {
       sync(await request<Trip>(`/trips/${trip.id}/notes`, "PUT", { notes, revision: trip.revision }));
       setNotice("Trip notes saved");
-    }, true)} />
-  </section>;
+    }, true)} />;
 
   const dayCost = costLevel(activities);
   const sky = weather?.key === weatherKey ? weather.days.find(item => item.date === day) : undefined;
@@ -1013,15 +988,7 @@ export default function Studio() {
       } : undefined} />
   </div>;
 
-  const bookings = <section className="tp-bookings" aria-label="Bookings">
-    <h2>Bookings</h2>
-    <p>Transfers and reservations you have already arranged. Schedule checks keep their times fixed.</p>
-    {preview ? <p>Sample trips have no bookings.</p> : allCommitments.length ? <ul>{allCommitments.map(item => <li key={item.id}>
-      <span className="tp-booking-icon"><Ticket size={17} aria-hidden="true" /></span>
-      <span><strong>{item.title}</strong><small>{dateLabel(item.trip_day, { weekday: "short", month: "short", day: "numeric" })} · {item.start.time.slice(0, 5)} {item.start.timezone} · {item.category ?? item.kind}</small></span>
-    </li>)}</ul> : <p className="tp-empty-line">No transfers or reservations yet.</p>}
-    {!preview && <Link className="button secondary" href={"/trips/" + trip.id + "/commitments"}><Ticket size={15} aria-hidden="true" /> Manage commitments</Link>}
-  </section>;
+  const bookings = <StudioBookings tripId={trip.id} preview={preview} commitments={allCommitments} />;
 
   return <>
     <a href="#itinerary" className="skip-link">Skip to itinerary</a>
