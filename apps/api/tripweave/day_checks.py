@@ -208,6 +208,10 @@ def wish_checks(days: list[dict], touched: set) -> list[str]:
         for stop in day["stops"]:
             if stop.get("locked") or stop["category"] == "Stay":
                 continue
+            named = planning_style.mentions(stop["name"], tuple(wanted.get("skip_places") or ()))
+            if named:
+                found.append(f"Day {day['day']}: the traveller asked to leave out {named}, but {stop['name']} is planned; replace it or remove it")
+                continue
             kind = planning_style.avoided(stop, wanted["avoid"])
             if kind:
                 found.append(f"Day {day['day']}: the traveller asked for no {kind} that day, but {stop['name']} is planned; "

@@ -98,6 +98,7 @@ const visualInterests = [
   { value: "Food", label: "Food", icon: Utensils }, { value: "Sightseeing", label: "Sightseeing", icon: Camera },
   { value: "Shopping", label: "Shopping", icon: ShoppingBag },
 ] as const;
+const WEEKDAY_WISH = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday):/;
 const emptyBrief: Brief = { destination: null, destinations: [], start_date: null, end_date: null, pace: null, travelers: 1,
   interests: [], must_visit: [], protect_arrival: false, questions: [], interpretation: "local" };
 const dayMs = 86400000;
@@ -842,6 +843,8 @@ export function PromptPlanner({ structured = false, initialDestination, signedOu
           <h3 id="prompt-wishes-title">How you want your days</h3>
           <ul>{brief.wishes!.map(wish => <li key={wish}>{wish}</li>)}</ul>
           <p>The planner keeps to these. Ask the assistant to change them at any time.</p>
+          {undated && brief.wishes!.some(wish => WEEKDAY_WISH.test(wish)) &&
+            <p className="prompt-wishes-note">No dates yet, so a wish for a weekday falls on a placeholder day. Add dates to plan it on the right day.</p>}
         </section>}
         <fieldset className="prompt-route"><legend>Destinations in travel order</legend>
           {route.map((stop, index) => <div key={stop.id} className="prompt-stop">

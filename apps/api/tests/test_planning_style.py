@@ -109,3 +109,32 @@ def test_two_days_in_one_sentence_keep_their_own_wishes():
     assert both.days["saturday"].focus == both.days["sunday"].focus == {"shopping"}
     uffizi = planning_style.read("We booked the Uffizi for the morning of day 2, keep the afternoon of day 2 free.")
     assert uffizi.days["day 2"].free == {"afternoon"}
+
+
+def test_named_places_to_see_and_to_skip_are_read_from_the_request():
+    style = planning_style.read("We must see the Louvre and Sainte-Chapelle, but skip the Eiffel Tower. No museums on Friday.")
+    assert style.must_see == ("Louvre", "Sainte-Chapelle") and style.skip_places == ("Eiffel Tower",)
+    # A kind of place in lower case is not a name; weekdays are never places.
+    assert planning_style.read("We want to see museums on Friday").must_see == ()
+    assert planning_style.read("Definitely visit Park Güell, Casa Batlló and the Sagrada Familia").must_see == (
+        "Park Güell", "Casa Batlló", "Sagrada Familia")
+    later = planning_style.for_texts(["We must see the Louvre", "Actually skip the Louvre, we've been"])
+    assert later.must_see == () and later.skip_places == ("Louvre",)
+    assert "Must see: Louvre, Sainte-Chapelle" in planning_style.summary(style)
+
+
+def test_step_free_access_is_read_and_shortens_the_walks():
+    for text in ("My mother uses a wheelchair", "We need step-free places", "We have a stroller", "She can't climb stairs"):
+        style = planning_style.read(text)
+        assert style.step_free, text
+        rules = planning_style.day_rules(style, weekday="Monday", number=1, count=3)
+        assert rules["step_free"] and rules["walking"] == "short", text
+    assert not planning_style.read("We love climbing the stairs to viewpoints").step_free
+
+
+def test_a_place_the_traveller_left_out_is_flagged_when_planned():
+    style = planning_style.read("Skip the Eiffel Tower please")
+    rules = planning_style.day_rules(style, weekday="Monday", number=1, count=2)
+    day = {"day": 1, "plan_rules": rules, "stops": [
+        {"name": "Eiffel Tower Summit", "category": "Sightseeing", "start_time": "10:00", "duration_minutes": 90, "locked": False}]}
+    assert any("leave out Eiffel Tower" in line for line in day_checks.wish_checks([day], {1}))

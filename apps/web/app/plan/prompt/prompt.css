@@ -146,3 +146,5 @@
 @media (max-width: 420px) {
   .prompt-confirm .atlas-fields { grid-template-columns: minmax(0, 1fr); }
 }
+
+.prompt-wishes .prompt-wishes-note { font-weight: 600; }

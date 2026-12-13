@@ -1153,3 +1153,16 @@ def test_a_small_change_on_a_planned_trip_still_saves_at_once(app, monkeypatch):
         assert any(event["type"] == "itinerary" for event in events)
         after = client.get(f"/api/v1/trips/{trip['id']}").json()
         assert after["revision"] == rows["revision"] + 1 and len(after["activities"]) == len(rows["activities"]) - 1
+
+
+def test_weekday_wishes_wait_for_dates_on_an_undated_trip():
+    from tripweave import assistant_tools, planning_style
+
+    style = planning_style.read("Friday should be mostly shopping, no museums, and leave the evening free")
+    undated = [{"day": number, "weekday": None} for number in range(1, 7)]
+    days = assistant_tools._with_rules(style, {}, {}, undated)
+    # No day is Friday yet, so no day gets Friday's free evening or its museum ban: they wait for real dates.
+    assert all(day["plan_rules"]["evening"] != "free" and "museums" not in day["plan_rules"]["avoid"] for day in days)
+    assert days[0]["plan_rules"]["weekday_wishes_waiting"] == ["Friday"]
+    dated = assistant_tools._with_rules(style, {}, {}, [{"day": 1, "weekday": "Thursday"}, {"day": 2, "weekday": "Friday"}])
+    assert dated[1]["plan_rules"]["evening"] == "free" and "weekday_wishes_waiting" not in dated[1]["plan_rules"]

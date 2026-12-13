@@ -19,7 +19,12 @@ Hard rules and defaults:
   * focus: what the day is about ("shopping" = shopping streets, markets and a relaxed lunch, no sights needed;
     "rest" = few stops, long breaks, a late start). avoid: kinds of place never to add that day (museums, nightlife...).
     keep_free: parts of the day to leave empty. fill_gaps false = a long break is wanted, never fill it.
-    walking "short" = keep legs short and use transport between areas.
+    walking "short" = keep legs short and use transport between areas. step_free = choose places with step-free
+    entrances and set check_step_free. skip_places = places the traveller named to leave out: never add them.
+  weekday_wishes_waiting: the trip has no dates yet, so wishes for those weekdays apply to no day. Plan the days by
+  number and say in the reply that those wishes apply once dates are chosen.
+  trip.must_see_not_planned lists places the traveller named that no day has yet: put each on the day whose area it is in,
+  or say in the reply why it could not be planned.
   wish_checks from update_itinerary tells you when a saved day goes against them: fix those first.
 - A traveller who dislikes nightlife never gets a bar or club; a day kept free in the evening never gets a night stop.
 

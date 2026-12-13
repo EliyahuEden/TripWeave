@@ -110,9 +110,12 @@ def _get_itinerary(turn: Turn) -> dict:
                      "end_date": str(trip.end_date) if trip.end_date else None, "days": len(days),
                      "preferences": trip.preferences or {}, "brief": {k: v for k, v in brief.items() if k in (
                          "pace", "interests", "themes", "companions", "budget", "notes", "travelers")},
-                     "stages": trip.stages or [], **({"traveller_wishes": wishes} if (wishes := planning_style.summary(style)) else {})},
+                     "stages": trip.stages or [], **({"traveller_wishes": wishes} if (wishes := planning_style.summary(style)) else {}),
+                     # Places the traveller named that no day has yet: plan each on a day near it, or say why not.
+                     **({"must_see_not_planned": missing} if (missing := [name for name in style.must_see if not any(
+                         planning_style.mentions(stop["name"], (name,)) for stops in by_day.values() for stop in stops)]) else {})},
             "days": _with_outline(turn, db, trip.preferences or {}, _with_rules(style, trip.preferences or {}, brief, [
-                {"day": index + 1, "date": str(day), "weekday": day.strftime("%A"), "city": city,
+                {"day": index + 1, "date": str(day), "weekday": day.strftime("%A") if trip.start_date else None, "city": city,
                  **({"sunset": dusk} if (dusk := _sunset(city, day, trip.timezone)) else {}),
                  **({"weather": sky} if (sky := _weather(city, day, trip.timezone)) else {}), "stops": by_day.get(day, [])}
                 for index, (day, city) in enumerate(zip(days, _day_cities(summary.destinations, trip.stages, days)))])),
@@ -143,9 +146,13 @@ def traveller_style(db: Session, trip: Trip, request_text: str = "", home_id: st
 def _with_rules(style: planning_style.Style, preferences: dict, brief: dict, days: list[dict]) -> list[dict]:
     """Each day's soft rules after the traveller's wishes: the checks and the model read the same ones."""
     pace = preferences.get("pace") or brief.get("pace") or ""
+    # A trip without dates has placeholder days: "Friday" names no day yet, so its wishes wait for real dates.
+    waiting = [key.capitalize() for key in style.days if key in planning_style.WEEKDAYS] if days and days[0]["weekday"] is None else []
     for day in days:
-        day["plan_rules"] = planning_style.day_rules(style, weekday=day["weekday"], number=day["day"], count=len(days),
+        day["plan_rules"] = planning_style.day_rules(style, weekday=day["weekday"] or "", number=day["day"], count=len(days),
                                                      pace=pace, rhythm=preferences.get("rhythm") or "")
+        if waiting:
+            day["plan_rules"]["weekday_wishes_waiting"] = waiting
     return days
 
 

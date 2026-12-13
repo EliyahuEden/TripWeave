@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import itinerary_edits
-from .assistant_tools import _days_added_to, _doubled_places, _far_places, _repeated_places
+from .assistant_tools import traveller_style, _days_added_to, _doubled_places, _far_places, _repeated_places
 from .assistant_turn import Turn
 from .models import Trip, TripMember
 from .assistant_review import (
@@ -70,7 +70,7 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
         before = trip.revision
         long_travel: list[str] = []
         visit_checks: dict[str, list[str]] = {}
-        step_free = turn.step_free or args.get("check_step_free") is True
+        step_free = turn.step_free or args.get("check_step_free") is True or traveller_style(db, trip, turn.request_text, turn.home_id).step_free
         try:
             changes, warnings = itinerary_edits.apply(
                 db, trip, turn.actor_id, operations, turn.refs, long_travel=long_travel,

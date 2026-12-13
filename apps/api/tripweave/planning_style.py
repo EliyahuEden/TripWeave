@@ -64,6 +64,18 @@ LOW_WALKING = re.compile(
     r"\b(?:minimal|limited|little|not much|less|minimum|no long|short) walk(?:ing|s)?\b|\bcan'?t walk (?:far|much|long)\b"
     r"|\bbad (?:knees|back|hip)\b|\bwheelchair\b|\bmobility\b|\bwalk as little\b|\bstroller\b|\bpushchair\b")
 FREE_TIME = re.compile(r"\b(?:frequent|plenty of|lots of|regular) breaks\b|\bfew (?:scheduled )?(?:attractions|sights|activities|stops)\b|\bfree time\b|\bdowntime\b|\bspontaneous\b|\bunplanned time\b|\btime to (?:wander|explore on our own)\b|\bnot every hour\b")
+STEP_FREE = re.compile(r"\bwheelchairs?\b|\bstep[- ]free\b|\bstroller\b|\bpushchair\b|\bpram\b|\b(?:no|avoid|can'?t (?:do|climb|manage)|cannot (?:do|climb|manage)) (?:steep )?(?:stairs|steps)\b"
+                       r"|\b(?:lifts?|elevators?) only\b|\bwalking (?:frame|aid)\b|\bmobility (?:aid|scooter|issues?)\b")
+# A place named in the request: capitalised words after a "must see" or "skip" phrase. Read from the original text, since
+# the capitals are what tell a name ("the Louvre") from a kind ("museums").
+NAME = r"(?:the\s+)?[A-Z][\w'’-]*(?:\s+(?:(?:of|de|la|le|del|di|da|du|the|and|&|des|van|von)\s+)?[A-Z0-9][\w'’-]*)*"
+MUST_SEE = re.compile(r"(?i:\b(?:must[- ]sees?|must[- ]visit|have to see|has to include|want to see|would love to see|don'?t want to miss|do not want to miss"
+                      r"|can'?t miss|cannot miss|definitely (?:see|visit)|make sure (?:we|to) (?:see|visit|include))\b:?\s+)(?P<names>"
+                      + NAME + r"(?:\s*(?:,|\band\b)\s*" + NAME + r")*)")
+SKIP_PLACE = re.compile(r"(?i:\b(?:skip|avoid|not interested in|no need to see|don'?t take us to|do not take us to|already (?:seen|visited|been to)"
+                        r"|we'?ve (?:seen|been to|done))\b:?\s+)(?P<names>" + NAME + r"(?:\s*(?:,|\band\b)\s*" + NAME + r")*)")
+NOT_NAMES = {*(day.capitalize() for day in WEEKDAYS), "I", "We", "Day", "Christmas", "January", "February", "March", "April", "May",
+             "June", "July", "August", "September", "October", "November", "December", "Easter"}
 KIDS = re.compile(r"\b(?:kids|children|toddlers?|baby|babies|our son|our daughter|little ones)\b")
 NIGHTLIFE = re.compile(r"\bnightlife\b|\bclubs?\b|\bclubbing\b|\bbar hopping\b|\bgoing out at night\b|\bparty\b")
 
@@ -102,6 +114,9 @@ class Style:
     walking: str = ""         # low
     free_time: bool = False
     kids: bool = False
+    step_free: bool = False
+    must_see: tuple[str, ...] = ()     # places the traveller named to include
+    skip_places: tuple[str, ...] = ()  # places the traveller named to leave out
     every_day: DayWish = DayWish()
     days: dict[str, DayWish] = field(default_factory=dict)   # "friday", "day 3", "first", "last"
 
@@ -112,6 +127,10 @@ class Style:
         return replace(self, mornings=later.mornings or self.mornings, evenings=later.evenings or self.evenings,
                        meals=later.meals or self.meals, walking=later.walking or self.walking,
                        free_time=self.free_time or later.free_time, kids=self.kids or later.kids,
+                       step_free=self.step_free or later.step_free,
+                       # Named later wins: "skip the Louvre" after "we must see the Louvre" leaves it out.
+                       must_see=_names([*(name for name in self.must_see if not _named(name, later.skip_places)), *later.must_see]),
+                       skip_places=_names([*(name for name in self.skip_places if not _named(name, later.must_see)), *later.skip_places]),
                        every_day=self.every_day.merged(later.every_day), days=days)
 
     def wish(self, weekday: str, number: int, count: int) -> DayWish:
@@ -181,9 +200,40 @@ def _clause_wish(clause: str) -> tuple[DayWish, bool]:
     return DayWish(frozenset(focus), frozenset(avoid), frozenset(free), frozenset(wanted)), single
 
 
+def _names(found: list[str]) -> tuple[str, ...]:
+    seen, result = set(), []
+    for name in found:
+        if name.casefold() not in seen:
+            seen.add(name.casefold())
+            result.append(name)
+    return tuple(result)
+
+
+def _named(name: str, names) -> bool:
+    key = name.casefold()
+    return any(key in other.casefold() or other.casefold() in key for other in names)
+
+
+def named_places(text: str, pattern: re.Pattern) -> tuple[str, ...]:
+    found = []
+    for match in pattern.finditer(text or ""):
+        for part in re.split(r"\s*,\s*|\s+and\s+", match["names"]):
+            name = re.sub(r"^the\s+", "", part.strip(" .'’"), flags=re.IGNORECASE)
+            if name and name not in NOT_NAMES and not re.fullmatch(r"Day\s+\d+", name):
+                found.append(name)
+    return _names(found)
+
+
+def mentions(name: str, places: tuple[str, ...]) -> str | None:
+    """The named place this stop name is, or None: "Louvre" matches "Musée du Louvre"."""
+    key = plain(name)
+    return next((place for place in places if plain(place) in key or (len(key) > 3 and key in plain(place))), None)
+
+
 def read(text: str) -> Style:
     """The style one piece of the traveller's writing asks for. Empty text gives the defaults."""
-    text = plain(text or "")
+    original = text or ""
+    text = plain(original)
     if not text.strip():
         return Style()
     style = Style(
@@ -193,6 +243,9 @@ def read(text: str) -> Style:
         walking="low" if LOW_WALKING.search(text) else "",
         free_time=bool(FREE_TIME.search(text)),
         kids=bool(KIDS.search(text)),
+        step_free=bool(STEP_FREE.search(text)),
+        must_see=named_places(original, MUST_SEE),
+        skip_places=named_places(original, SKIP_PLACE),
     )
     every, days, last_keys = DayWish(), {}, []
     for sentence in re.split(r"(?<=[.!?\n])\s*", text):
@@ -263,7 +316,8 @@ def day_rules(style: Style, *, weekday: str, number: int, count: int, pace: str 
         "min_sights": 3 if sight_day and pace != "relaxed" and "sightseeing" not in wish.avoid else 0,
         "fill_gaps": not (rest or style.free_time or style.kids or pace == "relaxed" or keep_free),
         "avoid": sorted(wish.avoid), "focus": sorted(wish.focus), "keep_free": keep_free,
-        "walking": "short" if style.walking == "low" or style.kids else "normal",
+        "walking": "short" if style.walking == "low" or style.kids or style.step_free else "normal",
+        "step_free": style.step_free, "skip_places": list(style.skip_places),
     }
     rules["why"] = _why(wish, style, rules)
     return rules
@@ -287,6 +341,8 @@ def _why(wish: DayWish, style: Style, rules: dict) -> list[str]:
         said.append("little walking")
     if style.kids:
         said.append("travelling with children")
+    if style.step_free:
+        said.append("step-free access")
     if style.evenings == "quiet":
         said.append("early evenings")
     if style.free_time:
@@ -315,6 +371,10 @@ def summary(style: Style) -> list[str]:
     trip_wide = _why(style.every_day, style, {"keep_free": sorted(style.every_day.free, key=PARTS.index)})
     if trip_wide:
         lines.append("Every day: " + ", ".join(trip_wide))
+    if style.must_see:
+        lines.append("Must see: " + ", ".join(style.must_see))
+    if style.skip_places:
+        lines.append("Leave out: " + ", ".join(style.skip_places))
     for key, wish in style.days.items():
         said = _why(wish, Style(), {"keep_free": sorted(wish.free, key=PARTS.index)})
         if said:
