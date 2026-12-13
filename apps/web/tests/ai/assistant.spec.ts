@@ -393,3 +393,32 @@ test("trip mode says when to leave for the next stop, with Google's travel time 
   await expect(leave).toContainText(/^Leave Tile Museum by \d\d:\d\d · \d+ min (walk|by transit|drive) · Google Maps$/);
   await expect(leave.getByRole("link", { name: "Google Maps" })).toHaveAttribute("href", /google\.com\/maps/);
 });
+
+test("finds live places in the Ideas search, adds one to the day, and asks the AI about another", async ({ page }) => {
+  const trip = await newTrip(page);
+  await page.goto(`/trips/${trip.id}/studio`);
+  const views = page.getByRole("group", { name: "Studio view" });
+  if (await views.isVisible()) await views.getByRole("button", { name: "List", exact: true }).click();
+  const editor = page.getByRole("region", { name: "Itinerary editor" });
+  await editor.getByRole("group", { name: "Itinerary panel" }).getByRole("button", { name: "Ideas", exact: true }).click();
+  await editor.getByText("Explore places", { exact: true }).click();
+  const cards = editor.locator(".studio-discovery").first();
+  await cards.getByLabel("Search places").fill("viewpoints");
+  await cards.getByRole("button", { name: "Search", exact: true }).click();
+  const first = cards.locator("li").first();
+  await expect(first.getByText(/Google Maps · \d\.\d/)).toBeVisible();
+  await expect(first.getByRole("link", { name: "Google Maps" })).toHaveAttribute("href", /google/);
+  const name = (await first.locator("strong").textContent())!;
+  await first.getByRole("button", { name: `Add to day: ${name}` }).click();
+  await expect.poll(() => stops(page, trip.id)).toEqual([`2027-05-10 ${name}`]);
+
+  await editor.getByRole("group", { name: "Itinerary panel" }).getByRole("button", { name: "Ideas", exact: true }).click();
+  const again = editor.locator(".studio-discovery").first();
+  if (!await again.getByLabel("Search places").isVisible()) await editor.getByText("Explore places", { exact: true }).click();
+  await again.getByLabel("Search places").fill("viewpoints");
+  await again.getByRole("button", { name: "Search", exact: true }).click();
+  const other = again.locator("li").filter({ hasNotText: name }).first();
+  const otherName = (await other.locator("strong").textContent())!;
+  await other.getByRole("button", { name: `Ask AI about ${otherName}` }).click();
+  await expect(page.getByRole("region", { name: "AI trip assistant" }).getByText(`Does ${otherName} fit day 1?`, { exact: false })).toBeVisible();
+});

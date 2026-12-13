@@ -1075,3 +1075,9 @@ button.tp-trip-dates:hover:not(:disabled) { background: var(--tp-hover); color: 
   .ta-pool li { animation: none; }
   .ta-meter progress::-webkit-progress-value { transition: none; }
 }
+
+.studio-discovery-search { display: flex; gap: 6px; margin: 8px 0; }
+.studio-discovery-search label { flex: 1; }
+.studio-discovery-search input { width: 100%; min-height: 44px; }
+.studio-discovery-search .button { min-width: 44px; min-height: 44px; }
+.studio-discovery .link-button { border: 0; background: none; padding: 0; color: var(--tp-blue, #1769e0); text-decoration: underline; cursor: pointer; font: inherit; }

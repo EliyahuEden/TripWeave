@@ -587,9 +587,9 @@ export default function Studio() {
   </div>;
 
   function addSuggestion(place: MapSuggestion) {
-    if (place.article_id) {
+    if (place.article_id || place.maps_url) {
       updateActivity("POST", "", { day, duration_minutes: place.duration_minutes, start_time: null, locked: false,
-        notes: `Location reference: https://en.wikipedia.org/?curid=${place.article_id}`,
+        notes: place.article_id ? `Location reference: https://en.wikipedia.org/?curid=${place.article_id}` : `Google Maps: ${place.maps_url}`,
         place: { name: place.name, category: place.category, latitude: place.latitude, longitude: place.longitude } }, "Place added", saved => {
         const added = saved.activities.filter(activity => activity.day === day).at(-1);
         setPanelTab("itinerary");
@@ -993,7 +993,9 @@ export default function Studio() {
 
   const ideas = preview ? <div className="tp-empty-tab"><Lightbulb size={22} aria-hidden="true" /><strong>Copy this sample to collect ideas</strong>
     <span>Save places and search nearby references in your own copy.</span></div> : <div className="tp-ideas">
-    <StudioDiscovery catalog={cityCatalog} activity={focused} saved={savedCatalog} editable={canEdit}
+    <StudioDiscovery tripId={trip.id} catalog={cityCatalog} activity={focused} saved={savedCatalog} editable={canEdit}
+      dayStops={activities.filter(item => item.day === day)} dayNumber={Math.max(1, dayIndex + 1)}
+      onAsk={timelineEditable && aiReady ? text => askAssistant(text) : undefined}
       onMap={showSuggestion} onAdd={addSuggestion} onSave={async place => {
         const exists = savedCatalog.includes(place.id);
         await request("/catalog/saved/" + place.id, exists ? "DELETE" : "PUT");

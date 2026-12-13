@@ -389,3 +389,34 @@ test("rejects oversized JSON at the web API boundary", async ({ request }) => {
   expect(result.status()).toBe(413);
   expect(result.headers()["cache-control"]).toBe("no-store");
 });
+
+test("searches sample places in one box, finds similar places and ranks by the day's free time", async ({ page }) => {
+  expect((await page.request.post("/api/v1/auth/guest")).status()).toBe(201);
+  const trip = await (await page.request.post("/api/v1/trips/sample")).json() as Trip;
+  await page.goto("/trips/" + trip.id + "/studio");
+  await expect(page.locator("#trip-title")).toBeVisible();
+  const mode = page.getByRole("group", { name: "Studio view" });
+  if (await mode.isVisible()) await mode.getByRole("button", { name: "List", exact: true }).click();
+  const editor = page.getByRole("region", { name: "Itinerary editor" });
+  await editor.getByRole("group", { name: "Itinerary panel" }).getByRole("button", { name: "Ideas", exact: true }).click();
+  await editor.getByText("Explore places", { exact: true }).click();
+  const cards = editor.locator(".studio-discovery").first();
+  await expect(cards.getByText(/fits the free time \d\d:\d\d–\d\d:\d\d/).first()).toBeVisible();
+
+  await cards.getByLabel("Search places").fill("jinli");
+  await cards.getByRole("button", { name: "Search", exact: true }).click();
+  // This server has no live search: the box still finds sample places, and says live search is off.
+  await expect(cards.getByText("Showing sample places.")).toBeVisible();
+  await expect(cards.getByText("Jinli Ancient Street", { exact: true })).toBeVisible();
+  await expect(cards.locator("li")).toHaveCount(1);
+
+  await cards.getByLabel("Search places").fill("opera");
+  await cards.getByRole("button", { name: "Search", exact: true }).click();
+  await cards.getByRole("button", { name: "Find places like Sichuan Opera" }).click();
+  await expect(cards.getByText("Places like Sichuan Opera")).toBeVisible();
+  // The same kind of place: the sample catalog's other culture stop.
+  await expect(cards.getByText("Wenshu Monastery", { exact: true })).toBeVisible();
+  await expect(cards.getByText("Sichuan Opera", { exact: true })).toHaveCount(0);
+  await cards.getByRole("button", { name: "Back to suggestions" }).click();
+  await expect(cards.getByRole("group", { name: "Place suggestions" })).toBeVisible();
+});
