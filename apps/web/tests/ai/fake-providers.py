@@ -163,8 +163,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/routes/directions/v2:computeRoutes":
             if body.get("travelMode") == "TRANSIT":
                 line = {"nameShort": "28", "vehicle": {"type": "TRAM"}}
+                ride = {"transitLine": line, "headsign": "Campo Ourique", "stopCount": 9,
+                        "stopDetails": {"departureStop": {"name": "Sé"}, "arrivalStop": {"name": "Estrela"}}}
                 return self.send(200, {"routes": [{"duration": "1080s", "distanceMeters": 4200, "legs": [{"steps": [
-                    {"travelMode": "WALK"}, {"travelMode": "TRANSIT", "transitDetails": {"transitLine": line}}]}]}]})
+                    {"travelMode": "WALK", "staticDuration": "240s"},
+                    {"travelMode": "TRANSIT", "staticDuration": "720s", "transitDetails": ride},
+                    {"travelMode": "WALK", "staticDuration": "120s"}]}]}]})
             return self.send(200, {"routes": [{"duration": "380s", "distanceMeters": 520}]})
         if self.path == "/routes/distanceMatrix/v2:computeRouteMatrix":
             def latitude(point):

@@ -109,9 +109,12 @@ export type PlanningEvidence = {
   transit: (Estimate & { from_id: string; to_id: string; minutes: number })[];
 };
 
+/** One part of a transit journey from Google Maps: a walk, or a ride on one line between two named stops. */
+export type RouteStep = { mode: "walk" | "ride"; minutes: number; line?: string | null; board?: string | null; alight?: string | null;
+  stops?: number | null; headsign?: string | null; departs?: string | null };
 export type RouteLeg = {
   from_id: string; to_id: string; mode: "walk" | "transit" | "drive"; minutes: number; meters: number;
-  lines: string[]; typical: boolean; directions_url: string;
+  lines: string[]; typical: boolean; directions_url: string; steps?: RouteStep[];
 };
 export type DayRoutes = { available: boolean; source: string | null; legs: RouteLeg[]; message: string | null };
 

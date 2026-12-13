@@ -358,3 +358,21 @@ def test_a_long_walk_still_compares_transit():
     options = day_routes.leg_options(routes, a, b, date(2027, 5, 10), ZoneInfo("Europe/Lisbon"), lambda key: None,
                                      stop_at_short_walk=True)
     assert [call[2] for call in routes.calls] == ["walk", "transit", "drive"] and len(options) >= 2
+
+
+def test_parse_route_reads_each_ride_and_merges_the_walks_between():
+    walk = lambda seconds: {"travelMode": "WALK", "staticDuration": f"{seconds}s"}  # noqa: E731
+    ride = {"travelMode": "TRANSIT", "staticDuration": "720s", "transitDetails": {
+        "transitLine": {"nameShort": "28", "vehicle": {"type": "TRAM"}}, "headsign": "Campo Ourique", "stopCount": 7,
+        "stopDetails": {"departureStop": {"name": "Martim Moniz"}, "arrivalStop": {"name": "Estrela"}},
+        "localizedValues": {"departureTime": {"time": {"text": "10:14"}}}}}
+    reply = {"routes": [{"duration": "1500s", "distanceMeters": 4100, "legs": [{"steps": [walk(120), walk(60), ride, walk(240)]}]}]}
+    found = day_routes.parse_route(reply)
+    assert [step.model_dump(exclude_none=True) for step in found.steps] == [
+        {"mode": "walk", "minutes": 3},
+        {"mode": "ride", "minutes": 12, "line": "Tram 28", "board": "Martim Moniz", "alight": "Estrela", "stops": 7,
+         "headsign": "Campo Ourique", "departs": "10:14"},
+        {"mode": "walk", "minutes": 4},
+    ]
+    # A walk-only answer keeps no steps: the leg already says it is a walk.
+    assert day_routes.parse_route({"routes": [{"duration": "300s", "distanceMeters": 400, "legs": [{"steps": [walk(300)]}]}]}).steps == []

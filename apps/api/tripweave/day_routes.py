@@ -49,6 +49,12 @@ FIELDS = ",".join((
     "routes.legs.steps.transitDetails.transitLine.nameShort",
     "routes.legs.steps.transitDetails.transitLine.name",
     "routes.legs.steps.transitDetails.transitLine.vehicle.type",
+    "routes.legs.steps.staticDuration",
+    "routes.legs.steps.transitDetails.headsign",
+    "routes.legs.steps.transitDetails.stopCount",
+    "routes.legs.steps.transitDetails.stopDetails.departureStop.name",
+    "routes.legs.steps.transitDetails.stopDetails.arrivalStop.name",
+    "routes.legs.steps.transitDetails.localizedValues.departureTime.time.text",
 ))
 
 
@@ -59,6 +65,18 @@ class Stop(BaseModel):
     departs: datetime | None = None
 
 
+class RouteStep(BaseModel):
+    """One part of a transit journey, as Google Maps gives it: a walk, or a ride on one line between two named stops."""
+    mode: Literal["walk", "ride"]
+    minutes: int
+    line: str | None = None
+    board: str | None = None
+    alight: str | None = None
+    stops: int | None = None
+    headsign: str | None = None
+    departs: str | None = None
+
+
 class RouteLeg(BaseModel):
     from_id: str
     to_id: str
@@ -66,6 +84,7 @@ class RouteLeg(BaseModel):
     minutes: int
     meters: int
     lines: list[str] = []
+    steps: list[RouteStep] = []
     typical: bool = False
     directions_url: str
 
@@ -81,6 +100,7 @@ class Found(BaseModel):
     minutes: int
     meters: int
     lines: list[str] = []
+    steps: list[RouteStep] = []
 
 
 class RoutesProvider(Protocol):
@@ -141,13 +161,40 @@ def parse_route(reply: object) -> Found | None:
     if seconds is None or type(meters) is not int or not 0 <= meters <= 2_000_000:
         return None
     lines: list[str] = []
-    for leg in route.get("legs") or []:
-        for step in (leg.get("steps") or []) if isinstance(leg, dict) else []:
-            if isinstance(step, dict) and step.get("travelMode") == "TRANSIT":
-                label = _line(step.get("transitDetails"))
-                if label and label not in lines:
-                    lines.append(label)
-    return Found(minutes=max(1, math.ceil(seconds / 60)), meters=meters, lines=lines[:4])
+    steps = [step for leg in route.get("legs") or [] if isinstance(leg, dict) for step in leg.get("steps") or [] if isinstance(step, dict)]
+    for step in steps:
+        if step.get("travelMode") == "TRANSIT":
+            label = _line(step.get("transitDetails"))
+            if label and label not in lines:
+                lines.append(label)
+    return Found(minutes=max(1, math.ceil(seconds / 60)), meters=meters, lines=lines[:4],
+                 steps=_steps(steps) if lines else [])
+
+
+def _text(value: object, limit: int = 80) -> str | None:
+    return value.strip()[:limit] or None if isinstance(value, str) else None
+
+
+def _steps(raw: list[dict]) -> list[RouteStep]:
+    """A transit journey's parts in order, its many turn-by-turn walking steps merged into one walk between rides."""
+    found: list[RouteStep] = []
+    for step in raw:
+        seconds = _seconds(step.get("staticDuration")) or 0
+        if step.get("travelMode") != "TRANSIT":
+            if found and found[-1].mode == "walk":
+                found[-1].minutes += round(seconds / 60)
+            elif seconds:
+                found.append(RouteStep(mode="walk", minutes=round(seconds / 60)))
+            continue
+        details = step.get("transitDetails") if isinstance(step.get("transitDetails"), dict) else {}
+        stops = details.get("stopDetails") if isinstance(details.get("stopDetails"), dict) else {}
+        name = lambda key: _text((stops.get(key) or {}).get("name")) if isinstance(stops.get(key), dict) else None  # noqa: E731
+        count = details.get("stopCount")
+        departs = ((details.get("localizedValues") or {}).get("departureTime") or {}).get("time") if isinstance(details.get("localizedValues"), dict) else None
+        found.append(RouteStep(mode="ride", minutes=max(1, round(seconds / 60)), line=_line(details), board=name("departureStop"),
+                               alight=name("arrivalStop"), stops=count if type(count) is int and 0 < count < 200 else None,
+                               headsign=_text(details.get("headsign")), departs=_text((departs or {}).get("text"), 20) if isinstance(departs, dict) else None))
+    return [step for step in found if step.mode == "ride" or step.minutes > 0][:12]
 
 
 class GoogleRoutesProvider:
@@ -279,7 +326,7 @@ def day_routes(provider: RoutesProvider, stops: list[Stop], day: date, zone: Zon
                 # A transit answer with no line in it is a walk Google found faster.
                 mode = "walk" if mode == "transit" and not found.lines else mode
                 legs.append(RouteLeg(from_id=a.id, to_id=b.id, mode=mode, minutes=found.minutes, meters=found.meters,
-                                     lines=found.lines if mode == "transit" else [], typical=typical and mode == "transit",
+                                     lines=found.lines if mode == "transit" else [], steps=found.steps if mode == "transit" else [], typical=typical and mode == "transit",
                                      directions_url=directions_url(a, b, mode, _leaves_at(a, day, leaves))))
                 if not compare_modes:
                     break
@@ -421,7 +468,7 @@ def leg_options(provider: RoutesProvider, a: Stop, b: Stop, day: date, zone: Zon
         if not found or (mode == "transit" and not found.lines):
             continue  # a transit answer with no line is a walk Google found faster
         options.append(RouteLeg(from_id=a.id, to_id=b.id, mode=mode, minutes=found.minutes, meters=found.meters,
-                                lines=found.lines if mode == "transit" else [], typical=typical and mode == "transit",
+                                lines=found.lines if mode == "transit" else [], steps=found.steps if mode == "transit" else [], typical=typical and mode == "transit",
                                 directions_url=directions_url(a, b, mode, _leaves_at(a, day, leaves))))
         if stop_at_short_walk and mode == "walk" and found.minutes <= RECOMMEND_WALK_MINUTES:
             break

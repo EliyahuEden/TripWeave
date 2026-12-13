@@ -4,13 +4,13 @@ import {
   ArrowDown, ArrowLeftRight, ArrowUp, Car, Copy, Footprints, GripVertical, LockKeyhole, MoreHorizontal, Pencil, TrainFront,
   Trash2, Utensils,
 } from "lucide-react";
-import type { DragEvent, MutableRefObject } from "react";
+import { useState, type DragEvent, type MutableRefObject } from "react";
 import { PlaceArea } from "./place-area";
 import { categoryIcons } from "./planner-theme";
 import { StopPhoto, StopPhotoCredit } from "./stop-photo";
 import type { DayTravelLeg } from "./studio-map";
 import type { StopContext } from "./trip-assistant";
-import { placePriceLevels, type Activity, type PlanningEvidence, type RouteLeg, type Trip } from "./types";
+import { placePriceLevels, type Activity, type PlanningEvidence, type RouteLeg, type RouteStep, type Trip } from "./types";
 import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
 
 /** What a stop card can ask the studio to do. */
@@ -40,7 +40,7 @@ export function StudioStop({ activity, index, activities, leg, routedSource, hou
   return <li key={activity.id} data-active={active} data-stop={activity.id}
     onDragOver={event => { if (canEdit && dragId.current) event.preventDefault(); }}
     onDrop={event => { if (canEdit) actions.drop(event, day, activity.position); }}>
-    {index > 0 && (real ? <RoutedLeg leg={real} source={routedSource} /> :
+    {index > 0 && (real ? <RoutedLeg leg={real} source={routedSource} from={activities[index - 1].place} to={activity.place} /> :
       <div className="studio-transit tp-leg"><Footprints size={14} aria-hidden="true" />
       <span>{transit ? <>{transit.minutes} min · {transit.status === "stale" ? "Stale estimate" : "Estimated from previous stop"}<small>{transit.source}</small></> :
         rough ? <>About {rough.minutes} min walk · {distanceLabel(rough.meters)}<small title="Straight-line distance with a detour allowance">estimate</small></> : "Travel time unknown"}</span>
@@ -129,13 +129,36 @@ const legModes = {
 } as const;
 
 /** One leg between stops with a routed travel time, its lines, and a link to step-by-step directions. */
-function RoutedLeg({ leg, source }: { leg: RouteLeg; source: string }) {
+// A browser key restricted to the Maps Embed API (free to use). Without one, a leg links out to Google Maps instead.
+const EMBED_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY;
+const EMBED_MODES = { walk: "walking", transit: "transit", drive: "driving" } as const;
+type Located = { latitude: number | null; longitude: number | null };
+
+function rideLabel(step: RouteStep) {
+  return [step.line ?? "Transit", step.board && `from ${step.board}`, step.alight && `to ${step.alight}`,
+    step.stops ? `${step.stops} ${step.stops === 1 ? "stop" : "stops"}` : "", step.headsign && `towards ${step.headsign}`].filter(Boolean).join(" ");
+}
+
+function RoutedLeg({ leg, source, from, to }: { leg: RouteLeg; source: string; from: Located; to: Located }) {
   const { Icon, label } = legModes[leg.mode];
+  const [showMap, setShowMap] = useState(false);
+  const placed = from.latitude != null && from.longitude != null && to.latitude != null && to.longitude != null;
+  const embed = EMBED_KEY && placed ? `https://www.google.com/maps/embed/v1/directions?key=${encodeURIComponent(EMBED_KEY)}` +
+    `&origin=${from.latitude},${from.longitude}&destination=${to.latitude},${to.longitude}&mode=${EMBED_MODES[leg.mode]}` : null;
   return <div className="studio-transit tp-leg" data-mode={leg.mode}><Icon size={14} aria-hidden="true" />
     <span><span className="tp-leg-main"><strong>{durationLabel(leg.minutes)}</strong> {label} · {distanceLabel(leg.meters)}</span>
       {leg.lines.length > 0 && <span className="tp-leg-lines">{leg.lines.join(", ")}</span>}
       <small title={leg.typical ? "Timetables for this date are not published yet, so this uses the same weekday and time in a week with timetables." : undefined}>
         {source}{leg.typical ? " · typical timetable" : ""}</small></span>
     <a className="tp-leg-directions" href={leg.directions_url} target="_blank" rel="noreferrer" tabIndex={-1} data-card-link>Directions</a>
+    {leg.mode === "transit" && (leg.steps?.length ?? 0) > 0 && <ol className="tp-leg-steps" aria-label="Transit steps">
+      {leg.steps!.map((step, index) => <li key={index} data-mode={step.mode}>
+        {step.mode === "walk" ? `Walk ${durationLabel(step.minutes)}` : <>{step.departs && <time>{step.departs}</time>} {rideLabel(step)} · {durationLabel(step.minutes)}</>}
+      </li>)}
+    </ol>}
+    {embed && <button type="button" className="tp-leg-map-toggle" aria-expanded={showMap} onClick={() => setShowMap(!showMap)}>
+      {showMap ? "Hide route map" : "Show route map"}</button>}
+    {embed && showMap && <iframe className="tp-leg-map" title={`Google Maps route, ${label}`} src={embed} loading="lazy"
+      referrerPolicy="no-referrer-when-downgrade" allowFullScreen />}
   </div>;
 }

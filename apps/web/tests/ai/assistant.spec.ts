@@ -277,6 +277,11 @@ test("shows real walking and transit times between stops, with directions", asyn
   await expect(ride).toContainText("18 min by transit");
   await expect(ride).toContainText("Tram 28");
   await expect(ride.getByRole("link", { name: "Directions" })).toHaveAttribute("href", /google\.com\/maps\/dir\/.*travelmode=transit/);
+  // Each part of the ride, as text: Google route lines are never drawn on the OpenStreetMap map.
+  const steps = ride.getByRole("list", { name: "Transit steps" });
+  await expect(steps.getByRole("listitem")).toHaveText(["Walk 4 min", "Tram 28 from Sé to Estrela 9 stops towards Campo Ourique · 12 min", "Walk 2 min"]);
+  // No browser key for the Maps Embed API on this server, so no embedded route map.
+  await expect(ride.getByRole("button", { name: "Show route map" })).toHaveCount(0);
 });
 
 test("shows a daily limit notice alongside fallback travel estimates", async ({ page }) => {
