@@ -5,7 +5,7 @@ import { tripReturn } from "./journey-routes";
 import { PasswordField } from "./password-field";
 import type { Trip } from "./types";
 
-type Limits = { daily_limit_minutes: number | null; preferred_daily_minutes: number | null };
+export type Limits = { daily_limit_minutes: number | null; preferred_daily_minutes: number | null };
 
 /** The trip's daily activity limit and gentler preferred length, used by the schedule check. */
 export function DailyLimitsForm({ trip, busy, onSave }: { trip: Trip; busy: boolean; onSave: (limits: Limits) => void }) {

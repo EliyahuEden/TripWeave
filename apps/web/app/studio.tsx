@@ -19,11 +19,7 @@ import { StudioLayout, type StudioView } from "./studio-layout";
 import { StudioMap, type DayTravelLeg } from "./studio-map";
 import { StudioDiscovery } from "./studio-discovery";
 import { PlaceFinder, type MapSuggestion } from "./place-finder";
-import { CollaborationPanel } from "./collaboration";
 import { dayLong } from "./planning-review";
-import { JourneyDetails } from "./journey-details";
-import { ItineraryImport } from "./itinerary-import";
-import { ItineraryVersions } from "./itinerary-versions";
 import { supportsStarter } from "./trip-alternatives";
 import { StarterWorkspace } from "./starter-workspace";
 import { PlanningWorkspace } from "./planning-workspace";
@@ -36,12 +32,13 @@ import { StudioStop, type StopActions } from "./studio-stop";
 import { ProposalReview, ScheduleCheck } from "./studio-schedule";
 import { studioRequests } from "./studio-boot";
 import { DayWeatherLine, RainSwap } from "./studio-day-conditions";
-import { AuthForm, DailyLimitsForm } from "./studio-forms";
+import { AuthForm } from "./studio-forms";
+import { dialogTitle, TripPanel, type StudioModal } from "./studio-dialogs";
 import { dayColor } from "./planner-theme";
 import { ApiError, costLevel, dateLabel, dateRange, placePriceLevels, request, timezoneForDay, tripDays, drySwap, type Activity, type Daylight, type DayWeather, type ActivityDetails,
   type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type DayRoutes, type PlanningEvidence, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
-type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "history" | null;
+type Modal = StudioModal | null;
 const ROUTES_DAILY_LIMIT_DETAIL = "Live travel times are paused until tomorrow (daily limit reached).";
 export default function Studio() {
   const router = useRouter();
@@ -621,11 +618,7 @@ export default function Studio() {
     void boot();
   }} />;
 
-  const dialog = modal && <Dialog key={modal} title={
-      modal === "journey" ? "Commitments" : modal === "import" ? "Import an itinerary" : modal === "create" ? "Create a trip" : modal === "trip" ? "Trip details" :
-      modal === "activity" ? editing ? "Edit activity" : "Add an activity" : modal === "limits" ? "Daily planning limits" :
-      modal === "access" ? "People & sharing" : modal === "history" ? "Trip history" : modal === "sign-up" ? "Create an account" : "Sign in"
-    } onClose={() => {
+  const dialog = modal && <Dialog key={modal} title={dialogTitle(modal, Boolean(editing))} onClose={() => {
       setModal(null);
       setError("");
       setSignInRequired(false);
@@ -648,17 +641,12 @@ export default function Studio() {
             setNotice("Trip archived");
           }, true)}>Archive trip</button>}
       </>}
-      {/* Revision history lives in the History dialog, so this dialog is only the trip's fixed commitments. */}
-      {modal === "journey" && trip && <JourneyDetails trip={trip} editable={editable} onTrip={sync} onBusy={setBusy} view="commitments" />}
-      {modal === "import" && trip && <ItineraryImport trip={trip} onTrip={sync} onBusy={setBusy} />}
-      {modal === "access" && trip && <CollaborationPanel trip={trip} busy={busy} onBusy={setBusy} refreshTrip={sync} />}
-      {modal === "history" && trip && <><ItineraryVersions trip={trip} onTrip={sync} />
-        <JourneyDetails trip={trip} editable={editable} onTrip={sync} onBusy={setBusy} view="history" /></>}
-      {modal === "limits" && trip && <DailyLimitsForm trip={trip} busy={busy} onSave={limits => void run(async () => {
-        sync(await request<Trip>("/trips/" + trip.id + "/planning-limits", "PUT", { revision: trip.revision, ...limits }));
-        setModal(null);
-        setNotice("Daily limits saved");
-      }, true)} />}
+      {trip && <TripPanel modal={modal} trip={trip} editable={editable} busy={busy} onTrip={sync} onBusy={setBusy}
+        onLimits={limits => void run(async () => {
+          sync(await request<Trip>("/trips/" + trip.id + "/planning-limits", "PUT", { revision: trip.revision, ...limits }));
+          setModal(null);
+          setNotice("Daily limits saved");
+        }, true)} />}
       {modal === "activity" && <ActivityForm activity={editing} catalog={cityCatalog} presetPlace={presetPlace} busy={busy}
         onAdd={(value: NewActivity) => updateActivity("POST", "", { ...value, day }, "Activity added", saved => {
           if (!presetPlace) return;

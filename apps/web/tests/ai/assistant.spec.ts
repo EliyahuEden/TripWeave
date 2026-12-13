@@ -239,6 +239,7 @@ test("shows the stops a held change would add on the map before it is applied", 
   if (await view.isVisible()) await view.getByRole("button", { name: "Map", exact: true }).click();
   const note = page.locator(".tp-map-proposed");
   await expect(note).toContainText("2 proposed stops shown as pins");
+  await expect(note).toContainText("The dashed line shows the proposed order.");
   expect(await stops(page, trip.id)).toEqual(["2027-05-10 Alfama walk", "2027-05-10 Tram 28 ride"]);
   if (await view.isVisible()) await view.getByRole("button", { name: "AI", exact: true }).click();
   await review.getByRole("button", { name: "Keep my current plan" }).click();

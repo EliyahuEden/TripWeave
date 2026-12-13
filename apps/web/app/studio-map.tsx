@@ -116,7 +116,11 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   const savedIdea = requested === "Saved" && suggestion && saved.includes(suggestion.id);
   const filter = (active && !matches(active, requested, savedNames)) ||
     (isIdea && !savedIdea && suggestion?.category !== searchable[requested]) ? "All stops" : requested;
-  const routes: MapDayRoute[] = filter === "All stops" ? [...byDay].flatMap(([date, stops]) => {
+  // While an AI change waits for review, the selected day's line follows its proposed order instead of the current one.
+  const proposedOrder = overview || filter !== "All stops" ? [] : proposed.filter(stop => stop.date === day);
+  const proposedRoute: MapDayRoute[] = proposedOrder.length > 1 ? [{ color: "#2fbdb8",
+    points: proposedOrder.map(stop => [stop.longitude, stop.latitude] as MapPoint) }] : [];
+  const routes: MapDayRoute[] = filter === "All stops" ? [...proposedRoute, ...[...byDay].filter(([date]) => !proposedRoute.length || date !== day).flatMap(([date, stops]) => {
     const { points, key } = routeStops(stops);
     if (!points.some((point, index) => point && points[index + 1])) return [];
     const walk = walks[date]?.key === key && !walks[date].hidden ? walks[date].route : undefined;
@@ -128,10 +132,10 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
     return [{ color: dayColors?.[date], points, geometry: walk?.coordinates, legs: modes?.some(Boolean) ? modes : undefined,
       walkingMinutes: walk?.legs?.map(leg => Math.ceil(leg.duration_seconds / 60)),
       dayLabel: overview ? dateLabel(date, { month: "short", day: "numeric" }) : undefined }];
-  }) : [];
+  })] : [];
   const hasWalkingRoute = routes.some(route => route.geometry);
   const hasModes = routes.some(route => route.legs && !route.geometry);
-  const routeCaption = hasModes ? "Dots: walk · Solid: public transport · Grey: drive · Times: Google Maps" : hasWalkingRoute ? routes.every(route => route.geometry) ? "Walking routes are estimates" :
+  const routeCaption = proposedRoute.length ? "Dashed line: the proposed order, not applied yet" : hasModes ? "Dots: walk · Solid: public transport · Grey: drive · Times: Google Maps" : hasWalkingRoute ? routes.every(route => route.geometry) ? "Walking routes are estimates" :
     "Solid lines show walking routes. Dashed lines show stop order." : routes.length ? "Dashed lines show stop order" : undefined;
   const visible = activities.filter(item => matches(item, filter, savedNames));
   const previewIds: string[] = [];
@@ -146,7 +150,7 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
       notes: "", place: { ...place, source: place.id === suggestion?.id ? suggestion.source ?? "sample" : "sample", hours_status: "unknown", recorded_at: null } });
   }
   const shownProposed = overview || filter !== "All stops" ? [] :
-    proposed.filter(stop => stop.date === day && !visible.some(activity => activity.place.name === stop.name));
+    proposed.filter(stop => stop.added && stop.date === day && !visible.some(activity => activity.place.name === stop.name));
   for (const stop of shownProposed) {
     const id = "preview-proposed-" + stop.name;
     previewIds.push(id);
@@ -184,10 +188,11 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
       onSelect={onSelect} routes={routes} routeCaption={routeCaption}
       routedLegs={!overview && legs.length > 0 && legs.every(leg => leg.routed)} />
     <div className="tp-map-dock">
-    {shownProposed.length > 0 && <p className="studio-map-message tp-map-proposed" role="status">
-      <MapPin size={14} aria-hidden="true" /> {shownProposed.length === 1 ? "1 proposed stop" : `${shownProposed.length} proposed stops`} shown as pins.
-      Not on your itinerary until you apply the change.</p>}
-    {readyForRoute && <div className="map-route-label" role="status">
+    {(shownProposed.length > 0 || proposedRoute.length > 0) && <p className="studio-map-message tp-map-proposed" role="status">
+      <MapPin size={14} aria-hidden="true" />
+      {shownProposed.length > 0 && <>{shownProposed.length === 1 ? "1 proposed stop" : `${shownProposed.length} proposed stops`} shown as pins.</>}
+      {proposedRoute.length > 0 && " The dashed line shows the proposed order."} Not on your itinerary until you apply the change.</p>}
+    {readyForRoute && !proposedRoute.length && <div className="map-route-label" role="status">
       {activeRoute ? <>
         <strong title="Follows streets for this stop order"><Footprints size={15} aria-hidden="true" /> Walking · {durationLabel(Math.ceil(activeRoute.duration_seconds / 60))} · {(activeRoute.distance_meters / 1000).toFixed(1)} km</strong>
         <button className="tp-link-button" type="button" onClick={() => setWalks(current => ({ ...current, [day]: { ...current[day], key: routeKey, hidden: true } }))}>Hide route</button>

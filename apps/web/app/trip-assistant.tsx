@@ -31,16 +31,19 @@ type Content = {
 };
 type ReviewStop = { name: string; start: string | null; lat?: number | null; lon?: number | null };
 type ChangeReview = { size: "small" | "major"; reasons: string[]; days: {
-  day: number | null; date: string; added: ReviewStop[]; removed: ReviewStop[]; kept_locked: string[];
+  day: number | null; date: string; added: ReviewStop[]; removed: ReviewStop[]; kept_locked: string[]; proposed?: ReviewStop[];
   moved: { name: string; from_day: number | null; from: string | null; to_day: number | null; to: string | null }[] }[] };
 /** A stop a held change would add, with where it is: the studio map shows these before the change is applied. */
-export type ProposedStop = { name: string; date: string; start: string | null; latitude: number; longitude: number };
+export type ProposedStop = { name: string; date: string; start: string | null; latitude: number; longitude: number;
+  /** New with this change; the others are stops the day keeps, listed so the proposed order can be drawn. */
+  added: boolean };
 
 function proposedStops(messages: AssistantMessage[]): ProposedStop[] {
   const last = [...messages].reverse().find(item => item.role === "assistant");
   if (last?.content.preview?.status !== "waiting" || !last.content.review) return [];
-  return last.content.review.days.flatMap(day => day.added.flatMap(stop => stop.lat == null || stop.lon == null ? [] :
-    [{ name: stop.name, date: day.date, start: stop.start, latitude: stop.lat, longitude: stop.lon }]));
+  return last.content.review.days.flatMap(day => (day.proposed ?? day.added).flatMap(stop => stop.lat == null || stop.lon == null ? [] :
+    [{ name: stop.name, date: day.date, start: stop.start, latitude: stop.lat, longitude: stop.lon,
+      added: day.added.some(item => item.name === stop.name) }]));
 }
 
 export type AssistantMessage = {
