@@ -74,6 +74,17 @@ MUST_SEE = re.compile(r"(?i:\b(?:must[- ]sees?|must[- ]visit|have to see|has to 
                       + NAME + r"(?:\s*(?:,|\band\b)\s*" + NAME + r")*)")
 SKIP_PLACE = re.compile(r"(?i:\b(?:skip|avoid|not interested in|no need to see|don'?t take us to|do not take us to|already (?:seen|visited|been to)"
                         r"|we'?ve (?:seen|been to|done))\b:?\s+)(?P<names>" + NAME + r"(?:\s*(?:,|\band\b)\s*" + NAME + r")*)")
+# The same phrases followed by a name in lower case ("we must see the louvre"). Read more carefully: a kind of place
+# ("skip museums"), an amount ("want to see some markets") or a habit ("avoid walking") is not a name.
+MUST_SEE_ANY = re.compile(MUST_SEE.pattern.split("(?P<names>")[0] + r"(?P<names>[^.;:!?\n]+)")
+SKIP_ANY = re.compile(SKIP_PLACE.pattern.split("(?P<names>")[0] + r"(?P<names>[^.;:!?\n]+)")
+NAME_ENDS = {"and", "but", "on", "in", "at", "because", "with", "then", "before", "after", "too", "please", "while", "for",
+             "during", "today", "tomorrow", "if", "so", "since", "as", "we", "i", "it", "when", "or", "this", "that", "is", "are"}
+NOT_A_NAME = re.compile(r"^(?:some|a|an|any|more|lots|many|all|every|local|good|great|nice|other|our|my|your|their|those|these|"
+                        r"it|them|that|this|everything|anything|something|nothing|crowds?|queues?|lines?|traffic|places?|things?|"
+                        r"tourist|tourists|stuff|much|too)\b|\w+ing\b|\b(?:museums|churches|shops|sights|markets|restaurants|bars|"
+                        r"clubs|parks|beaches|temples|galleries|attractions|landmarks|monuments|views|stairs|steps)\b")
+SMALL_WORDS = {"of", "de", "la", "le", "del", "di", "da", "du", "the", "and", "des", "van", "von"}
 NOT_NAMES = {*(day.capitalize() for day in WEEKDAYS), "I", "We", "Day", "Christmas", "January", "February", "March", "April", "May",
              "June", "July", "August", "September", "October", "November", "December", "Easter"}
 KIDS = re.compile(r"\b(?:kids|children|toddlers?|baby|babies|our son|our daughter|little ones)\b")
@@ -214,14 +225,35 @@ def _named(name: str, names) -> bool:
     return any(key in other.casefold() or other.casefold() in key for other in names)
 
 
-def named_places(text: str, pattern: re.Pattern) -> tuple[str, ...]:
+def _lower_names(text: str, pattern: re.Pattern) -> list[str]:
     found = []
+    for match in pattern.finditer(text or ""):
+        if match["names"][:1].isupper() or match["names"].lower().startswith("the ") and match["names"][4:5].isupper():
+            continue  # read by the capitalised pass
+        for part in re.split(r"\s*,\s*|\s+and\s+", match["names"].strip()):
+            words, rest = [], re.sub(r"^the\s+", "", part.strip(" .'’"), flags=re.IGNORECASE).split()
+            for word in rest:
+                if word.lower() in NAME_ENDS or len(words) == 4:
+                    break
+                words.append(word)
+            name = " ".join(words)
+            if name and not NOT_A_NAME.search(plain(name)) and any(not candidate.isdigit() for candidate in words):
+                found.append(" ".join(word if word.lower() in SMALL_WORDS else "-".join(piece[:1].upper() + piece[1:] for piece in word.split("-"))
+                                      for word in words))
+            if len(words) < len(rest):
+                break  # the name ended inside this part; the rest of the sentence is about something else
+    return found
+
+
+def named_places(text: str, pattern: re.Pattern) -> tuple[str, ...]:
+    lower = {MUST_SEE: MUST_SEE_ANY, SKIP_PLACE: SKIP_ANY}[pattern]
+    found = _lower_names(text, lower)
     for match in pattern.finditer(text or ""):
         for part in re.split(r"\s*,\s*|\s+and\s+", match["names"]):
             name = re.sub(r"^the\s+", "", part.strip(" .'’"), flags=re.IGNORECASE)
             if name and name not in NOT_NAMES and not re.fullmatch(r"Day\s+\d+", name):
                 found.append(name)
-    return _names(found)
+    return _names([name for name in found if name not in NOT_NAMES])
 
 
 def mentions(name: str, places: tuple[str, ...]) -> str | None:

@@ -138,3 +138,13 @@ def test_a_place_the_traveller_left_out_is_flagged_when_planned():
     day = {"day": 1, "plan_rules": rules, "stops": [
         {"name": "Eiffel Tower Summit", "category": "Sightseeing", "start_time": "10:00", "duration_minutes": 90, "locked": False}]}
     assert any("leave out Eiffel Tower" in line for line in day_checks.wish_checks([day], {1}))
+
+
+def test_place_names_written_in_lower_case_are_read_but_kinds_and_habits_are_not():
+    style = planning_style.read("we must see the louvre and sainte-chapelle, but skip the eiffel tower please")
+    assert style.must_see == ("Louvre", "Sainte-Chapelle") and style.skip_places == ("Eiffel Tower",)
+    assert planning_style.read("i want to see the arc de triomphe on friday").must_see == ("Arc de Triomphe",)
+    for text in ("skip museums", "we want to see some markets", "avoid walking too much", "avoid crowds", "skip it",
+                 "we want to see lots of churches"):
+        style = planning_style.read(text)
+        assert style.must_see == () and style.skip_places == (), text

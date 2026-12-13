@@ -1057,6 +1057,7 @@ def test_a_late_lunch_is_moved_into_lunchtime_and_a_missing_dinner_is_added(app,
         dinners = [name for name in saved if name.startswith("Trattoria") and "17:00" <= saved[name] <= "21:30"]
         assert lunch and len(dinners) == 1, saved
         assert any("so day 1 has lunch" in line for line in changes) and any(line.endswith("for dinner") for line in changes), changes
+        assert len(events[-1]["message"]["content"]["server_meals"]) == 2
 
 
 def test_a_lunch_only_day_gets_no_dinner_from_the_server(app, monkeypatch):
@@ -1166,3 +1167,33 @@ def test_weekday_wishes_wait_for_dates_on_an_undated_trip():
     assert days[0]["plan_rules"]["weekday_wishes_waiting"] == ["Friday"]
     dated = assistant_tools._with_rules(style, {}, {}, [{"day": 1, "weekday": "Thursday"}, {"day": 2, "weekday": "Friday"}])
     assert dated[1]["plan_rules"]["evening"] == "free" and "weekday_wishes_waiting" not in dated[1]["plan_rules"]
+
+
+def test_a_copy_left_by_a_cut_off_turn_is_removed_when_the_next_turn_starts(app, monkeypatch):
+    import os
+
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+    from tripweave import assistant_preview
+    from tripweave.models import Trip, TripMember
+
+    class Gardens(FakeProvider):
+        def search(self, query, kind, center, radius, limit, timeout):
+            return [place_search.parse_place(raw(f"g{n}", f"Garden {n}", EAST, 4.5, 5_000, offset=n), None) for n in range(6)]
+
+    plan = [add("P1", start="09:00"), add("P2", start="11:00")]
+    use(monkeypatch, FakeModel([call("search_places", {"query": "gardens", "kind": None, "destination": None})],
+                               [call("update_itinerary", {"operations": plan})], [reply()], [reply()]), Gardens())
+    with app_client(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Plan day 1")
+        engine = create_engine(os.environ["DATABASE_URL"])
+        with Session(engine) as db:  # what a crash mid-turn leaves: a copy nothing points at
+            owner = db.scalar(select(TripMember.user_id).where(TripMember.trip_id == trip["id"]))
+            assistant_preview.copy_trip(db, db.get(Trip, trip["id"]), owner)
+            db.commit()
+            assert len(db.scalars(select(Trip.id).where(Trip.preview_of == trip["id"])).all()) == 1
+        use(monkeypatch, FakeModel([reply()]), Gardens())
+        ask(client, trip["id"], "Thanks")
+        with Session(engine) as db:
+            assert db.scalars(select(Trip.id).where(Trip.preview_of == trip["id"])).all() == []

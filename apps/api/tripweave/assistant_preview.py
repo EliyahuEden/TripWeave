@@ -72,6 +72,15 @@ def drop(db: Session, copy_id: str) -> None:
     db.flush()
 
 
+def drop_unused(db: Session, trip_id: str, keep: set[str]) -> int:
+    """Remove copies of a trip that no waiting review points at: what a turn that crashed or was cut off left behind.
+    Run when a turn on that trip starts, so it never races a turn still working on its own copy."""
+    unused = [copy for copy in db.scalars(select(Trip.id).where(Trip.preview_of == trip_id)) if copy not in keep]
+    for copy in unused:
+        drop(db, copy)
+    return len(unused)
+
+
 def apply(db: Session, trip: Trip, copy_id: str, ids: dict[str, str], base_revision: int, actor_id: str) -> None:
     """Make the trip's stops match the copy's, as one new revision. Refused when the trip changed since the copy was made."""
     if trip.revision != base_revision or db.get(Trip, copy_id) is None:

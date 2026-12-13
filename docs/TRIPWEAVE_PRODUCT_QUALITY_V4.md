@@ -316,14 +316,13 @@ Done after the first V4 report, at the owner's request:
 | Completed and verified | Phase 1 rules, checks and server filling; request reader fixes, including step-free needs and named places; the quality scorer and scenarios; change classification; the review preview on a private copy (API and browser tests); Explore search, ranking, Ask AI and Find similar (browser tests, with Google stood in by a fake server); transit steps as text; the walking-route and search caches; the Bucharest pilot through the API |
 | Completed, partly verified | The live model with `plan_rules`: 3 of 3 Bucharest Fridays across two paid runs kept every wish. Whether the server's meal fix fired in the paid run is not recorded |
 | Built, not verified | The embedded Google route map: no browser key exists yet, so it has not been seen working. The self-hosted OSRM steps have not been run here |
-| Not done | Further splitting of `studio.tsx` beyond two panels; a proposed-route overlay on the map for a held change |
+| Done since | Stops a held change would add show as pins on the map; leftover copies are removed when the next turn on that trip starts; lower-case place names ("must see the louvre") are read; each answer records the meals the server placed, and the evaluation counts them (`server_meals`); the schedule check moved to `studio-schedule.tsx` (`studio.tsx` now 1,009 lines) |
+| Not done | A route line for a held change's proposed order (pins only); further splitting of `studio.tsx` |
 | Waiting for approval or setup | A Maps Embed browser key; an OSRM server; more paid runs for real rates; a usability test with real travellers |
 
 Most important open risks, by severity:
 1. **Medium: a held change can go stale.** If someone edits the trip while a change waits for review, applying it is
    refused and the traveller has to ask again. That is safe, but it can be annoying on a busy shared trip.
 2. **Medium: unmeasured rates.** The live model is right in the examples measured, but those are a handful of days.
-3. **Low: names in requests.** Must-see and skip places are read from capitalised words after phrases like "must
-   see" or "skip", so names written in lower case are missed.
-4. **Low: unused copies on SQLite.** On SQLite, copies are not removed by a database rule. They are removed when applied,
-   dropped or replaced, but a crash mid-turn can leave one. Nobody can see it, and it stays in the database.
+3. **Low: names in requests.** Lower-case names are read up to four words and stop at words like "on" or "because",
+   so a long lower-case name can be cut short. Capitalised names are read whole.

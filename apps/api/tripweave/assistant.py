@@ -389,10 +389,12 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
             yield {"type": "error", "message": "The assistant is unavailable right now. Try again in a moment."}
             return
     with saving:
+        meals: list[str] = []
         try:
-            filled = _fix_meals(turn) + _fill_holes(turn) + _add_hotel(turn)
+            meals = _fix_meals(turn)
+            filled = meals + _fill_holes(turn) + _add_hotel(turn)
         except ProviderUnavailable:
-            filled = []
+            filled = meals
         _clean_notes(turn)
     if filled:
         turn.changes.extend(filled)
@@ -405,6 +407,8 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
         "changes": turn.changes, "warnings": turn.warnings, "generated_by": model.name,
         "visit_checks": [issue for day in sorted(turn.visit_checks) for issue in turn.visit_checks[day]],
         "step_free_check": turn.step_free,
+        # Meals the server placed or moved after the model left them out: kept apart so an evaluation can tell who planned them.
+        **({"server_meals": meals} if meals else {}),
         "sample_places_only": turn.sample_only,
         "usage": usage.model_dump() | {"estimated_usd": _estimate_cost(usage.input_tokens, usage.output_tokens)},
     }
@@ -453,7 +457,9 @@ def _drop_copy(engine: Engine, work: dict | None) -> None:
 def _working_copy(db: Session, trip_id: str, actor_id: str, base: int) -> dict | None:
     """The copy this turn edits: the one a change under review is on (asking again refines it), else a new one when the
     trip has stops to protect. A copy made before the trip changed is out of date and is dropped."""
-    for row in waiting_previews(db, trip_id):
+    waiting = waiting_previews(db, trip_id)
+    assistant_preview.drop_unused(db, trip_id, {row.content["preview"].get("copy") for row in waiting})
+    for row in waiting:
         held = row.content["preview"]
         if held.get("base_revision") == base and db.get(Trip, held.get("copy")) is not None:
             set_preview(row, "refined")

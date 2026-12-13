@@ -262,7 +262,7 @@ These counts are from the same day:
 
 | Suite | Result |
 |---|---:|
-| API tests (pytest, SQLite) | 487 passed |
+| API tests (pytest, SQLite) | 489 passed |
 | Browser tests without AI or Google (Playwright, Chrome) | 172 passed, 4 skipped |
 | AI and Google browser flows against local fakes | 36 passed |
 

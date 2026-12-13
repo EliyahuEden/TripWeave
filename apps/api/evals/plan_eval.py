@@ -281,6 +281,8 @@ def run_case(client: TestClient, engine, case: Case, model, places) -> dict:
         "refused_saves": sum(1 for save in saves if save.get("applied") is False),
         "conflicts": sum(1 for item in feasibility.get("diagnostics", []) if item.get("severity") == "conflict"),
         "lunch": lunch, "dinner": dinner,
+        # Meals the server added or moved because the model left them out (assistant_fill._fix_meals).
+        "server_meals": len(((message or {}).get("content") or {}).get("server_meals") or []),
         "model_calls": len(getattr(model, "seen", [])) or None,
         # Searches that reached the provider (the server's cache answers repeats without one).
         "place_searches": getattr(places, "searches", None),
@@ -319,6 +321,7 @@ def summary(rows: list[dict], meals: bool) -> dict:
         "no_conflicts": sum(1 for row in rows if row["conflicts"] == 0),
         "median_seconds": sorted(row["seconds"] for row in rows)[len(rows) // 2] if rows else None,
         "place_searches": sum(row.get("place_searches") or 0 for row in rows),
+        "server_meals": sum(row.get("server_meals") or 0 for row in rows),
         "budget_micros": sum(row["budget_micros"] for row in rows),
     }
 
