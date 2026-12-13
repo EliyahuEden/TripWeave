@@ -912,3 +912,38 @@ def test_hours_moves_shorten_a_visit_that_fits_its_hours_only_when_shorter():
                                                    "why": "Moved Santa Croce to 13:30 to fit its opening hours, shortened to 90 min"}]
     # Never below half the visit or 45 minutes: a 40-minute window is left for the AI to deal with.
     assert day_checks.hours_moves(day, {"c": [(14 * 60, 14 * 60 + 40)]}) == []
+
+
+def test_on_a_trip_to_two_cities_a_day_trip_stays_inside_its_own_city_stay():
+    # Rome days 1-4, Florence days 5-7. R areas drive out of Rome, F out of Florence.
+    cities = {1: "Rome", 2: "Rome", 3: "Rome", 4: "Rome", 5: "Florence", 6: "Florence", 7: "Florence"}
+    homes = {"R": "Rome", "F": "Florence"}
+    refs = {1: ["c1"], 2: ["r1", "r2"], 3: ["c3"], 4: ["r3", "r4"], 5: ["f1", "f2"], 6: ["r5", "r6"], 7: ["c7"]}
+    plan = {"days": [{"day": number, "title": "Day", "theme": "", "place_refs": list(found), "must_see": []}
+                     for number, found in refs.items()]}
+    areas = {ref: ref[0].upper() for found in refs.values() for ref in found if ref[0] in "rf"}
+    # Day 2 is a Rome day with Rome on both sides. Day 4 leaves Rome, day 5 arrives in Florence, and day 6 is a
+    # Florence day given a drive out of Rome: none of those can be a day trip.
+    assert trip_outline.settle_day_trips(plan, areas, day_cities=cities, area_cities=homes) == [2]
+    assert [day["place_refs"] for day in plan["days"][3:6]] == [[], [], []]
+
+
+def test_the_fallback_day_trip_goes_to_the_middle_of_a_stay_long_enough_for_it():
+    def place(pid, name, count):
+        return place_search.parse_place(raw(pid, name, EAST, 4.7, count, offset=0), None)
+
+    pool = {"f1": place("f1", "Siena", 30_000), "r1": place("r1", "Tivoli", 9_000), "c1": place("c1", "Pantheon", 9_000)}
+    areas, homes = {"f1": "F", "r1": "R"}, {"F": "Florence", "R": "Rome"}
+    def city_plan():
+        return {"days": [{"day": number, "title": f"City {number}", "area": "", "theme": "", "place_refs": ["c1"], "must_see": []}
+                         for number in range(1, 8)]}
+    # Florence days 5-7 have one full day (6), so the best-known area, Siena, goes there.
+    plan = city_plan()
+    cities = {1: "Rome", 2: "Rome", 3: "Rome", 4: "Rome", 5: "Florence", 6: "Florence", 7: "Florence"}
+    assert trip_outline.force_day_trip(plan, pool, areas, day_cities=cities, area_cities=homes) == 6
+    assert plan["days"][5]["place_refs"] == ["f1"]
+    # Florence only on days 6-7 leaves it no full day, so the trip falls back to Rome's middle full day (3 of 2-4).
+    plan = city_plan()
+    cities = {1: "Rome", 2: "Rome", 3: "Rome", 4: "Rome", 5: "Rome", 6: "Florence", 7: "Florence"}
+    assert trip_outline.force_day_trip(plan, pool, areas, day_cities=cities, area_cities=homes) == 3
+    assert plan["days"][2]["place_refs"] == ["r1"]

@@ -87,8 +87,8 @@ Write the trip outline by calling reply once:
   exception is a day trip (next point).
 - Day trips: when the list has "Day-trip areas" (the traveller likes waterfalls, national parks or other nature a drive
   from the city), give ONE day to ONE of those areas: 2-4 places from that same area, a title that says it is a day trip
-  ("Golden Circle day trip"), never the first or the last day, and only on a trip of 3 days or more. Every other day stays
-  in the city. Never mix a day-trip area with city areas on one day. Pick the area with the best-known places.
+  ("Golden Circle day trip"), only on a day of the city the area is listed under, and never the first or last day of
+  that city's stay (those days arrive or leave). Every other day stays in the city. Never mix a day-trip area with city areas on one day. Pick the area with the best-known places.
 - Interests: every interest of the traveller gets at least one real pick on some day (shopping: a shopping district such
   as Ginza or Akihabara, not a mall corridor; food: a market or food street). Where the list has none for an interest,
   name one in must_see. Meals themselves are planned later, so don't spend a day's sights on restaurants.
@@ -251,12 +251,26 @@ def drive_note(places: list[place_search.PlaceCandidate], center: tuple[float, f
             f"than {clock(first)} and the last one ends by {clock(last)}, so the way back is not at night.")
 
 
+def stay_middle(day: int, total: int, day_cities: dict[int, str] | None, city: str | None = None) -> bool:
+    """A day with a night in the same city before and after it: not the day of arrival or departure, not a day that moves
+    between cities, and (given `city`) a day in that city. Only such a day has room for a long drive out and back."""
+    if not 1 < day < total:
+        return False
+    if not day_cities:
+        return True
+    here = day_cities.get(day)
+    return bool(here) and day_cities.get(day - 1) == here == day_cities.get(day + 1) and (city is None or here == city)
+
+
 def settle_day_trips(plan: dict, outlying_areas: dict[str, str], pool: dict[str, place_search.PlaceCandidate] | None = None,
-                     centers: dict[int, tuple[float, float]] | None = None) -> list[int]:
+                     centers: dict[int, tuple[float, float]] | None = None, day_cities: dict[int, str] | None = None,
+                     area_cities: dict[str, str] | None = None) -> list[int]:
     """Make every day all city or all day trip, and keep the day trips to one in three days.
 
     A day trip keeps only the places of its main area (a drive to two far places in opposite directions is no day), and its
-    title says so, because the planner reads that. `outlying_areas` maps a ref to its day-trip area. Returns the day trips."""
+    title says so, because the planner reads that. `outlying_areas` maps a ref to its day-trip area; on a trip to several
+    cities `day_cities` and `area_cities` keep each area to a day in its own city (a Rome drive on a Florence day is
+    dropped). Returns the day trips."""
     taken, found = 0, []
     allowed = max(1, len(plan["days"]) // 3)
     for day in plan["days"]:
@@ -264,10 +278,11 @@ def settle_day_trips(plan: dict, outlying_areas: dict[str, str], pool: dict[str,
         far = [ref for ref in refs if ref in outlying_areas]
         if not far:
             continue
-        # Never two long drives in a row, and never the day of arrival or departure.
+        # Never two long drives in a row, never the day of arrival or departure, and only from the city the day is in.
         spaced = not found or day["day"] - found[-1] > 1
-        if len(far) * 2 > len(refs) and taken < allowed and spaced and 1 < day["day"] < len(plan["days"]):
-            main = max(set(outlying_areas[ref] for ref in far), key=[outlying_areas[ref] for ref in far].count)
+        main = max(set(outlying_areas[ref] for ref in far), key=[outlying_areas[ref] for ref in far].count)
+        home = (area_cities or {}).get(main)
+        if len(far) * 2 > len(refs) and taken < allowed and spaced and stay_middle(day["day"], len(plan["days"]), day_cities, home):
             day["place_refs"] = [ref for ref in far if outlying_areas[ref] == main][:MAX_PLACES_PER_DAY]
             day["must_see"] = []
             if "day trip" not in day["title"].casefold():
@@ -282,7 +297,8 @@ def settle_day_trips(plan: dict, outlying_areas: dict[str, str], pool: dict[str,
 
 
 def force_day_trip(plan: dict, pool: dict[str, place_search.PlaceCandidate], outlying_areas: dict[str, str],
-                   centers: dict[int, tuple[float, float]] | None = None) -> int | None:
+                   centers: dict[int, tuple[float, float]] | None = None, day_cities: dict[int, str] | None = None,
+                   area_cities: dict[str, str] | None = None) -> int | None:
     """When the traveller likes day trips and the model planned none, the middle day becomes a day trip to the best-known area.
 
     The model is asked to do this itself, but a city-only outline is the easy answer, and the nature the traveller asked
@@ -294,8 +310,14 @@ def force_day_trip(plan: dict, pool: dict[str, place_search.PlaceCandidate], out
     for ref, label in outlying_areas.items():
         best.setdefault(label, []).append(ref)
     top = {label: sorted(refs, key=lambda ref: popularity(pool[ref]), reverse=True)[:4] for label, refs in best.items()}
-    label = max(top, key=lambda name: sum(popularity(pool[ref]) for ref in top[name]))
-    day = plan["days"][(days + 1) // 2 - 1]
+    # The best-known area whose city has a day with room for it, on the middle such day of that stay.
+    for label in sorted(top, key=lambda name: sum(popularity(pool[ref]) for ref in top[name]), reverse=True):
+        free = [number for number in range(1, days + 1) if stay_middle(number, days, day_cities, (area_cities or {}).get(label))]
+        if free:
+            break
+    else:
+        return None
+    day = plan["days"][free[(len(free) - 1) // 2] - 1]
     day["place_refs"] = top[label]
     day["must_see"] = []
     day["title"] = f"Day trip: {pool[top[label][0]].name} and nearby"[:90]
@@ -364,6 +386,8 @@ def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:
     lines, pool_cards, by_ref = [], [], {}
     day_trips = "Day trips" in (trip["trip"]["preferences"].get("themes") or []) and len(trip["days"]) >= 3
     outlying_areas: dict[str, str] = {}
+    area_cities: dict[str, str] = {}
+    day_cities = {day["day"]: day["city"] for day in trip["days"] if day["city"]}
     for city, numbers in city_days.items():
         center = assistant._city_point(city)
         chosen = choose(found.get(city, []), len(numbers), (center.latitude, center.longitude) if center else None, likes)
@@ -378,13 +402,16 @@ def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:
                 by_ref[ref] = place
                 lines.append("  " + _line(ref, place, likes))
                 pool_cards.append(turn.cards[ref] | {"area": f"{city}-{index + 1}", "popularity": popularity(place)})
-        far = outlying(found.get(city, []), (center.latitude, center.longitude) if center else None) if day_trips and center else []
+        # Only a stay with a full day between arriving and leaving has room for a drive out and back.
+        room = any(stay_middle(number, len(trip["days"]), day_cities, city) for number in numbers)
+        far = outlying(found.get(city, []), (center.latitude, center.longitude)) if day_trips and center and room else []
         if far:
             lines.append(f"\nDay-trip areas from {city} (each is a drive; use at most one as a whole day trip):")
             far_groups = areas([(place.latitude, place.longitude) for place in far], min(3, len(far)))
             for index in sorted(set(far_groups)):
                 members = [place for place, group in zip(far, far_groups) if group == index]
                 label = f"{city}-trip-{index + 1}"
+                area_cities[label] = city
                 km = round(sum(_meters((center.latitude, center.longitude), (place.latitude, place.longitude)) for place in members)
                            / len(members) / 1000)
                 lines.append(f"Day-trip area {label} ({len(members)} places, about {km} km from {city}):")
@@ -423,9 +450,9 @@ def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:
     plan = clean(raw, len(trip["days"]), set(by_ref))
     centers = {day["day"]: (point.latitude, point.longitude) for day in trip["days"] if day["city"]
                and (point := assistant._city_point(day["city"]))}
-    settle_day_trips(plan, outlying_areas, by_ref, centers)
+    settle_day_trips(plan, outlying_areas, by_ref, centers, day_cities, area_cities)
     if day_trips:
-        force_day_trip(plan, by_ref, outlying_areas, centers)
+        force_day_trip(plan, by_ref, outlying_areas, centers, day_cities, area_cities)
     cover_interests(plan, by_ref, [*(trip["trip"]["preferences"].get("interests") or []),
                                    *(theme for theme in trip["trip"]["preferences"].get("themes") or [] if theme not in NO_PICK_THEMES)],
                     set(outlying_areas))

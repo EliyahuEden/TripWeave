@@ -15,7 +15,7 @@ Everything described below is committed. The last full runs passed: backend 384,
    trip, a big city with a long stay. Two things are only checked on saved data and unit tests, not in a full live
    planning run: the meal-time and night-park repairs, and the landmark groups (Belvedere, Schönbrunn, Hofburg).
 2. **Day-trip gaps.** The drive time is a straight-line estimate (no Google Routes call), there is no overnight hotel
-   move, and trips under 3 days get no day trip.
+   move, and stays under 3 days get no day trip (on several cities, day trips now stay inside their city's stay).
 3. **Getting ready to share.** Restore a real daily cap (`TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS` is lifted in
    `.env.local`), check billing, hosting and sign-in.
 4. **Needs a real phone:** the timed Google Maps link (task 6 below).
@@ -113,6 +113,11 @@ Everything described below is committed. The last full runs passed: backend 384,
      - Trip mode weather: the forecast card now uses the same any-city forecast ("Paris forecast · 18 °C"), fetched
        once per trip, and the offline copy keeps it. The Lisbon-only `/forecast` endpoint stays for older clients.
      - Flaky phone-menu test fixed: it tapped the loading screen's menu, which is replaced (closed) when the trip arrives.
+     - Day trips on trips to several cities: a day trip now only goes on a day with a night in the same city before and
+       after it (`trip_outline.stay_middle`), to an area of that city. So never on a move day, never a Rome drive on a
+       Florence day, and a city whose stay has no such day is not searched for day-trip areas at all. The fallback day
+       trip goes to the middle full day of the best-known area's stay. The AI's own checks already used each day's city.
+       Still not done: a real Google drive time, a hotel move for a night away, day trips on stays under 3 days.
 9. **Small:** empty trips can now be archived together from My trips (December 13); the first page load
    after a fresh API start can need a reload.
 
