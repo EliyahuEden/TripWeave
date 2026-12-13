@@ -1,7 +1,7 @@
 import json
 from datetime import date
 
-from tripweave import assistant, day_checks, place_search, trip_outline
+from tripweave import assistant, assistant_update, day_checks, place_search, trip_outline
 
 from test_assistant import FakeModel, add, app, ask, call, reply, start_trip, use  # noqa: F401 (app is a fixture)
 from test_place_search import FakeProvider
@@ -629,7 +629,7 @@ def test_a_tip_that_does_not_fit_the_final_time_is_cleared_after_the_turn(app, m
             return [place_search.parse_place(raw(f"g{n}", f"Garden {n}", EAST, 4.5, 5_000, offset=n), None) for n in range(6)]
 
     # The save-time check is switched off here to stand in for a stop whose time was set later by the server.
-    monkeypatch.setattr(assistant, "_drop_wrong_time_notes", lambda operations: operations)
+    monkeypatch.setattr(assistant_update, "_drop_wrong_time_notes", lambda operations: operations)
     stale = {**add("P1", start="09:00"), "notes": "Quiet after-dark stroll."}
     fine = {**add("P2", start="11:00"), "notes": "Shaded paths for a slow walk."}
     plan = [stale, fine, add("P3", start="13:30"), add("P4", start="16:00")]

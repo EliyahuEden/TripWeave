@@ -7,7 +7,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 
-from tripweave import assistant, day_routes, place_search
+from tripweave import assistant, assistant_model, assistant_review, day_routes, place_search
 from tripweave.main import create_app
 from tripweave.provider_http import ProviderUnavailable
 
@@ -284,7 +284,7 @@ def test_openai_request_shape_and_configuration(monkeypatch):
         sent.update(url=url, body=body, headers=headers, limit=limit)
         return {"status": "completed", "output": [reply()], "usage": {"input_tokens": 9, "output_tokens": 3}}
 
-    monkeypatch.setattr(assistant, "post_json", respond)
+    monkeypatch.setattr(assistant_model, "post_json", respond)
     output, usage = assistant.OpenAIChat("gpt-test", "secret", "low").respond("rules", [{"role": "user", "content": "hi"}],
                                                                              assistant.TOOLS, True, 30)
     assert sent["url"] == "https://api.openai.com/v1/responses" and sent["headers"]["Authorization"] == "Bearer secret"
@@ -292,7 +292,7 @@ def test_openai_request_shape_and_configuration(monkeypatch):
     assert sent["body"]["reasoning"] == {"effort": "low"} and sent["limit"] == assistant.MAX_REPLY_BYTES
     assert output[0]["name"] == "reply" and (usage.input_tokens, usage.output_tokens) == (9, 3)
 
-    monkeypatch.setattr(assistant, "post_json", lambda *a, **k: {"status": "failed", "output": []})
+    monkeypatch.setattr(assistant_model, "post_json", lambda *a, **k: {"status": "failed", "output": []})
     with pytest.raises(ProviderUnavailable):
         assistant.OpenAIChat("gpt-test", "secret", None).respond("rules", [], assistant.TOOLS, False, 30)
 
@@ -611,7 +611,7 @@ def test_hours_for_the_date_beat_typical_hours_when_the_trip_is_close(app, monke
     use(monkeypatch, model, HolidayClosed())
     with TestClient(app) as client:
         trip = start_trip(client)
-        monkeypatch.setattr(assistant, "_today", lambda: date(2027, 5, 8))
+        monkeypatch.setattr(assistant_review, "_today", lambda: date(2027, 5, 8))
         ask(client, trip["id"], "Plan dinner on day 2")
         [_, result] = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"]
         assert result["closed_that_day"] == ["Time Out Market is closed on Tuesdays (day 2), per its hours for that date"]

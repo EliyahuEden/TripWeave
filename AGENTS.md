@@ -8,7 +8,10 @@ plans and edits itineraries from real place, route and weather data. **The curre
 
 - `apps/api/tripweave/`: FastAPI app (`main.py` builds it; the routes live in `routes/`, one module per area, each with
   `register(app, ctx)`), SQLAlchemy models (`models.py`), Alembic migrations.
-  - `assistant.py`: the AI trip assistant (OpenAI Responses API tool loop with the tools `get_itinerary`, `search_places`, `update_itinerary` and `reply`).
+  - `assistant.py`: the AI trip assistant's turn loop (OpenAI Responses API with the tools `get_itinerary`, `search_places`,
+    `update_itinerary` and `reply`). Its parts: `assistant_prompt.py` (instructions and tool schemas), `assistant_model.py`
+    (the OpenAI client), `assistant_turn.py` (turn state), `assistant_tools.py` (read tools), `assistant_update.py` (the
+    save tool), `assistant_review.py` (checks on every save) and `assistant_fill.py` (filling empty hours and hotels).
   - `place_search.py`: Google Places API (New). `day_routes.py`: Google Routes API travel times per leg.
   - `optimizer.py` + `proposals.py`: the existing "Optimize route" day reordering. `feasibility.py`: schedule checks.
   - `trip_prompt.py`: reads a free-text trip request (dates, group size, pace, interests).
