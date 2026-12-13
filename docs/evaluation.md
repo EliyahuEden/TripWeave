@@ -68,6 +68,12 @@ Two expectations were corrected after the first free run, and neither change tou
 caught by the "same visit" check, which leaves it out and saves the rest. The harness had expected only the "added
 more than once" refusal. The two-hotels case had searched with a kind the API does not use.
 
+## Plan quality
+
+`evals/quality_eval.py` checks two things. Does each of 18 travel scenarios produce the day rules the request asks for?
+And does the plan scorer (`evals/quality.py`) pass clean plans and catch known flaws? See
+[TRIPWEAVE_PRODUCT_QUALITY_V4.md](TRIPWEAVE_PRODUCT_QUALITY_V4.md) for the method, the results and what is not measured.
+
 ## Reading requests without AI
 
 This reader runs when AI is off. With AI on, the model reads the request again (`prompt_model.enrich`).
@@ -187,7 +193,7 @@ These counts are from the same day:
 
 | Suite | Result |
 |---|---:|
-| API tests (pytest, SQLite) | 448 passed |
+| API tests (pytest, SQLite) | 478 passed |
 | Browser tests without AI or Google (Playwright, Chrome) | 172 passed, 4 skipped |
 | AI and Google browser flows against local fakes | 36 passed |
 

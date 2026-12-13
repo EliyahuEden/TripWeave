@@ -15,6 +15,9 @@ plans and edits itineraries from real place, route and weather data. **The curre
   - `place_search.py`: Google Places API (New). `day_routes.py`: Google Routes API travel times per leg.
   - `optimizer.py` + `proposals.py`: the existing "Optimize route" day reordering. `feasibility.py`: schedule checks.
   - `trip_prompt.py`: reads a free-text trip request (dates, group size, pace, interests).
+  - `planning_style.py`: the traveller's wishes (a day's focus, kinds to avoid, parts of the day kept free, meals, mornings)
+    turned into each day's soft `plan_rules`. The checks, the server's gap filling and the model all read them; hard rules
+    (real places, locked stops, opening hours, overlaps) never come from there. `change_review.py`: small or major AI change.
   - `provider_budget.py`: daily spending cap for paid APIs. `provider_http.py`: outbound HTTP helpers.
 - `apps/web/app/`:
   - `studio.tsx`: the three-panel trip studio and its state. Its parts: `studio-stop.tsx` (a stop card and its travel leg),
@@ -35,7 +38,7 @@ npm run build
 PLAYWRIGHT_CHANNEL=chrome npx playwright test     # main browser suite (no AI, no Google)
 PLAYWRIGHT_CHANNEL=chrome npm run test:e2e:ai     # AI + Google flows against tests/ai/fake-providers.py
 # AI evaluation (from apps/api; free, no network). Add --real --yes-spend only with the owner's OK: it costs money.
-PYTHONPATH=. ../../.venv/Scripts/python evals/run_eval.py
+PYTHONPATH=. ../../.venv/Scripts/python evals/run_eval.py          # also runs evals/quality_eval.py (scenarios + plan scorer)
 ```
 
 All of these must pass before you call a task done. The main browser suite has an occasional flaky test, so re-run

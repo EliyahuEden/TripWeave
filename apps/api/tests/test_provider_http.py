@@ -107,3 +107,32 @@ def test_walking_route_retries_a_busy_router_but_not_a_definite_error(monkeypatc
     with pytest.raises(ProviderUnavailable):
         walking_routes.preview(stops)
     assert waits == [] and answers == [payload]
+
+
+def test_a_walking_route_is_asked_for_once_and_a_failure_is_remembered_briefly(monkeypatch):
+    from tripweave import walking_routes
+    from tripweave.provider_http import ProviderUnavailable
+
+    payload = {"code": "Ok", "waypoints": [{"distance": 1}, {"distance": 3}], "routes": [{
+        "geometry": {"type": "LineString", "coordinates": [[26.088, 44.437], [26.0972, 44.4413]]},
+        "duration": 610, "distance": 970}]}
+    calls = []
+
+    def respond(request, timeout):
+        calls.append(request.full_url)
+        if len(calls) == 2:
+            raise ProviderUnavailable(http_status=400)
+        return payload
+
+    walking_routes.clear_cache()
+    monkeypatch.setattr(walking_routes, "read_json", respond)
+    stops = [(26.088, 44.437), (26.0972, 44.4413)]
+    assert walking_routes.cached_preview(stops).distance_meters == 970
+    assert walking_routes.cached_preview([(26.088000001, 44.437), (26.0972, 44.4413)]).distance_meters == 970
+    assert len(calls) == 1
+    other = [(26.1, 44.43), (26.0972, 44.4413)]
+    for _ in range(2):
+        with pytest.raises(ProviderUnavailable):
+            walking_routes.cached_preview(other)
+    assert len(calls) == 2  # the second failure came from memory, not the shared server
+    walking_routes.clear_cache()

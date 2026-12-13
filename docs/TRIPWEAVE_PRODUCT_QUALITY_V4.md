@@ -196,3 +196,95 @@ That is a larger change to the turn loop and was left out of this pass rather th
 - drawing the proposed route as a separate overlay on the map;
 - automatically refining a proposal while keeping the traveller's other choices. A refine request is an ordinary
   follow-up turn, guided by `plan_rules`.
+
+## Phases 4 and 5: discovery, provider calls, routing, UX
+
+### Audit findings
+
+- **Discovery.** The studio's Ideas tab labels sample places as sample places ("Places from the destination's sample
+  catalog", "Sample duration"). It offers Show on map, Add to day and Save. AI place cards offer Add, Replace, Show on
+  map and a Google Maps link, with photo credits. Hotels link out to check prices and never claim availability.
+- **AI progress.** The chat shows the turn's real steps ("Understanding your request", each finished day with its stop
+  count) and a plan meter while it runs. Nothing is invented and nothing blocks the page.
+- **Place search** already had a short in-memory cache and a daily spending cap. It keyed on the exact query text.
+- **Walking routes** come from the free shared OSRM server run by FOSSGIS (`routing.openstreetmap.de`). The existing
+  setup already had:
+  - a 5 s timeout and two retries for a busy server (no retry after a definite error);
+  - credit on the map;
+  - straight-line distances labelled "estimate", never drawn as a route.
+
+  Nothing was cached, so every view of a day asked the shared server again.
+
+### What changed
+
+- **Walking routes are cached:** six hours for a route (paths don't change by the hour) and one minute for a failure,
+  so a server that is down is not asked again on every view (`walking_routes.cached_preview`).
+- **Place searches that differ only in case or spacing** ("Ramen  near X", "ramen near x") are now one search, paid once.
+- **Place searches are now counted** in `plan_eval`: 24 in the free run's 24 cases. That gives a later change a number
+  to compare against.
+
+### Not done in phases 4 and 5
+
+- "Ask AI" and "Find similar" on discovery cards.
+- One search panel that mixes sample and live results.
+- Suggestions ranked by the selected day's free time.
+- Further splitting of `studio.tsx`.
+- A landing-page performance pass.
+
+For larger-scale walking routes, the free FOSSGIS server is not the right home. A self-hosted OSRM or a paid routing
+provider would need the owner's decision. The cache cuts repeat requests but does not change that.
+
+## Phase 6: pilot
+
+**Synthetic, not human.** No real travellers took part. Each scenario was run through the request reader, the day
+rules, the save checks and the quality scorer. The acceptance trip was also run end to end through the API, with a
+scripted model and fake places.
+
+| Scenario | How it was run | Result |
+|---|---|---|
+| A. Bucharest, 6 days, 4 people, Friday exception | `tests/test_pilot_bucharest.py`: from the request to a trip, an assistant turn, saved days | Read as 4 travellers, Food and Shopping, Christmas markets, balanced. Friday: free evening, no museums, no shop limit. A museum and a 21:00 club saved on Friday were reported to the model. Three Friday shops were not flagged. The server added nothing to Friday. Thursday still expects an evening. |
+| B. Japan, 10 days, 3 cities, early starts | quality scenario s13 | Every day starts at 08:30 with an evening after dinner |
+| C. Relaxed city break | quality scenario s01 | Late starts, short walks, flexible meals, gaps left alone, the evening optional |
+| D. Family with children | quality scenario s04 | Quiet evenings, short walks, gaps left alone |
+| E. Multi-city with fixed times | quality scenario s06 plus the existing intercity and commitment tests | Balanced rules every day. Fixed commitments are already protected by the hard rules. |
+
+Not covered by this pilot:
+- **What a live model picks.** Which places it chooses, and whether it keeps to the new rules, needs a paid run
+  (`--real --yes-spend`) and the owner's OK.
+- **Trip Mode, offline use, saving and reopening.** These were covered by the existing browser suites, which all pass,
+  but were not re-run as part of a scenario.
+- **Moving a stop between days by hand.** This is in the existing studio tests, not re-checked per scenario.
+
+## Test results (13 December 2026, local, Windows)
+
+| Check | Result |
+|---|---|
+| API tests (pytest, SQLite) | **478 passed** (448 before V4) |
+| Free evaluation | requests 25/25, 15/15, 12/15; quality scenarios 6/6 per split; scorer 18/18 clean plans, 97/97 flaws caught; scripted faults 18/18 caught, 24/24 grounded, 24/24 without conflicts |
+| TypeScript (`tsc --noEmit`) | passed |
+| Production build | passed |
+| Main browser suite (Playwright, Chrome) | 172 passed, 4 skipped (time-of-day tests) |
+| AI browser suite (fake providers) | 38 passed (36 before, plus the change review on desktop and phone) |
+| Paid evaluation | **not run**: it costs money and needs the owner's OK |
+
+No separate accessibility audit was run. The new review list uses named regions, real buttons, text labels as well as
+colour (Added, Moved, Removed, Kept), and focus moves to the message box on Refine.
+
+## Remaining work
+
+| Status | Item |
+|---|---|
+| Completed and verified | Phase 1 rules, checks and server filling from the traveller's wishes; request reader fixes; the quality scorer and scenarios; change classification and the review UI; the walking-route and search caches; the Bucharest pilot through the API |
+| Completed, not fully verified | What the live model does with `plan_rules` and the review flow with real plans (needs a paid run) |
+| Partly done | A preview before the change is saved (the change is saved first, then reviewed and undoable); map sync (map buttons per stop, no separate proposed-route overlay) |
+| Not done | "Ask AI" and "Find similar" on discovery cards; mixed live and sample search in one panel; suggestions ranked by free time; reading accessibility needs beyond little walking and step-free; named must-visit and must-avoid places in free text; landing-page performance; more splitting of `studio.tsx` |
+| Waiting for approval | The paid evaluation run; any routing provider for larger-scale use; a real usability test with travellers |
+
+Most important open risks, by severity:
+1. **High: the live model is unmeasured under the new rules.** The model may still add a dinner on a lunch-only day.
+   `wish_checks` and the meal check will report it, but only a paid run shows how often.
+2. **Medium: collaborators see changes before review.** A major change is visible to others before the traveller
+   decides, because the preview is not separate from the saved trip.
+3. **Medium: weekday wishes on undated trips.** These attach to placeholder dates until real dates are chosen.
+4. **Low: the reader misses phrasings it has not seen.** It is pattern based, and with AI on, the model reads the
+   request too.

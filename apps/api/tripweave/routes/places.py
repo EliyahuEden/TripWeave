@@ -29,7 +29,7 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         db.rollback()
         operations.rate_limit(redis, "walking_route", actor, required=True)
         try:
-            return walking_routes.preview(data.stops)
+            return walking_routes.cached_preview(data.stops)
         except ProviderUnavailable as exc:
             raise HTTPException(503, "A walking route is unavailable for these stops.") from exc
 

@@ -1,4 +1,6 @@
-from time import sleep
+from collections import OrderedDict
+from threading import Lock
+from time import monotonic, sleep
 from typing import Annotated
 from urllib.request import Request
 
@@ -71,3 +73,44 @@ def preview(stops: list[Point]) -> WalkRoute:
                          distance_meters=route["distance"], legs=_walk_legs(route.get("legs"), len(stops) - 1))
     except (IndexError, KeyError, TypeError, ValidationError) as exc:
         raise ProviderUnavailable() from exc
+
+
+# The routing server is a free shared service, so a day's route is asked for once and then reused: walking paths don't
+# change by the hour. A failure is remembered for a minute too, so a down server is not asked again on every view.
+ROUTE_SECONDS = 6 * 3600
+FAILURE_SECONDS = 60
+ROUTE_CACHE_SIZE = 512
+_routes: OrderedDict[tuple, tuple[float, WalkRoute | None]] = OrderedDict()
+_routes_lock = Lock()
+
+
+def cached_preview(stops: list[Point]) -> WalkRoute:
+    """`preview`, reusing the answer for the same stops (rounded to about a metre)."""
+    key = tuple((round(lon, 5), round(lat, 5)) for lon, lat in stops)
+    with _routes_lock:
+        hit = _routes.get(key)
+        if hit and hit[0] > monotonic():
+            _routes.move_to_end(key)
+            if hit[1] is None:
+                raise ProviderUnavailable()
+            return hit[1]
+    try:
+        route = preview(stops)
+    except ProviderUnavailable:
+        _remember(key, None, FAILURE_SECONDS)
+        raise
+    _remember(key, route, ROUTE_SECONDS)
+    return route
+
+
+def _remember(key: tuple, route: WalkRoute | None, seconds: float) -> None:
+    with _routes_lock:
+        _routes[key] = (monotonic() + seconds, route)
+        _routes.move_to_end(key)
+        while len(_routes) > ROUTE_CACHE_SIZE:
+            _routes.popitem(last=False)
+
+
+def clear_cache() -> None:
+    with _routes_lock:
+        _routes.clear()

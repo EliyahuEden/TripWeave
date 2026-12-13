@@ -367,7 +367,8 @@ def configured() -> PlacesProvider | None:
 def search(provider: PlacesProvider, request: PlaceSearch, center: Point | None, charge) -> list[PlaceCandidate]:
     """Run one search. `charge(cost_key)` reserves budget and raises ProviderUnavailable when spent."""
     near = request.near or center
-    key = ("search", provider.name, request.query.casefold().strip(), request.kind,
+    # "Ramen  near Shinjuku" and "ramen near shinjuku" are one search: the provider is paid once for both.
+    key = ("search", provider.name, " ".join(request.query.casefold().split()), request.kind,
            (round(near.latitude, 3), round(near.longitude, 3)) if near else None, request.radius_meters, request.limit)
     hit = cache.get(key)
     if hit is not None:
