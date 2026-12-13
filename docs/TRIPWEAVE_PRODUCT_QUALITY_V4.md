@@ -80,3 +80,70 @@ turn, with a scripted model and fake places.
   OK. The deterministic parts (reading, rules, checks, server filling) are tested.
 - **Wishes not read yet.** Accessibility needs beyond "little walking" and step-free access, and must-visit or
   must-avoid lists naming specific places, are not read from free text yet.
+
+## Phase 2: quality evaluation
+
+### What existed
+
+`evals/run_eval.py` already checked technical validity: grounded places, refused saves, conflicts, the city, locked
+stops and request reading. For every case it also recorded model calls, seconds and budget reserved. Nothing measured
+whether a plan fits the traveller or is laid out well.
+
+### What changed
+
+- **`evals/quality.py` (new)** scores a planned trip on five dimensions. Each one lists the problems it found, so a
+  failure can be read and argued with. Nothing is blended into one number.
+
+  | Dimension | What it checks (deterministic) |
+  |---|---|
+  | Preferences | no avoided kinds, nothing in a part kept free, required meals present, a shopping day has shops, an evening when the day should run past dinner |
+  | Geography | the day's path against a nearest-neighbour order from the same first stop (flagged over 1.35x), long walks for travellers who walk little |
+  | Schedule | overlaps, time to get between stops (straight line at walking speed, capped at 40 min), visit lengths per category |
+  | Balance | activities against the day's planned range |
+  | Variety | the same place on two days, three stops of one kind in a row (unless the day is about it) |
+  | Sources | counted only: live search, sample catalogue, manual |
+
+  **Not scored:** whether a place is worthwhile, and whether the days work together as a trip. Those need a person, or
+  a model grader checked against a person. The free run has neither, and the doc does not pretend otherwise.
+- **`evals/quality_scenarios.json` (new)** holds 18 scenarios: the 15 from the brief plus "Bucharest: Friday is an
+  exception", "Mornings kept free" and "No preferences at all". They are split 6 development, 6 regression and 6
+  holdout. Each scenario says which day rules its request must produce.
+- **`evals/quality_eval.py` (new)** does two things:
+  1. **Understanding:** it reads each request the way the app does and compares every day's rules with the expected ones.
+  2. **The scorer itself:** it builds a clean synthetic plan from each scenario's rules, then copies with one known flaw
+     each (a zig-zag, an overlap, an avoided kind, a stop in a free part, no lunch, too many stops, the same place
+     twice). The scorer must pass the clean plan and catch every flaw. The places and coordinates are made up, so this
+     measures the scorer, not TripWeave's choice of places.
+- **`plan_eval` rows now also record**
+  - place searches that reached the provider;
+  - quality problems per dimension, so a paid run scores real plans with the same functions.
+- **`tests/test_evals.py`** fails if any scenario's rules are misread, the scorer raises a false alarm, or it misses a flaw.
+
+### Results (free run, 13 December 2026)
+
+| | First measure | After fixes |
+|---|---:|---:|
+| Development scenarios, all rules right | 5 of 6 | 6 of 6 |
+| Regression scenarios, all rules right | 5 of 6 | 6 of 6 |
+| **Holdout scenarios, all rules right** | **6 of 6** (measured before any fix, not used for fixes) | 6 of 6 |
+| Scorer: clean plans with no false alarm | 15 of 18 | 18 of 18 |
+| Scorer: injected flaws caught | 96 of 96 | 97 of 97 |
+
+The two development and regression misses were real reader bugs, now fixed:
+- "Saturday is for shopping and Sunday should be relaxed" gave both days both wishes;
+- "keep the afternoon of day 2 free" was not read.
+
+The three false alarms were bugs in the synthetic plan builder, not the scorer: it put too few shops on a shopping
+day, and three sights in a row.
+
+Unchanged: request reading 25 of 25, first held-out 15 of 15, second held-out 12 of 15; scripted fault cases 18 of 18
+caught.
+
+**Label change.** "Munich ... with five friends" (`h05`) was relabelled from 5 to 6 travellers. The brief defines "with
+three friends" as four travellers, and the reader now follows that.
+
+**Caveats.**
+- One author wrote the scenarios, the expectations and the reader, so a holdout of 6 of 6 is a weak signal. Real
+  requests will show misses these did not.
+- The quality of plans the live model produces under the new rules is not measured. That needs `--real --yes-spend`,
+  which costs money and needs the owner's OK.

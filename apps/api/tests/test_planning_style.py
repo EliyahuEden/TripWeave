@@ -100,3 +100,12 @@ def test_free_afternoons_are_not_filled():
              stop("Dinner", "Food", "19:30", 90)]
     assert day_checks.holes([day(stops, free)]) == []
     assert day_checks.holes([day(stops)])  # by default five empty hours are a hole
+
+
+def test_two_days_in_one_sentence_keep_their_own_wishes():
+    style = planning_style.read("Saturday is for shopping and Sunday should be relaxed.")
+    assert style.days["saturday"].focus == {"shopping"} and style.days["sunday"].focus == {"rest"}
+    both = planning_style.read("Saturday and Sunday are for shopping.")
+    assert both.days["saturday"].focus == both.days["sunday"].focus == {"shopping"}
+    uffizi = planning_style.read("We booked the Uffizi for the morning of day 2, keep the afternoon of day 2 free.")
+    assert uffizi.days["day 2"].free == {"afternoon"}

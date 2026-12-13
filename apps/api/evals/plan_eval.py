@@ -15,7 +15,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tripweave import assistant, place_search
+import quality
+from tripweave import assistant, place_search, planning_style
 from tripweave.models import ProviderDailyBudget
 
 # Trips the cases plan in: name, destinations, first and last day, time zone.
@@ -155,8 +156,10 @@ class FakePlaces:
     def __init__(self, far: bool):
         self.far = far
         self.ids: set[str] = set()
+        self.searches = 0
 
     def search(self, query, kind, center, radius, limit, timeout):
+        self.searches += 1
         base = KYOTO if self.far or center is None else (center.latitude, center.longitude)
         food = kind in {"restaurant", "cafe"}
         stem = re.sub(r"[^A-Za-z0-9]", "", query)
@@ -185,9 +188,10 @@ class RecordingPlaces:
     """Wraps the real provider and keeps every place id it returned, to check that saved stops were really found."""
 
     def __init__(self, inner):
-        self.inner, self.name, self.ids = inner, inner.name, set()
+        self.inner, self.name, self.ids, self.searches = inner, inner.name, set(), 0
 
     def search(self, *args):
+        self.searches += 1
         found = self.inner.search(*args)
         self.ids.update(place.provider_id for place in found)
         return found
@@ -270,8 +274,13 @@ def run_case(client: TestClient, engine, case: Case, model, places) -> dict:
         "conflicts": sum(1 for item in feasibility.get("diagnostics", []) if item.get("severity") == "conflict"),
         "lunch": lunch, "dinner": dinner,
         "model_calls": len(getattr(model, "seen", [])) or None,
+        # Searches that reached the provider (the server's cache answers repeats without one).
+        "place_searches": getattr(places, "searches", None),
         "budget_micros": _budget(engine) - spent_before,
         "seconds": round(seconds, 2),
+        # Problems per quality dimension on the saved trip (see quality.py); a real run's main measure of plan quality.
+        "quality": {name: len(lines) for name, lines in quality.score(
+            quality.from_trip(final, planning_style.read(case.request))).items() if name in quality.DIMENSIONS},
         "saved": [f'{stop["day"]} {(stop.get("start_time") or "--:--")[:5]} {stop["place"]["category"]}: {stop["place"]["name"]}'
                   for stop in sorted(final["activities"], key=lambda stop: (stop["day"], stop["position"]))],
     }
@@ -301,6 +310,7 @@ def summary(rows: list[dict], meals: bool) -> dict:
         "grounded": sum(1 for row in rows if row["grounded"]),
         "no_conflicts": sum(1 for row in rows if row["conflicts"] == 0),
         "median_seconds": sorted(row["seconds"] for row in rows)[len(rows) // 2] if rows else None,
+        "place_searches": sum(row.get("place_searches") or 0 for row in rows),
         "budget_micros": sum(row["budget_micros"] for row in rows),
     }
 

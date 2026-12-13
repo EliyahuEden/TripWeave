@@ -33,3 +33,14 @@ def test_reading_trip_requests_does_not_get_worse():
     assert score["prompt_cases.json"]["all_fields_right"] == 25
     assert score["prompt_cases_holdout.json"]["all_fields_right"] == 15
     assert score["prompt_cases_holdout2.json"]["all_fields_right"] >= 12
+
+
+def test_the_quality_evaluation_reads_every_scenario_and_its_scorer_catches_every_flaw():
+    import quality_eval
+
+    result = quality_eval.run()
+    for split in ("dev", "regression", "holdout"):
+        assert result[split]["all_rules_right"] == result[split]["scenarios"], result[split]
+    scorer = result["scorer"]
+    assert scorer["clean_plans_passed"] == scorer["clean_plans"] and not scorer["false_alarms"]
+    assert scorer["flaws_caught"] == scorer["flaws"] >= 90, scorer["missed"]

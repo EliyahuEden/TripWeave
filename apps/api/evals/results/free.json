@@ -1,6 +1,6 @@
 {
  "mode": "free",
- "ran_at": "2026-12-13T16:50:59+00:00",
+ "ran_at": "2026-12-13T18:37:09+00:00",
  "prompts": {
   "cases": 25,
   "all_fields_right": 25,
@@ -422,6 +422,28 @@
    }
   ]
  },
+ "quality": {
+  "dev": {
+   "scenarios": 6,
+   "all_rules_right": 6
+  },
+  "regression": {
+   "scenarios": 6,
+   "all_rules_right": 6
+  },
+  "holdout": {
+   "scenarios": 6,
+   "all_rules_right": 6
+  },
+  "scorer": {
+   "clean_plans": 18,
+   "clean_plans_passed": 18,
+   "flaws": 97,
+   "flaws_caught": 97,
+   "false_alarms": {},
+   "missed": {}
+  }
+ },
  "plans": {
   "summary": {
    "cases": 24,
@@ -429,7 +451,8 @@
    "fault_cases": 18,
    "grounded": 24,
    "no_conflicts": 24,
-   "median_seconds": 0.06,
+   "median_seconds": 0.04,
+   "place_searches": 24,
    "budget_micros": 2788000
   },
   "rows": [
@@ -443,8 +466,16 @@
     "lunch": true,
     "dinner": true,
     "model_calls": 4,
+    "place_searches": 2,
     "budget_micros": 144000,
     "seconds": 0.91,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 1
+    },
     "saved": [
      "2027-05-10 09:30 Sightseeing: Top Sights 1",
      "2027-05-10 12:30 Food: Top Sights 2",
@@ -463,8 +494,16 @@
     "lunch": true,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.04,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
     "saved": [
      "2027-05-10 10:00 Sightseeing: Top Sights 1",
      "2027-05-10 13:00 Food: Top Sights 2",
@@ -481,8 +520,16 @@
     "lunch": true,
     "dinner": true,
     "model_calls": 4,
+    "place_searches": 2,
     "budget_micros": 144000,
-    "seconds": 0.08,
+    "seconds": 0.06,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 1
+    },
     "saved": [
      "2027-04-12 09:00 Sightseeing: Top Sights 1",
      "2027-04-12 12:30 Food: Top Sights 2",
@@ -501,8 +548,16 @@
     "lunch": true,
     "dinner": true,
     "model_calls": 5,
+    "place_searches": 2,
     "budget_micros": 164000,
-    "seconds": 0.1,
+    "seconds": 0.08,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 1
+    },
     "saved": [
      "2027-04-12 09:00 Sightseeing: Top Sights 1",
      "2027-04-12 12:30 Food: Top Sights 2",
@@ -521,8 +576,16 @@
     "lunch": true,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.04,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
     "saved": [
      "2027-04-05 09:00 Sightseeing: Top Sights 1",
      "2027-04-05 12:00 Food: Top Sights 2",
@@ -539,8 +602,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.04,
+    "quality": {
+     "preferences": 2,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
     "saved": [
      "2027-05-10 --:-- Sightseeing: Top Sights 1",
      "2027-05-10 --:-- Food: Top Sights 2",
@@ -557,8 +628,16 @@
     "lunch": true,
     "dinner": false,
     "model_calls": 4,
+    "place_searches": 1,
     "budget_micros": 112000,
-    "seconds": 0.07,
+    "seconds": 0.05,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
     "saved": [
      "2027-05-10 10:00 Sightseeing: Top Sights 1",
      "2027-05-10 13:00 Food: Top Sights 2"
@@ -574,8 +653,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.02,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
     "saved": []
    },
    {
@@ -588,8 +675,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 4,
+    "place_searches": 1,
     "budget_micros": 112000,
-    "seconds": 0.09,
+    "seconds": 0.07,
+    "quality": {
+     "preferences": 2,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
     "saved": [
      "2027-05-10 10:00 Sightseeing: Top Sights 1",
      "2027-05-10 16:00 Food: Top Sights 2"
@@ -605,8 +700,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.03,
+    "seconds": 0.02,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
     "saved": []
    },
    {
@@ -619,8 +722,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 4,
+    "place_searches": 1,
     "budget_micros": 112000,
-    "seconds": 0.06,
+    "seconds": 0.05,
+    "quality": {
+     "preferences": 2,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
     "saved": [
      "2027-05-10 10:00 Sightseeing: Top Sights 1"
     ]
@@ -635,8 +746,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.03,
+    "seconds": 0.02,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
     "saved": []
    },
    {
@@ -649,8 +768,16 @@
     "lunch": true,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.05,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
     "saved": [
      "2027-05-10 12:00 Sightseeing: Top Sights 1",
      "2027-05-10 13:40 Food: Top Sights 2"
@@ -666,8 +793,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.04,
+    "quality": {
+     "preferences": 2,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
     "saved": [
      "2027-04-12 09:00 Sightseeing: Top Sights 1",
      "2027-04-12 10:40 Food: Top Sights 2",
@@ -684,8 +819,16 @@
     "lunch": true,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.04,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
     "saved": [
      "2027-05-10 12:30 Food: Top Sights 2",
      "2027-05-10 19:00 Sightseeing: Top Sights 1"
@@ -701,8 +844,16 @@
     "lunch": true,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.04,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
     "saved": [
      "2027-04-12 10:00 Sightseeing: Top Sights 3",
      "2027-04-12 14:00 Food: Top Sights 2",
@@ -719,8 +870,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.02,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
     "saved": []
    },
    {
@@ -733,8 +892,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.02,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
     "saved": []
    },
    {
@@ -747,8 +914,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.03,
+    "seconds": 0.02,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
     "saved": []
    },
    {
@@ -761,8 +936,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.03,
+    "seconds": 0.02,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
     "saved": []
    },
    {
@@ -775,8 +958,16 @@
     "lunch": true,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 0,
     "budget_micros": 60000,
-    "seconds": 0.05,
+    "seconds": 0.03,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
     "saved": [
      "2027-05-10 13:00 Food: Family lunch"
     ]
@@ -791,8 +982,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 3,
+    "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.03,
+    "seconds": 0.02,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
     "saved": []
    },
    {
@@ -805,8 +1004,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 14,
+    "place_searches": 0,
     "budget_micros": 280000,
-    "seconds": 0.09,
+    "seconds": 0.06,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
     "saved": []
    },
    {
@@ -819,8 +1026,16 @@
     "lunch": false,
     "dinner": false,
     "model_calls": 14,
+    "place_searches": 0,
     "budget_micros": 280000,
-    "seconds": 0.1,
+    "seconds": 0.06,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
     "saved": []
    }
   ]

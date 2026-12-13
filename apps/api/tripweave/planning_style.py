@@ -45,7 +45,7 @@ DAY_REF = re.compile(
 CLAUSE = re.compile(r"(?<!\b[a-z])[.!?;\n]+|,?\s+\bbut\b\s+")
 
 FREE_PART = re.compile(
-    rf"\b(?:leave|keep|want|prefer|have)\s+(?:the\s+|our\s+|my\s+)?(?P<a>{'|'.join(PARTS)})(?P<pa>s)?\s+(?:free|open|empty|unplanned|off|clear)\b"
+    rf"\b(?:leave|keep|want|prefer|have)\s+(?:the\s+|our\s+|my\s+)?(?P<a>{'|'.join(PARTS)})(?P<pa>s)?(?:\s+of\s+(?:the\s+)?[\w']+(?:\s+\d+)?)?\s+(?:free|open|empty|unplanned|off|clear)\b"
     rf"|(?<![-\w])free\s+(?P<b>{'|'.join(PARTS)})(?P<pb>s)?\b"
     rf"|\b(?P<c>{'|'.join(PARTS)})(?P<pc>s)?\s+(?:free|off|open|to ourselves|to myself)\b"
     rf"|\bnothing (?:planned )?(?:in|for) the (?P<d>{'|'.join(PARTS)})\b"
@@ -141,6 +141,20 @@ def _day_keys(clause: str) -> list[str]:
     return list(dict.fromkeys(keys))
 
 
+def _by_day(clause: str) -> list[str]:
+    """"Saturday is for shopping and Sunday should be relaxed" is two wishes: cut at the last comma or "and" before each
+    later day named. "Saturday and Sunday are for shopping" has nothing between the days, so it stays one wish."""
+    refs = list(DAY_REF.finditer(clause))
+    cuts = [0]
+    for before, after in zip(refs, refs[1:]):
+        between = clause[before.end():after.start()]
+        joins = list(re.finditer(r",|\b(?:and|or|while|whereas)\b", between))
+        if joins and not re.fullmatch(r"\s*(?:and|or|,|&)\s*", between):
+            cuts.append(before.end() + joins[-1].start())
+    cuts.append(len(clause))
+    return [clause[start:end] for start, end in zip(cuts, cuts[1:])]
+
+
 def _clause_wish(clause: str) -> tuple[DayWish, bool]:
     """One clause's wishes, and whether it speaks of one part of a day ("the evening") rather than every day's."""
     avoid = set()
@@ -183,7 +197,7 @@ def read(text: str) -> Style:
     every, days, last_keys = DayWish(), {}, []
     for sentence in re.split(r"(?<=[.!?\n])\s*", text):
         sentence_keys = []
-        for clause in CLAUSE.split(sentence):
+        for clause in (part for piece in CLAUSE.split(sentence) for part in _by_day(piece)):
             if not clause or not clause.strip():
                 continue
             keys = _day_keys(clause)
