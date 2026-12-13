@@ -40,7 +40,7 @@ class AccountArchive(BaseModel):
 
 def build_archive(db: Session, user: User) -> AccountArchive:
     member_trips = db.execute(select(Trip, TripMember.role).join(TripMember, TripMember.trip_id == Trip.id)
-                              .where(TripMember.user_id == user.id, Trip.start_date.is_not(None)).order_by(Trip.start_date, Trip.id))
+                              .where(TripMember.user_id == user.id, Trip.start_date.is_not(None), Trip.preview_of.is_(None)).order_by(Trip.start_date, Trip.id))
     owned, shared = [], []
     for trip, role in member_trips:
         if role != "owner":

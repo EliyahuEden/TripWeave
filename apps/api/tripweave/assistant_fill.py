@@ -29,7 +29,7 @@ NO_FILL = re.compile(r"free time|relax|lighter|slow(er)? |rest\b|chill|leisure",
 def _hole_spares(turn: Turn, plan: dict, number: int) -> list[str]:
     """Refs of the outline's spare places for one day, or none when the outline no longer fits the trip."""
     with Session(turn.engine) as db:
-        outline = latest_outline(db, turn.trip_id) if turn.use_outline and not turn.context else None
+        outline = latest_outline(db, turn.home_id) if turn.use_outline and not turn.context else None
     if not outline or outline.get("fits") != outline_fit(plan["days"]):
         return []
     entry = next((item for item in outline.get("days") or [] if isinstance(item, dict) and item.get("day") == number), {})

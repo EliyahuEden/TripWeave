@@ -25,7 +25,7 @@ def register(app: FastAPI, ctx: AppContext) -> None:
     @app.get("/api/v1/trips")
     def list_trips(user: Actor, db: DB) -> list[schemas.TripCard]:
         rows = db.execute(select(Trip, TripMember.role).join(TripMember, TripMember.trip_id == Trip.id)
-                          .where(TripMember.user_id == user.id, Trip.start_date.is_not(None))
+                          .where(TripMember.user_id == user.id, Trip.start_date.is_not(None), Trip.preview_of.is_(None))
                           .order_by(Trip.archived, Trip.start_date.desc(), Trip.id)).all()
         ids = [trip.id for trip, _ in rows]
         counts = dict(db.execute(select(Activity.trip_id, func.count()).where(Activity.trip_id.in_(ids))

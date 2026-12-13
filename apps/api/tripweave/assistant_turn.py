@@ -39,7 +39,9 @@ class Turn:
                  routes: day_routes.RoutesProvider | None = None):
         self.engine = engine
         self.routes_provider = routes
-        self.trip_id = trip_id
+        self.trip_id = trip_id  # where edits go: the trip, or its private copy while a change awaits review
+        self.home_id = trip_id  # the trip itself: its conversation and outline
+        self.aliases: dict[str, str] = {}  # the trip's stop ids to the copy's, while working on a copy
         self.actor_id = actor_id
         self.places_provider = places
         self.cards: dict[str, dict] = {}          # ref -> place card shown to the traveller
@@ -76,7 +78,7 @@ class Turn:
         return ref
 
     def load_history(self, db: Session, before: datetime | None = None) -> list[dict]:
-        query = select(AssistantMessage).where(AssistantMessage.trip_id == self.trip_id)
+        query = select(AssistantMessage).where(AssistantMessage.trip_id == self.home_id)
         if before is not None:
             query = query.where(AssistantMessage.created_at < before)
         rows = list(db.scalars(query.order_by(AssistantMessage.created_at.desc()).limit(HISTORY)))[::-1]

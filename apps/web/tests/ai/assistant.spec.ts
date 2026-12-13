@@ -196,7 +196,7 @@ test("clears a day on request and returns to the previous version", async ({ pag
   await expect(page.getByText("1 change undone: previous version restored")).toBeVisible();
 });
 
-test("shows a change to an already planned day for review, and keeps the current plan when asked", async ({ page }) => {
+async function plannedTrip(page: Page) {
   const trip = await newTrip(page);
   let revision = trip.revision;
   for (const name of ["Tram 28 ride", "Alfama walk"]) {
@@ -205,19 +205,39 @@ test("shows a change to an already planned day for review, and keeps the current
     expect(added.status()).toBe(201);
     revision = (await added.json()).revision ?? revision + 1;
   }
+  return trip;
+}
+
+test("holds a change to an already planned day for review, and keeps the current plan when asked", async ({ page }) => {
+  const trip = await plannedTrip(page);
   await page.goto(`/trips/${trip.id}/studio`);
   const panel = await ask(page, "Please clear day 1");
   const review = page.getByRole("region", { name: "Review the AI's changes" });
   await expect(review).toContainText("2 stops removed");
+  await expect(review).toContainText("Your itinerary stays as it is until you apply them.");
   const day = panel.getByRole("region", { name: "Changes on day 1" });
   await expect(day).toContainText("Removed Tram 28 ride");
   await expect(day).toContainText("Removed Alfama walk");
+  // Nothing on the trip changed while it waits: anyone else on it still sees both stops.
+  expect(await stops(page, trip.id)).toEqual(["2027-05-10 Alfama walk", "2027-05-10 Tram 28 ride"]);
   await review.getByRole("button", { name: "Refine" }).click();
-  await expect(panel.getByLabel("Message the AI assistant")).toHaveValue("Keep these changes, but ");
+  await expect(panel.getByLabel("Message the AI assistant")).toHaveValue("In this proposal, ");
   await expect(panel.getByLabel("Message the AI assistant")).toBeFocused();
   await review.getByRole("button", { name: "Keep my current plan" }).click();
   await expect(review).toHaveCount(0);
-  await expect.poll(() => stops(page, trip.id)).toEqual(["2027-05-10 Alfama walk", "2027-05-10 Tram 28 ride"]);
+  await expect(panel.getByText("proposed, not applied")).toBeVisible();
+  expect(await stops(page, trip.id)).toEqual(["2027-05-10 Alfama walk", "2027-05-10 Tram 28 ride"]);
+});
+
+test("applies a held change when asked", async ({ page }) => {
+  const trip = await plannedTrip(page);
+  await page.goto(`/trips/${trip.id}/studio`);
+  await ask(page, "Please clear day 1");
+  const review = page.getByRole("region", { name: "Review the AI's changes" });
+  await review.getByRole("button", { name: "Apply changes" }).click();
+  await expect(review).toHaveCount(0);
+  await expect.poll(() => stops(page, trip.id)).toEqual([]);
+  await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toBeVisible();
 });
 
 test("keeps an AI-planned day in order when estimates find no real saving and restores it in one undo", async ({ page }) => {

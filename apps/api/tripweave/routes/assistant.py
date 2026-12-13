@@ -8,8 +8,9 @@ from typing import Annotated
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
-from .. import assistant, day_routes, itinerary_edits, itinerary_versions, operations, place_search, prompt_model, schemas, trip_outline, trip_prompt, trips
+from .. import assistant, assistant_preview, day_routes, itinerary_edits, itinerary_versions, operations, place_search, prompt_model, schemas, trip_outline, trip_prompt, trips
 from .context import AppContext
 from ..models import AssistantMessage
 
@@ -187,6 +188,40 @@ def register(app: FastAPI, ctx: AppContext) -> None:
             "changes": changes, "warnings": warnings, "visit_checks": [issue for day in checks.values() for issue in day],
         }, before, trip.revision)
         return {"message": assistant.view(updated), "trip": finish(db, trip, role)}
+
+    def _held(db, trip_id: str, message_id: str) -> tuple[AssistantMessage, dict]:
+        row = db.get(AssistantMessage, message_id)
+        held = (row.content or {}).get("preview") if row and row.trip_id == trip_id else None
+        if not held or held.get("status") != "waiting":
+            raise HTTPException(404, "This proposed change was not found. It may have been applied or replaced.")
+        return row, held
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/apply")
+    def apply_assistant_preview(trip_id: str, message_id: str, data: schemas.Revision, user: Actor, db: DB):
+        """Put a change that was held for review onto the trip, as one new version (undoable like any AI change)."""
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        row, held = _held(db, trip_id, message_id)
+        if trip.revision != data.revision:
+            raise HTTPException(409, "Trip changed. Reload and try again.")
+        base = trip.revision
+        assistant_preview.apply(db, trip, held["copy"], held["ids"], held["base_revision"], user.id)
+        assistant_preview.drop(db, held["copy"])
+        for other in db.scalars(select(AssistantMessage).where(AssistantMessage.trip_id == trip_id, AssistantMessage.state == "applied")):
+            other.state = "kept"
+        assistant.set_preview(row, "applied")
+        row.state, row.base_revision, row.applied_revision = "applied", base, trip.revision
+        view = finish(db, trip, role)
+        return {"message": assistant.view(row), "trip": view}
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/discard")
+    def discard_assistant_preview(trip_id: str, message_id: str, user: Actor, db: DB) -> assistant.MessageView:
+        """Keep the trip as it is: the proposed change is dropped and nothing on the trip changes."""
+        trips.trip_access(db, trip_id, user.id, write=True)
+        row, held = _held(db, trip_id, message_id)
+        assistant_preview.drop(db, held["copy"])
+        assistant.set_preview(row, "dropped")
+        db.commit()
+        return assistant.view(row)
 
     @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/keep")
     def keep_assistant_edit(trip_id: str, message_id: str, user: Actor, db: DB) -> assistant.MessageView:

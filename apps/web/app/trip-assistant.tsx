@@ -26,8 +26,10 @@ type Content = {
   planned_days?: string[];
   /** What the change did to each day. "major" when it reworked what was already planned, shown for review. */
   review?: ChangeReview;
+  /** A major change held on a private copy: the trip itself is unchanged until it is applied. */
+  preview?: { status: "waiting" | "refined" | "dropped" | "applied"; base_revision: number };
 };
-type ReviewStop = { name: string; start: string | null };
+type ReviewStop = { name: string; start: string | null; lat?: number | null; lon?: number | null };
 type ChangeReview = { size: "small" | "major"; reasons: string[]; days: {
   day: number | null; date: string; added: ReviewStop[]; removed: ReviewStop[]; kept_locked: string[];
   moved: { name: string; from_day: number | null; from: string | null; to_day: number | null; to: string | null }[] }[] };
@@ -148,13 +150,17 @@ function dayNumbers(days: string[], dates: string[]) {
   return `days ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`;
 }
 
+const PREVIEW_STATUS = { waiting: " proposed: not on your itinerary yet", refined: " proposed, then refined below",
+  dropped: " proposed, not applied" } as const;
+
 /** A reworked plan, day by day: what was added, removed and moved, and the bookings that stayed put. */
 function ChangeReviewList({ review, visits, onMap }: { review: ChangeReview; visits: Activity[]; onMap: (card: PlaceCard, day: string) => void }) {
-  function mapButton(name: string, date: string) {
-    const visit = visits.find(item => item.day === date && item.place.name === name);
-    if (!visit || visit.place.latitude == null || visit.place.longitude == null) return null;
-    const card = { ref: "", name, latitude: visit.place.latitude, longitude: visit.place.longitude, category: visit.place.category,
-      provider_id: visit.place.provider_place_id ?? undefined, source: visit.place.source === "sample" ? "sample" : "google-maps-platform" } as PlaceCard;
+  function mapButton(name: string, date: string, stop?: ReviewStop) {
+    const visit = visits.find(item => item.day === date && item.place.name === name) ?? visits.find(item => item.place.name === name);
+    const latitude = visit?.place.latitude ?? stop?.lat, longitude = visit?.place.longitude ?? stop?.lon;
+    if (latitude == null || longitude == null) return null;
+    const card = { ref: "", name, latitude, longitude, category: visit?.place.category ?? "Sightseeing",
+      provider_id: visit?.place.provider_place_id ?? undefined, source: visit?.place.source === "sample" ? "sample" : "google-maps-platform" } as PlaceCard;
     return <button type="button" className="ta-review-map" aria-label={`Show ${name} on map`} onClick={() => onMap(card, date)}>
       <MapPin size={13} aria-hidden="true" /></button>;
   }
@@ -163,7 +169,7 @@ function ChangeReviewList({ review, visits, onMap }: { review: ChangeReview; vis
     {review.days.map(day => <section key={day.date} aria-label={`Changes on day ${day.day ?? day.date}`}>
       <h4>Day {day.day ?? day.date}</h4>
       <ul>
-        {day.added.map(item => <li key={"a" + item.name} data-kind="added"><span>Added</span> {item.name}{at(item.start)}{mapButton(item.name, day.date)}</li>)}
+        {day.added.map(item => <li key={"a" + item.name} data-kind="added"><span>Added</span> {item.name}{at(item.start)}{mapButton(item.name, day.date, item)}</li>)}
         {day.moved.map(item => <li key={"m" + item.name} data-kind="moved"><span>Moved</span> {item.name}:
           {item.from_day !== item.to_day ? ` day ${item.from_day}${at(item.from)} → day ${item.to_day}${at(item.to)}` : `${at(item.from)} →${at(item.to)}`}
           {mapButton(item.name, day.date)}</li>)}
@@ -194,14 +200,15 @@ function Answer({ message, days, visits, editable, busy, onAdd, onMap, onReplace
     {content.text && <p className="ta-lead">{content.text}</p>}
     {content.changes && content.changes.length > 0 && <div className="ta-changes" data-undone={message.state === "undone" || undefined}>
       <p>{message.state === "undone" ? <Undo2 size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
-        {" "}{content.changes.length === 1 ? "1 change" : `${content.changes.length} changes`}{message.state === "undone" ? content.planned_days ? " undone: back as it was" : " undone: previous version restored" : " to your itinerary"}</p>
+        {" "}{content.changes.length === 1 ? "1 change" : `${content.changes.length} changes`}{message.state === "undone" ? content.planned_days ? " undone: back as it was" : " undone: previous version restored"
+          : content.preview && content.preview.status !== "applied" ? PREVIEW_STATUS[content.preview.status] : " to your itinerary"}</p>
       <ul>{content.changes.slice(0, 8).map((line, index) => <li key={index}>{line}</li>)}
         {content.changes.length > 8 && <li>and {content.changes.length - 8} more</li>}</ul>
       {content.planned_days && message.state !== "undone" && editable &&
         <button type="button" className="button quiet ta-undo-day" disabled={busy} onClick={onUndoDay}>
           <Undo2 size={14} aria-hidden="true" /> Undo {dayNumbers(days, content.planned_days)}</button>}
     </div>}
-    {content.review?.size === "major" && message.state !== "undone" &&
+    {content.review?.size === "major" && message.state !== "undone" && content.preview?.status !== "dropped" && content.preview?.status !== "refined" &&
       <ChangeReviewList review={content.review} visits={visits} onMap={onMap} />}
     {message.state !== "undone" && (Boolean(content.visit_checks?.length) || content.step_free_check) && (
       <details className="ta-visit-checks">
@@ -450,7 +457,16 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     setSaving(true);
     setProblem("");
     try {
-      if (keep) {
+      if (message.content.preview?.status === "waiting") {
+        if (keep) {
+          const done = await request<{ message: AssistantMessage; trip: Trip }>(`/trips/${tripId}/assistant/messages/${message.id}/apply`, "POST", { revision: trip.revision });
+          onTrip(done.trip, "Changes applied");
+          setMessages(current => current.map(item => item.id === message.id ? done.message : item));
+        } else {
+          const dropped = await request<AssistantMessage>(`/trips/${tripId}/assistant/messages/${message.id}/discard`, "POST");
+          setMessages(current => current.map(item => item.id === dropped.id ? dropped : item));
+        }
+      } else if (keep) {
         const kept = await request<AssistantMessage>(`/trips/${tripId}/assistant/messages/${message.id}/keep`, "POST");
         setMessages(current => current.map(item => item.id === kept.id ? kept : item));
       } else {
@@ -515,7 +531,8 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
 
   const recent = [...messages].reverse();
   const last = recent.find(item => item.role === "assistant");
-  const pending = recent.find(item => item.state === "applied" && item.applied_revision === trip.revision);
+  const held = recent.find(item => item.role === "assistant")?.content.preview?.status === "waiting" ? recent.find(item => item.role === "assistant") : undefined;
+  const pending = held ?? recent.find(item => item.state === "applied" && item.applied_revision === trip.revision);
   const starters = [
     `Plan every day of my trip with plenty to do`,
     `Find great local food near day ${currentDay}’s stops`,
@@ -558,16 +575,19 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       </ul>}
       {children}
     </div>
-    {pending && pending.content.review?.size === "major" ? <div className="ta-decision" data-major="" role="region" aria-label="Review the AI's changes">
-      <p><strong>Review these changes</strong> {pending.content.review.reasons.join(", ")}. Your itinerary shows them now.</p>
+    {pending && pending.content.review?.size === "major" && (held || !pending.content.preview) ? <div className="ta-decision" data-major="" role="region" aria-label="Review the AI's changes">
+      <p><strong>Review these changes</strong> {pending.content.review.reasons.join(", ")}. {held
+        ? "Your itinerary stays as it is until you apply them."
+        : "Your itinerary shows them now."}</p>
       <div>
         <button type="button" className="button secondary" disabled={locked} onClick={() => void decide(pending, false)}>
           Keep my current plan</button>
         <button type="button" className="button secondary" disabled={locked} onClick={() => {
-          setPrompt("Keep these changes, but ");
+          setPrompt(held ? "In this proposal, " : "Keep these changes, but ");
           requestAnimationFrame(() => composer.current?.focus());
         }}>Refine</button>
-        <button type="button" className="button primary" disabled={locked} onClick={() => void decide(pending, true)}>Keep changes</button>
+        <button type="button" className="button primary" disabled={locked} onClick={() => void decide(pending, true)}>
+          {held ? "Apply changes" : "Keep changes"}</button>
       </div>
     </div> : pending && <div className="ta-decision" role="region" aria-label="Itinerary updated by AI">
       <p><strong>Itinerary updated</strong> {pending.content.changes?.length ?? 0} {pending.content.changes?.length === 1 ? "change" : "changes"}</p>

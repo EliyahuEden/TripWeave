@@ -94,7 +94,7 @@ def view(trip: Trip, role: str) -> DraftView:
 
 def list_drafts(db: Session, actor: str):
     rows = db.execute(select(Trip, TripMember.role).join(TripMember, TripMember.trip_id == Trip.id)
-                      .where(TripMember.user_id == actor, Trip.start_date.is_(None)).order_by(Trip.name, Trip.id))
+                      .where(TripMember.user_id == actor, Trip.start_date.is_(None), Trip.preview_of.is_(None)).order_by(Trip.name, Trip.id))
     return [view(trip, role) for trip, role in rows]
 
 

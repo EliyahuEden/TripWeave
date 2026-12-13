@@ -103,7 +103,7 @@ def _get_itinerary(turn: Turn) -> dict:
         focused = next((dict(stop, day=days.index(day) + 1, intent=turn.context.intent)
                         for day, stops in by_day.items() for stop in stops
                         if turn.context and stop["activity_id"] == turn.context.activity_id and day in days), None)
-        style = traveller_style(db, trip, turn.request_text)
+        style = traveller_style(db, trip, turn.request_text, turn.home_id)
         return {
             "trip": {"name": trip.name, "destinations": summary.destinations, "timezone": trip.timezone,
                      "start_date": str(trip.start_date) if trip.start_date else None,
@@ -128,10 +128,10 @@ def _get_itinerary(turn: Turn) -> dict:
 RECENT_REQUESTS = 12  # the traveller's latest chat requests that still shape the plan ("keep the mornings free")
 
 
-def traveller_style(db: Session, trip: Trip, request_text: str = "") -> planning_style.Style:
+def traveller_style(db: Session, trip: Trip, request_text: str = "", home_id: str | None = None) -> planning_style.Style:
     """What the traveller asked of their days: the trip request, their notes, then their recent chat requests in order."""
     brief, preferences = trip.starter_brief or {}, trip.preferences or {}
-    asked = db.scalars(select(AssistantMessage.content).where(AssistantMessage.trip_id == trip.id, AssistantMessage.role == "user")
+    asked = db.scalars(select(AssistantMessage.content).where(AssistantMessage.trip_id == (home_id or trip.id), AssistantMessage.role == "user")
                        .order_by(AssistantMessage.created_at.desc()).limit(RECENT_REQUESTS)).all()
     texts = [str(brief.get("notes") or ""), str(preferences.get("instructions") or "")]
     texts += [str((content or {}).get("text") or "") for content in reversed(asked)]
@@ -258,7 +258,7 @@ def _pacing(day: dict, preferences: dict) -> dict:
 
 
 def _with_outline(turn: Turn, db: Session, preferences: dict, days: list[dict]) -> list[dict]:
-    outline = latest_outline(db, turn.trip_id) if turn.use_outline and not turn.context else None
+    outline = latest_outline(db, turn.home_id) if turn.use_outline and not turn.context else None
     # An outline describes the days it was written for; once the dates or cities change it no longer fits.
     if not outline or outline.get("fits") != outline_fit(days):
         return days

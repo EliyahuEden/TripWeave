@@ -78,6 +78,8 @@ class Trip(Base):
     budget: Mapped[dict | None] = mapped_column(JSON)
     budget_revision: Mapped[int] = mapped_column(default=0, server_default="0")
     notes: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # A private copy an AI change is worked out on, so the trip itself only changes when the traveller applies it.
+    preview_of: Mapped[str | None] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"))
 
 
 class TripCommitment(Base):

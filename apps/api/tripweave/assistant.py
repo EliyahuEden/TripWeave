@@ -18,6 +18,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from time import monotonic
 
+from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
@@ -25,13 +26,13 @@ from sqlalchemy.orm import Session
 
 # The assistant's parts live in assistant_*.py. Some names are imported here only so that callers and tests can keep
 # using them as assistant.X.
-from . import change_review, day_routes, itinerary_edits, place_search, provider_budget, trips
+from . import assistant_preview, change_review, day_routes, itinerary_edits, place_search, provider_budget, trips
 from .assistant_fill import NO_FILL, PACE_WORDING, _add_hotel, _fill_holes, _fix_meals, _usable_for_hole
 from .assistant_model import CALL_COST, ChatModel, MAX_REPLY_BYTES, OpenAIChat, Usage, configured
 from .assistant_prompt import DAY_PERIODS, INSTRUCTIONS, TOOLS
 from .assistant_update import _update_itinerary
 from .model_intent import _estimate_cost
-from .models import AssistantMessage, Trip
+from .models import AssistantMessage, Trip, TripMember
 from .provider_http import ProviderUnavailable
 from .assistant_review import (
     DINNER,
@@ -168,7 +169,8 @@ def run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Chat
         return
     _active_trips.add(trip_id)
     try:
-        yield from _run_turn(engine, trip_id, actor_id, text, model, places, charge=charge, routes=routes, context=context)
+        yield from _run_turn(engine, trip_id, actor_id, text, model, places, charge=charge, routes=routes, context=context,
+                             preview=True)
     finally:
         _active_trips.discard(trip_id)
 
@@ -287,8 +289,12 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
               places: place_search.PlacesProvider | None, *, charge: Callable[[], None] | None = None,
               routes: day_routes.RoutesProvider | None = None, context: StopContext | None = None,
               history_before: datetime | None = None, counter: RefCounter | None = None,
-              undoable: bool = True, planned_day: date | None = None, dates: list[date] = ()) -> Iterator[dict]:
-    """Yield progress events ({\"type\": \"step\"}) and finally {\"type\": \"message\"} or {\"type\": \"error\"}."""
+              undoable: bool = True, planned_day: date | None = None, dates: list[date] = (),
+              preview: bool = False) -> Iterator[dict]:
+    """Yield progress events ({\"type\": \"step\"}) and finally {\"type\": \"message\"} or {\"type\": \"error\"}.
+
+    With `preview`, a trip that already has stops is edited through a private copy (assistant_preview): a small change is
+    copied onto the trip at the end, a major one waits for the traveller to apply it."""
     turn = Turn(engine, trip_id, actor_id, places, routes)
     turn.context = context
     turn.request_text = text
@@ -299,10 +305,17 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
     with Session(engine, expire_on_commit=False) as db:
         history = turn.load_history(db, history_before)
         before = change_review.snapshot(db, trip_id)
+        base = db.get(Trip, trip_id).revision
+        work = _working_copy(db, trip_id, actor_id, base) if preview else None
         question = AssistantMessage(trip_id=trip_id, actor_id=actor_id, role="user", content={"text": text},
                                     created_at=trips.now())
         db.add(question)
         db.commit()
+    if work:
+        turn.trip_id = work["copy"]
+        turn.aliases = {real: copy for copy, real in work["ids"].items()}
+        if context:
+            turn.context = context.model_copy(update={"activity_id": turn.aliases.get(context.activity_id, context.activity_id)})
     yield {"type": "user", "message": view(question)}
     yield {"type": "step", "label": "Understanding your request"}
     items = [*history, {"role": "user", "content": text}]
@@ -358,7 +371,7 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
                                   "update_itinerary": lambda a: _saving(saving, _update_itinerary, turn, a)}.get(name, lambda _a: {"error": "Unknown tool."})(args)
                     except ProviderUnavailable:
                         result = {"error": "Place search is temporarily unavailable or its budget is used up."}
-                    if name == "update_itinerary" and result.get("applied"):
+                    if name == "update_itinerary" and result.get("applied") and not work:
                         yield {"type": "itinerary", "revision": turn.applied_revision, "changes": result["changes"]}
                         limit = min(MAX_ROUNDS_WITH_SAVES, max(limit, round_number + 1 + SAVE_GRACE_ROUNDS))
                 items.append({"type": "function_call_output", "call_id": call.get("call_id"),
@@ -367,10 +380,12 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
                 break
     except provider_budget.DailyLimitReached:
         if turn.applied_revision is None:
+            _drop_copy(engine, work)
             yield {"type": "error", "message": "The AI assistant is paused until tomorrow (daily limit reached)."}
             return
     except ProviderUnavailable:
         if turn.applied_revision is None:
+            _drop_copy(engine, work)
             yield {"type": "error", "message": "The assistant is unavailable right now. Try again in a moment."}
             return
     with saving:
@@ -381,7 +396,8 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
         _clean_notes(turn)
     if filled:
         turn.changes.extend(filled)
-        yield {"type": "itinerary", "revision": turn.applied_revision, "changes": filled}
+        if not work:
+            yield {"type": "itinerary", "revision": turn.applied_revision, "changes": filled}
     if final is None:
         final = {"text": "I made the changes below." if turn.changes else
                  "I couldn't finish that request. Try asking for something more specific.", "sections": [], "suggestions": []}
@@ -394,7 +410,13 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
     }
     if context:
         content["stop_context"] = context.model_dump()
-    if turn.applied_revision is not None:
+    held = False
+    if work:
+        with saving:
+            held, outcome = _settle_copy(engine, turn, work, before, base, content)
+        if outcome:
+            yield outcome
+    elif turn.applied_revision is not None:
         with Session(engine) as db:
             trip_dates = itinerary_edits.trip_days(db, db.get(Trip, trip_id))
             if found := change_review.review(before, change_review.snapshot(db, trip_id), trip_dates):
@@ -409,6 +431,77 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
     yield {"type": "message", "message": view(answer)}
 
 
+def waiting_previews(db: Session, trip_id: str) -> list[AssistantMessage]:
+    """Answers whose change is held on a copy, waiting for the traveller."""
+    rows = db.scalars(select(AssistantMessage).where(AssistantMessage.trip_id == trip_id, AssistantMessage.role == "assistant",
+                                                     AssistantMessage.state.is_(None))
+                      .order_by(AssistantMessage.created_at.desc()).limit(20))
+    return [row for row in rows if ((row.content or {}).get("preview") or {}).get("status") == "waiting"]
+
+
+def set_preview(row: AssistantMessage, status: str) -> None:
+    row.content = {**row.content, "preview": {**row.content["preview"], "status": status}}
+
+
+def _drop_copy(engine: Engine, work: dict | None) -> None:
+    if work:
+        with Session(engine) as db:
+            assistant_preview.drop(db, work["copy"])
+            db.commit()
+
+
+def _working_copy(db: Session, trip_id: str, actor_id: str, base: int) -> dict | None:
+    """The copy this turn edits: the one a change under review is on (asking again refines it), else a new one when the
+    trip has stops to protect. A copy made before the trip changed is out of date and is dropped."""
+    for row in waiting_previews(db, trip_id):
+        held = row.content["preview"]
+        if held.get("base_revision") == base and db.get(Trip, held.get("copy")) is not None:
+            set_preview(row, "refined")
+            if db.get(TripMember, (held["copy"], actor_id)) is None:
+                db.add(TripMember(trip_id=held["copy"], user_id=actor_id, role="owner"))
+            db.flush()
+            return {"copy": held["copy"], "ids": held["ids"]}
+        assistant_preview.drop(db, held.get("copy") or "")
+        set_preview(row, "dropped")
+    if not assistant_preview.has_plan(db, trip_id):
+        return None
+    copy, ids = assistant_preview.copy_trip(db, db.get(Trip, trip_id), actor_id)
+    return {"copy": copy, "ids": ids}
+
+
+def _settle_copy(engine: Engine, turn: Turn, work: dict, before: dict, base: int, content: dict) -> tuple[bool, dict | None]:
+    """After a turn on a copy: drop it when nothing changed, copy a small change onto the trip, or hold a major one for
+    review. Returns whether the change is held, and the event that tells the page the trip changed."""
+    with Session(engine, expire_on_commit=False) as db:
+        trip = db.get(Trip, turn.home_id)
+        ids = work["ids"]
+        after = {ids.get(key, key): stop for key, stop in change_review.snapshot(db, work["copy"]).items()}
+        found = change_review.review(before, after, itinerary_edits.trip_days(db, trip)) if turn.applied_revision else None
+        turn.trip_id, turn.base_revision, turn.applied_revision = turn.home_id, None, None
+        if found is None:
+            assistant_preview.drop(db, work["copy"])
+            db.commit()
+            return False, None
+        content["review"] = found
+        if found["size"] == "major":
+            content["preview"] = {"status": "waiting", "copy": work["copy"], "ids": ids, "base_revision": base}
+            db.commit()
+            return True, None
+        try:
+            assistant_preview.apply(db, trip, work["copy"], ids, base, turn.actor_id)
+        except HTTPException as error:
+            db.rollback()
+            assistant_preview.drop(db, work["copy"])
+            db.commit()
+            content["warnings"] = [*content.get("warnings", []), str(error.detail)]
+            content["changes"] = []
+            return False, None
+        assistant_preview.drop(db, work["copy"])
+        db.commit()
+        turn.base_revision, turn.applied_revision = base, trip.revision
+        return False, {"type": "itinerary", "revision": trip.revision, "changes": content.get("changes") or []}
+
+
 class MessageView(BaseModel):
     id: str
     role: str
@@ -421,6 +514,8 @@ class MessageView(BaseModel):
 
 def view(row: AssistantMessage) -> MessageView:
     content = {k: v for k, v in (row.content or {}).items() if k != "usage"}
+    if "preview" in content:  # the copy's id and id map are the server's business
+        content["preview"] = {"status": content["preview"].get("status"), "base_revision": content["preview"].get("base_revision")}
     return MessageView(id=row.id, role=row.role, content=content, state=row.state, base_revision=row.base_revision,
                        applied_revision=row.applied_revision, created_at=row.created_at.replace(tzinfo=UTC).isoformat())
 

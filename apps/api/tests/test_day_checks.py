@@ -1076,3 +1076,80 @@ def test_a_lunch_only_day_gets_no_dinner_from_the_server(app, monkeypatch):
         ask(client, trip["id"], "Plan day 1 and leave the evening free")
         saved = client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]
         assert not [row for row in saved if row["start_time"][:5] >= "17:00"], saved
+
+
+def test_a_major_change_waits_on_a_copy_until_applied_and_can_be_dropped_or_refined(app, monkeypatch):
+    class Gardens(FakeProvider):
+        def search(self, query, kind, center, radius, limit, timeout):
+            return [place_search.parse_place(raw(f"g{n}", f"Garden {n}", EAST, 4.5, 5_000, offset=n), None) for n in range(6)]
+
+    plan = [add("P1", start="09:00"), add("P2", start="11:00"), add("P3", start="13:30"), add("P4", start="16:00")]
+    use(monkeypatch, FakeModel([call("search_places", {"query": "gardens", "kind": None, "destination": None})],
+                               [call("update_itinerary", {"operations": plan})], [reply()], [reply()]), Gardens())
+    with app_client(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Plan day 1 with free afternoons")
+        planned = client.get(f"/api/v1/trips/{trip['id']}").json()
+        names = sorted(row["place"]["name"] for row in planned["activities"])
+
+        def remove_two(start=0):
+            rows = client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]
+            drop = [{"action": "remove", "day": None, "place_ref": None, "activity_id": row["id"], "position": None,
+                     "start_time": None, "duration_minutes": None, "notes": None} for row in rows[start:start + 2]]
+            use(monkeypatch, FakeModel([call("update_itinerary", {"operations": drop})], [reply()], [reply()]), Gardens())
+            return ask(client, trip["id"], "Remove the first two stops of day 1")[-1]["message"]
+
+        # Held: the trip, as anyone on it sees it, has not changed, and the copy is not listed as a trip.
+        held = remove_two()
+        assert held["content"]["preview"] == {"status": "waiting", "base_revision": planned["revision"]}
+        after = client.get(f"/api/v1/trips/{trip['id']}").json()
+        assert after["revision"] == planned["revision"] and sorted(row["place"]["name"] for row in after["activities"]) == names
+        assert [card["id"] for card in client.get("/api/v1/trips").json()] == [trip["id"]]
+
+        # Dropped: nothing changes, and it cannot be applied afterwards.
+        dropped = client.post(f"/api/v1/trips/{trip['id']}/assistant/messages/{held['id']}/discard")
+        assert dropped.status_code == 200 and dropped.json()["content"]["preview"]["status"] == "dropped"
+        assert client.post(f"/api/v1/trips/{trip['id']}/assistant/messages/{held['id']}/apply",
+                           json={"revision": planned["revision"]}).status_code == 404
+
+        # Refined: asking again works on the same copy, so the first two stops are gone and two more go.
+        remove_two()
+        refined = remove_two(2)
+        assert len(refined["content"]["review"]["days"][0]["removed"]) == 4
+        assert client.get(f"/api/v1/trips/{trip['id']}").json()["revision"] == planned["revision"]
+
+        # Applied: one new version with the change, undoable like any AI change.
+        applied = client.post(f"/api/v1/trips/{trip['id']}/assistant/messages/{refined['id']}/apply",
+                              json={"revision": planned["revision"]})
+        assert applied.status_code == 200, applied.text
+        body = applied.json()
+        gone = {item["name"] for item in refined["content"]["review"]["days"][0]["removed"]}
+        left = [row["place"]["name"] for row in body["trip"]["activities"]]
+        assert body["trip"]["revision"] == planned["revision"] + 1 and not gone & set(left) and len(left) == len(names) - 4
+        assert body["message"]["state"] == "applied" and body["message"]["content"]["preview"]["status"] == "applied"
+        undone = client.post(f"/api/v1/trips/{trip['id']}/assistant/messages/{refined['id']}/undo",
+                             json={"revision": body["trip"]["revision"]})
+        assert undone.status_code == 200 and sorted(row["place"]["name"] for row in undone.json()["activities"]) == names
+
+
+def test_a_small_change_on_a_planned_trip_still_saves_at_once(app, monkeypatch):
+    class Gardens(FakeProvider):
+        def search(self, query, kind, center, radius, limit, timeout):
+            return [place_search.parse_place(raw(f"g{n}", f"Garden {n}", EAST, 4.5, 5_000, offset=n), None) for n in range(6)]
+
+    plan = [add("P1", start="09:00"), add("P2", start="11:00"), add("P3", start="13:30"), add("P4", start="16:00")]
+    use(monkeypatch, FakeModel([call("search_places", {"query": "gardens", "kind": None, "destination": None})],
+                               [call("update_itinerary", {"operations": plan})], [reply()], [reply()]), Gardens())
+    with app_client(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Plan day 1 with free afternoons")
+        rows = client.get(f"/api/v1/trips/{trip['id']}").json()
+        one = [{"action": "remove", "day": None, "place_ref": None, "activity_id": rows["activities"][0]["id"], "position": None,
+                "start_time": None, "duration_minutes": None, "notes": None}]
+        use(monkeypatch, FakeModel([call("update_itinerary", {"operations": one})], [reply()], [reply()]), Gardens())
+        events = ask(client, trip["id"], "Remove the first stop")
+        message = events[-1]["message"]
+        assert "preview" not in message["content"] and message["state"] == "applied"
+        assert any(event["type"] == "itinerary" for event in events)
+        after = client.get(f"/api/v1/trips/{trip['id']}").json()
+        assert after["revision"] == rows["revision"] + 1 and len(after["activities"]) == len(rows["activities"]) - 1

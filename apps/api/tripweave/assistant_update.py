@@ -29,6 +29,9 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
     operations = args.get("operations")
     if not isinstance(operations, list):
         return {"error": "operations must be a list."}
+    if turn.aliases:  # working on a copy: a stop id the model kept from the trip itself names the copy's stop
+        operations = [dict(op, activity_id=turn.aliases.get(str(op.get("activity_id")), op.get("activity_id")))
+                      if isinstance(op, dict) and op.get("activity_id") else op for op in operations]
     hotels = sum(1 for op in operations if isinstance(op, dict) and op.get("action") in ("add", "replace")
                  and (ref := turn.refs.get(str(op.get("place_ref")))) is not None
                  and (ref.kind == "hotel" or ref.category == "Stay"))

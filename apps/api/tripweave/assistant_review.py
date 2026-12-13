@@ -403,7 +403,7 @@ def _outline_checks(turn: Turn, operations: list) -> list[str]:
     """Places the trip outline planned for a day that the saved day does not have."""
     days = {op.get("day") for op in operations if isinstance(op, dict) and op.get("action") == "add"}
     with Session(turn.engine) as db:
-        outline = latest_outline(db, turn.trip_id) if turn.use_outline else None
+        outline = latest_outline(db, turn.home_id) if turn.use_outline else None
         trip = db.get(Trip, turn.trip_id)
         trip_days = itinerary_edits.trip_days(db, trip)
         planned = {entry.get("day"): entry for entry in (outline or {}).get("days") or [] if isinstance(entry, dict)}
