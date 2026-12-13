@@ -40,6 +40,7 @@ export default defineConfig({
         TRIPWEAVE_GOOGLE_PLACES_URL: fakeUrl + "/places",
         TRIPWEAVE_GOOGLE_ROUTES_URL: fakeUrl + "/routes",
         TRIPWEAVE_MET_WEATHER_URL: fakeUrl + "/met",
+        TRIPWEAVE_MET_WEATHER_CONTACT: "e2e@example.com",
         TRIPWEAVE_ROUTE_ELEMENT_MAX_MICROS: "15000",
         TRIPWEAVE_ASSISTANT_CALL_MAX_MICROS: "20000",
         TRIPWEAVE_PLACE_SEARCH_MAX_MICROS: "32000",

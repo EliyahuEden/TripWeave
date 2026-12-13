@@ -898,3 +898,17 @@ def test_a_stop_saved_while_closed_is_moved_into_its_hours(app, monkeypatch):
         stop = client.get(f"/api/v1/trips/{trip['id']}").json()["activities"][0]
         start = int(stop["start_time"][:2]) * 60 + int(stop["start_time"][3:5])
         assert 10 * 60 <= start and start + stop["duration_minutes"] <= 17 * 60 + 30
+
+
+def test_hours_moves_shorten_a_visit_that_fits_its_hours_only_when_shorter():
+    def stop(activity_id, name, start, length, category="Culture"):
+        return {"activity_id": activity_id, "name": name, "start_time": start, "duration_minutes": length,
+                "category": category, "locked": False}
+    # Lunch 12:00-13:15 leaves 13:30-15:00 inside the church's 10:30-15:00 hours: 90 of the planned 120 minutes.
+    day = {"stops": [stop("a", "Breakfast", "09:00", 75, "Food"), stop("b", "Lunch", "12:00", 75, "Food"),
+                     stop("c", "Santa Croce", "18:00", 120)]}
+    hours = {"c": [(10 * 60 + 30, 11 * 60 + 45), (13 * 60 + 30, 15 * 60)]}
+    assert day_checks.hours_moves(day, hours) == [{"activity_id": "c", "start_time": "13:30", "duration_minutes": 90,
+                                                   "why": "Moved Santa Croce to 13:30 to fit its opening hours, shortened to 90 min"}]
+    # Never below half the visit or 45 minutes: a 40-minute window is left for the AI to deal with.
+    assert day_checks.hours_moves(day, {"c": [(14 * 60, 14 * 60 + 40)]}) == []

@@ -22,6 +22,8 @@ type Content = {
   changes?: string[]; warnings?: string[]; visit_checks?: string[]; step_free_check?: boolean;
   generated_by?: string; sample_places_only?: boolean;
   stop_context?: StopContext;
+  /** Set on a day planned side by side with others: the days this answer changed, which can be put back alone. */
+  planned_days?: string[];
 };
 export type AssistantMessage = {
   id: string; role: "user" | "assistant"; content: Content; state: "applied" | "kept" | "undone" | null;
@@ -133,9 +135,17 @@ function PlaceTile({ card, days, preferredDay, visits, editable, busy, onAdd, on
   </li>;
 }
 
-function Answer({ message, days, visits, editable, busy, onAdd, onMap, onReplace }: {
+/** "day 2", or "days 1 and 2" for an answer that also changed another day. */
+function dayNumbers(days: string[], dates: string[]) {
+  const numbers = dates.map(date => days.indexOf(date) + 1).filter(Boolean).sort((a, b) => a - b);
+  if (numbers.length < 2) return numbers.length ? `day ${numbers[0]}` : "this plan";
+  return `days ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`;
+}
+
+function Answer({ message, days, visits, editable, busy, onAdd, onMap, onReplace, onUndoDay }: {
   message: AssistantMessage; days: string[]; visits: Activity[]; editable: boolean; busy: boolean;
   onAdd: (card: PlaceCard, day: string) => void; onMap: (card: PlaceCard, day: string) => void; onReplace: (card: PlaceCard) => void;
+  onUndoDay: () => void;
 }) {
   const { content } = message;
   const places = content.places ?? {};
@@ -152,9 +162,12 @@ function Answer({ message, days, visits, editable, busy, onAdd, onMap, onReplace
     {content.text && <p className="ta-lead">{content.text}</p>}
     {content.changes && content.changes.length > 0 && <div className="ta-changes" data-undone={message.state === "undone" || undefined}>
       <p>{message.state === "undone" ? <Undo2 size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
-        {" "}{content.changes.length === 1 ? "1 change" : `${content.changes.length} changes`}{message.state === "undone" ? " undone: previous version restored" : " to your itinerary"}</p>
+        {" "}{content.changes.length === 1 ? "1 change" : `${content.changes.length} changes`}{message.state === "undone" ? content.planned_days ? " undone: back as it was" : " undone: previous version restored" : " to your itinerary"}</p>
       <ul>{content.changes.slice(0, 8).map((line, index) => <li key={index}>{line}</li>)}
         {content.changes.length > 8 && <li>and {content.changes.length - 8} more</li>}</ul>
+      {content.planned_days && message.state !== "undone" && editable &&
+        <button type="button" className="button quiet ta-undo-day" disabled={busy} onClick={onUndoDay}>
+          <Undo2 size={14} aria-hidden="true" /> Undo {dayNumbers(days, content.planned_days)}</button>}
     </div>}
     {message.state !== "undone" && (Boolean(content.visit_checks?.length) || content.step_free_check) && (
       <details className="ta-visit-checks">
@@ -417,6 +430,21 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     }
   }
 
+  async function undoDay(message: AssistantMessage) {
+    setSaving(true);
+    setProblem("");
+    try {
+      const saved = await request<Trip>(`/trips/${tripId}/assistant/messages/${message.id}/undo-day`, "POST", { revision: trip.revision });
+      const named = dayNumbers(days, message.content.planned_days ?? []);
+      onTrip(saved, `${named[0].toUpperCase()}${named.slice(1)} ${named.startsWith("days") ? "are" : "is"} back as before`);
+      setMessages(current => current.map(item => item.id === message.id ? { ...item, state: "undone" } : item));
+    } catch (cause) {
+      setProblem(cause instanceof ApiError ? cause.message : "That didn’t save. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function addPlace(card: PlaceCard, day: string, messageId: string) {
     setSaving(true);
     setProblem("");
@@ -474,7 +502,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
           ? <p key={message.id} className="ta-question">{message.content.text}</p>
           : <Answer key={message.id} message={message} days={days} visits={trip.activities} editable={editable}
             busy={locked} onAdd={(card, day) => void addPlace(card, day, message.id)} onMap={onShowPlace}
-            onReplace={card => void replacePlace(card, message.id)} />)}
+            onReplace={card => void replacePlace(card, message.id)} onUndoDay={() => void undoDay(message)} />)}
       </div>
       {/* Outside the log: its live region would read out every place tile. The status line says the step instead. */}
       {working && <div className="ta-progress" aria-label="Assistant is working">

@@ -79,3 +79,51 @@ def restore(db: Session, trip: Trip, version: int, revision: int, actor_id: str)
     for place_id in removed_places:
         if place := db.get(Place, place_id):
             db.delete(place)
+
+
+
+def _day_shape(stops, days: set) -> list[tuple]:
+    return sorted((str(item.day), item.id, str(item.start_time), item.duration_minutes, item.position)
+                  for item in stops if item.day in days)
+
+
+def restore_days(db: Session, trip: Trip, before: int, after: int, days: set, revision: int, actor_id: str):
+    """Put some days back as they were at `before`, leaving every other day as it is now.
+
+    Refused when one of them changed after `after`, the revision the plan left it at: someone edited it since."""
+    if trip.revision != revision:
+        raise HTTPException(409, "Trip changed. Reload and try again.")
+    current = list(db.scalars(select(Activity).where(Activity.trip_id == trip.id)))
+    if trip.revision != after:
+        later = db.get(ItineraryVersion, (trip.id, after))
+        if later is None or _day_shape([ActivityView.model_validate(item["activity"]) for item in later.activities], days) \
+                != _day_shape(current, days):
+            raise HTTPException(409, "A day changed after it was planned. Use version history to go back.")
+    old = db.get(ItineraryVersion, (trip.id, before))
+    if old is None:
+        raise HTTPException(409, "The version before this plan is no longer saved. Use version history to go back.")
+    if any(item.day in days and item.locked for item in current):
+        raise HTTPException(409, "A protected stop is on this day. Unlock it first.")
+    back = [(entry, source) for source in old.activities
+            if (entry := ActivityView.model_validate(source["activity"])).day in days]
+    plan = evidence.snapshot(db, trip)
+    candidate = tuple(Stop(item.id, item.place_id, item.day, item.start_time, item.duration_minutes)
+                      for item in current if item.day not in days) + tuple(
+        Stop(entry.id, source["place_id"], entry.day, entry.start_time, entry.duration_minutes) for entry, source in back)
+    if validate(candidate, plan.zone, **plan.options()).status == "infeasible":
+        raise HTTPException(409, "These days can't go back: it would clash with the trip as it is now.")
+    trips.bump(db, trip, revision, actor_id, "itinerary.day_restored")
+    for activity in [item for item in current if item.day in days]:
+        place_id = activity.place_id
+        db.delete(activity)
+        db.flush()
+        if (place := db.get(Place, place_id)) and db.scalar(select(Activity.id).where(Activity.place_id == place_id).limit(1)) is None:
+            db.delete(place)
+    db.flush()
+    for entry, _ in back:
+        place = trips.save_place(db, trip.id, entry.place.model_dump(exclude={"source", "hours_status", "recorded_at"}),
+                                 entry.place.source)
+        if entry.place.recorded_at is not None:
+            place.recorded_at = datetime.fromisoformat(entry.place.recorded_at).astimezone(UTC).replace(tzinfo=None)
+        db.add(Activity(trip_id=trip.id, place_id=place.id, **entry.model_dump(exclude={"id", "place"})))
+    return trip

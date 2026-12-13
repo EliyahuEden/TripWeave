@@ -128,6 +128,13 @@ test("plans the trip from the prompt page hand-off and keeps the new version", a
   await page.goto(`/trips/${trip.id}/studio?day=2027-05-10`);
   await expect(page.locator(".tp-day-cost")).toContainText("Cost level: Free");
   await expect(page.locator(".tp-day-cost")).toContainText("2 stops · Google Maps");
+  // Day 1 was planned side by side with the others, so its answer can be put back alone. It also added the tram museum
+  // to day 2, so both days go back; day 3 stays.
+  const panel = await assistant(page);
+  await panel.getByRole("button", { name: "Undo days 1 and 2" }).click();
+  await expect(panel.getByText("undone: back as it was")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Undo days 1 and 2" })).toHaveCount(0);
+  expect(await stops(page, trip.id)).toEqual(["2027-05-12 Harbour Fish House"]);
 });
 
 test("selects a unique exact city from the prompt and starts planning with AI", async ({ page }) => {
@@ -260,4 +267,17 @@ test("copies an Explore trip and lets the AI plan it around the guide's highligh
   await expect(log).toContainText("Build each day around this outline and keep its highlights: Day 1, Ancient Rome: Colosseum and Roman Forum.");
   await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toContainText(/\d+ changes?/, { timeout: 20_000 });
   // Days get follow-up requests and the server may move a stop to a better time, so the last count varies.
+});
+
+test("shows MET Norway's forecast for each day it covers, in the day header", async ({ page }) => {
+  expect((await page.request.post("/api/v1/auth/guest")).status()).toBe(201);
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const created = await page.request.post("/api/v1/trips", { data: {
+    name: "Lisbon this week", destinations: ["Lisbon"], start_date: day(1), end_date: day(3), timezone: "Europe/Lisbon" } });
+  expect(created.status()).toBe(201);
+  const trip = await created.json() as Trip;
+  await page.goto(`/trips/${trip.id}/studio?day=${day(2)}`);
+  const forecast = page.locator(".tp-day-weather");
+  await expect(forecast).toHaveText("18 °C · Dry, 8 am to 8 pm · MET Norway");
+  await expect(forecast.getByRole("link", { name: "MET Norway" })).toHaveAttribute("href", "https://www.met.no/en");
 });

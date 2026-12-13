@@ -1096,3 +1096,34 @@ def test_model_calls_give_back_what_they_did_not_cost(app, monkeypatch):
         reserved = db.scalar(select(ProviderDailyBudget.reserved_micros))
     # Two model calls at their real 3 500 each plus one 32 000 search, not two 20 000 reservations.
     assert reserved == 2 * 3500 + 32000
+
+
+def test_one_planned_day_can_be_put_back_without_touching_the_others(app, monkeypatch):
+    first = place_search.parse_place(RAW, "restaurant").name
+    use(monkeypatch, DayModel({1: first, 2: "Cervejaria Ramiro"}), TwoPlaces())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        events = plan_days(client, trip["id"], [1, 2])
+        answers = {event["day"]: event["message"] for event in events if event["type"] == "message"}
+        assert answers[1]["content"]["planned_days"] == ["2027-05-10"]
+        assert answers[2]["content"]["planned_days"] == ["2027-05-11"]
+        stops = lambda: sorted((stop["day"], stop["place"]["name"]) for stop in client.get(f"/api/v1/trips/{trip['id']}").json()["activities"])
+        before = stops()
+        assert ("2027-05-10", first) in before and ("2027-05-11", "Cervejaria Ramiro") in before
+        revision = client.get(f"/api/v1/trips/{trip['id']}").json()["revision"]
+        undo = lambda day, rev: client.post(f"/api/v1/trips/{trip['id']}/assistant/messages/{answers[day]['id']}/undo-day",
+                                            json={"revision": rev})
+        response = undo(1, revision)
+        assert response.status_code == 200, response.text
+        assert stops() == [item for item in before if item[0] != "2027-05-10"]
+        assert undo(1, response.json()["revision"]).status_code == 404  # already put back
+        # Day 2 was edited by hand after the plan, so it is not put back over that edit.
+        trip_now = client.get(f"/api/v1/trips/{trip['id']}").json()
+        stop = next(item for item in trip_now["activities"] if item["day"] == "2027-05-11")
+        moved = client.put(f"/api/v1/trips/{trip['id']}/activities/{stop['id']}", json={
+            "start_time": "15:00", "duration_minutes": stop["duration_minutes"], "notes": stop["notes"],
+            "locked": False, "revision": trip_now["revision"]})
+        assert moved.status_code == 200, moved.text
+        refused = undo(2, moved.json()["revision"])
+        assert refused.status_code == 409 and "changed after it was planned" in refused.json()["detail"]
+        assert ("2027-05-11", "Cervejaria Ramiro") in stops()

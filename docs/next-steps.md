@@ -101,6 +101,15 @@ Everything described below is committed. The last full runs passed: backend 384,
        71 one-off colours remain in planner.css.
      - /plan on Chrome's Slow 4G (production build): largest paint 1.75 s, about 900 KB in all. No change needed.
      - Not done: testing on a real phone; the daily spending cap in .env.local is still lifted.
+   - **Later on December 13:**
+     - Studio weather: each day MET covers shows "9-18 °C · 4.2 mm rain, 8 am to 8 pm · MET Norway" in its header, for
+       any city (`GET /trips/{id}/weather`, `assistant.trip_weather`, the same figures the AI plans with). The older
+       Lisbon-only trip mode forecast is unchanged.
+     - Opening hours: a stop with no free slot at its full length is now shortened to fit, down to half its length and
+       never under 45 minutes (`day_checks.SHORTEST_VISIT`); shorter than that, the AI is still asked to swap it.
+     - Undo one parallel day: each day's answer records the days it changed (`planned_days`), and
+       `POST .../assistant/messages/{id}/undo-day` puts back just those days. It refuses if one of them was edited
+       since. The AI panel shows "Undo day 2" or "Undo days 1 and 2" under the changes.
 9. **Small:** empty trips can now be archived together from My trips (December 13); the first page load
    after a fresh API start can need a reload.
 

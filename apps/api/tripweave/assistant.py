@@ -489,6 +489,15 @@ def _get_itinerary(turn: Turn) -> dict:
         }
 
 
+def trip_weather(db: Session, trip: Trip, role: str) -> list[dict]:
+    """The forecast for each trip day MET covers, in the city the day is in: the same figures the AI plans with."""
+    summary = trips.summary(db, trip, role)
+    days = itinerary_edits.trip_days(db, trip)
+    return [{"date": str(day), "city": city, **sky}
+            for day, city in zip(days, _day_cities(summary.destinations, trip.stages, days))
+            if (sky := _weather(city, day, trip.timezone))]
+
+
 def _sunset(city: str | None, day: date, zone: str | None) -> str | None:
     point = _city_point(city)
     return day_checks.sunset(point.latitude, point.longitude, day, zone) if point else None
@@ -1735,8 +1744,8 @@ def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[
 
     A trip that has an outline already knows each day's area and places, so its days no longer depend on each other and
     need not wait in line. Every turn reads the conversation as it was before the batch, so a day does not see its
-    siblings' half-finished requests. Their answers cannot be undone one by one, because their saves interleave; version
-    history still can. Ends with {"type": "done", "days": {day: ok}}."""
+    siblings' half-finished requests. Their saves interleave, so the usual undo (back to the version before) is off; each
+    answer records the days it changed instead, and undo-day puts back just those. Ends with {"type": "done", "days": {day: ok}}."""
     if trip_id in _active_trips:
         yield {"type": "error", "message": "The assistant is still working on this trip. Wait for it to finish, then ask again."}
         return
@@ -1761,6 +1770,7 @@ def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[
         with Session(engine) as db:
             probe = Turn(engine, trip_id, actor_id, places, routes)
             probe.load_history(db, before)
+            dates = itinerary_edits.trip_days(db, db.get(Trip, trip_id))
         counter = RefCounter(probe.next_ref)
 
         def work(day: int, text: str) -> None:
@@ -1769,7 +1779,8 @@ def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[
                 if stop.is_set():
                     return
                 turn = _run_turn(engine, trip_id, actor_id, text, model, places, charge=charge, routes=routes,
-                                 history_before=before, counter=counter, undoable=False)
+                                 history_before=before, counter=counter, undoable=False,
+                                 planned_day=dates[day - 1] if 1 <= day <= len(dates) else None, dates=dates)
                 for event in turn:
                     events.put(event | {"day": day})
                     ok = event["type"] == "message"
@@ -1840,7 +1851,7 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
               places: place_search.PlacesProvider | None, *, charge: Callable[[], None] | None = None,
               routes: day_routes.RoutesProvider | None = None, context: StopContext | None = None,
               history_before: datetime | None = None, counter: RefCounter | None = None,
-              undoable: bool = True) -> Iterator[dict]:
+              undoable: bool = True, planned_day: date | None = None, dates: list[date] = ()) -> Iterator[dict]:
     """Yield progress events ({\"type\": \"step\"}) and finally {\"type\": \"message\"} or {\"type\": \"error\"}."""
     turn = Turn(engine, trip_id, actor_id, places, routes)
     turn.context = context
@@ -1946,6 +1957,10 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
     }
     if context:
         content["stop_context"] = context.model_dump()
+    if planned_day and turn.applied_revision is not None:
+        # Lets this answer's days be put back on their own (undo-day): the day it planned and any other it changed.
+        content["planned_days"] = sorted({planned_day.isoformat()} | {dates[number - 1].isoformat()
+                                         for number in turn.touched_days if 1 <= number <= len(dates)})
     with Session(engine, expire_on_commit=False) as db:
         answer = save_answer(db, trip_id, actor_id, content, turn.base_revision, turn.applied_revision, undoable=undoable)
         db.commit()

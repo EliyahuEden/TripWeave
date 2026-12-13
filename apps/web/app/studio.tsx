@@ -3,7 +3,7 @@
 import {
   ArrowDown, ArrowDownUp, ArrowLeftRight, ArrowRight, ArrowUp, BedDouble, CalendarDays, Car, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Footprints, GripVertical,
   CalendarPlus, Copy, History, Lightbulb, ListChecks, ListPlus, LockKeyhole, LogOut, MapPin, MoreHorizontal, Pencil, Plus, Redo2, Route, Share2,
-  Ticket, TrainFront, Trash2, Undo2, UserRound, Utensils,
+  CloudRain, CloudSun, Ticket, TrainFront, Trash2, Undo2, UserRound, Utensils,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -36,7 +36,7 @@ import { StopPhoto, StopPhotoCredit } from "./stop-photo";
 import { StudioNotes } from "./studio-notes";
 import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
 import { categoryIcons, dayColor } from "./planner-theme";
-import { ApiError, costLevel, dateLabel, dateRange, placePriceLevels, request, timezoneForDay, tripDays, type Activity, type ActivityDetails,
+import { ApiError, costLevel, dateLabel, dateRange, placePriceLevels, request, timezoneForDay, tripDays, type Activity, type DayWeather, type ActivityDetails,
   type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type DayRoutes, type PlanningEvidence, type RouteLeg, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
 type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "history" | null;
@@ -74,6 +74,7 @@ export default function Studio() {
   const [discovery, setDiscovery] = useState<{ city: string; category: Category; sequence: number }>();
   const [references, setReferences] = useState<{ city: string; places: MapSuggestion[] }>();
   const [dayEvidence, setDayEvidence] = useState<{ key: string; values: PlanningEvidence }>();
+  const [weather, setWeather] = useState<{ key: string; days: DayWeather[] }>();
   const [dayRoutes, setDayRoutes] = useState<{ key: string; values: DayRoutes | "daily-limit" }>();
   const [fixedItems, setFixedItems] = useState<{ key: string; items: Commitment[] }>();
   const [unavailable, setUnavailable] = useState<"sign-in" | "access" | null>(null);
@@ -148,6 +149,16 @@ export default function Studio() {
     }, () => {});
     return () => { live = false; };
   }, [evidenceKey, trip?.id, day]);
+
+  // MET's forecast for the days it covers, the same one the AI plans with. Fetched per trip and dates, not per edit;
+  // the sample trips are not saved, so they have none.
+  const weatherKey = trip && !trip.id.startsWith("sample") ? `${trip.id}/${trip.start_date}/${trip.end_date}` : "";
+  useEffect(() => {
+    if (!weatherKey) return;
+    let live = true;
+    request<DayWeather[]>(`/trips/${weatherKey.split("/")[0]}/weather`).then(days => { if (live) setWeather({ key: weatherKey, days }); }, () => {});
+    return () => { live = false; };
+  }, [weatherKey]);
 
   // Real walking, transit or driving times for each leg of the shown day, when the server has Google routing.
   useEffect(() => {
@@ -913,6 +924,7 @@ export default function Studio() {
   </section>;
 
   const dayCost = costLevel(activities);
+  const sky = weather?.key === weatherKey ? weather.days.find(item => item.date === day) : undefined;
   const dayView = <section className="timeline-panel tp-day" aria-labelledby="day-title" style={{ "--day": dayColors[day] } as CSSProperties}>
     <div className="panel-heading tp-day-head">
       <div><h2 id="day-title">{day && dateLabel(day, dayLong)}{dayNames.length > 0 && <span className="tp-day-names"> · {dayNames.slice(0, 2).join(" · ")}{dayNames.length > 2 && ` + ${dayNames.length - 2} more`}</span>}</h2>
@@ -920,7 +932,11 @@ export default function Studio() {
         <p className="tp-day-zone"><Clock3 size={13} aria-hidden="true" /><span>Times shown in {timezoneForDay(trip, day)}</span></p>
         {dayCost && <p className="tp-day-cost" title={`Average of the price levels of ${dayCost.count} stops, from Google Maps`}>
           Cost level: <b aria-hidden="true">{dayCost.level === 0 ? "Free" : "$".repeat(dayCost.level)}</b>
-          <span className="sr-only">{placePriceLevels[dayCost.level]}</span> · {dayCost.count} stops · Google Maps</p>}</div>
+          <span className="sr-only">{placePriceLevels[dayCost.level]}</span> · {dayCost.count} stops · Google Maps</p>}
+        {sky && <p className="tp-day-weather" title={`Forecast for ${sky.city}, updated hourly`}>
+          {sky.rain_mm >= 3 ? <CloudRain size={13} aria-hidden="true" /> : <CloudSun size={13} aria-hidden="true" />}
+          <span>{sky.low_c === sky.high_c ? sky.high_c : `${sky.low_c}–${sky.high_c}`} °C · {sky.rain_mm >= 0.5 ? `${sky.rain_mm} mm rain, 8 am to 8 pm` : "Dry, 8 am to 8 pm"} ·{" "}
+            <a href="https://www.met.no/en" target="_blank" rel="noreferrer">MET Norway</a></span></p>}</div>
     </div>
     <div className="tp-day-tools">
       {timelineEditable && activities.length > 1 && <button className="tp-link-button optimize-day" type="button" disabled={busy}

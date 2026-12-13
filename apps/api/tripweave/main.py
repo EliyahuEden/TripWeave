@@ -619,6 +619,20 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         row.state = "undone"
         return finish(db, trip, role)
 
+    @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/undo-day")
+    def undo_planned_day(trip_id: str, message_id: str, data: schemas.Revision, user: Actor, db: DB) -> schemas.TripView:
+        # A day planned side by side with others: put back just the days that answer changed, since the whole-trip
+        # undo would take the sibling days with it.
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        row = db.get(AssistantMessage, message_id)
+        planned = (row.content or {}).get("planned_days") if row and row.trip_id == trip_id else None
+        if not planned or row.base_revision is None or row.applied_revision is None or row.state == "undone":
+            raise HTTPException(404, "This planned day was not found.")
+        itinerary_versions.restore_days(db, trip, row.base_revision, row.applied_revision,
+                                        {date.fromisoformat(day) for day in planned}, data.revision, user.id)
+        row.state = "undone"
+        return finish(db, trip, role)
+
     class AddFoundPlace(schemas.Revision):
         day: date
         message_id: Annotated[str, Field(min_length=1, max_length=80)] | None = None
@@ -783,6 +797,12 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         if not contact or not weather.supported_day(trips.summary(db, trip, role).destinations, trip.stages or [], day):
             return None
         return weather.forecast(redis, contact, day, trips.now().replace(tzinfo=UTC))
+
+    @app.get("/api/v1/trips/{trip_id}/weather")
+    def trip_weather(trip_id: str, user: Actor, db: DB) -> list[dict]:
+        # Free and keyless, so no budget; days past MET's range or a failed lookup are just left out.
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        return assistant.trip_weather(db, trip, role)
 
     @app.get("/api/v1/trips/{trip_id}/intercity/evidence")
     def intercity_evidence(trip_id: str, user: Actor, db: DB) -> intercity.EvidenceView:

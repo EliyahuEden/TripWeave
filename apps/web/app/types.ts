@@ -263,3 +263,6 @@ export type StarterVariant = {
 export function signedIn(): Promise<boolean> {
   return request<{ signed_in: boolean }>("/auth/session").then(value => value.signed_in, () => false);
 }
+
+/** One day's forecast from MET Norway (high, low, rain between 08:00 and 20:00). */
+export type DayWeather = { date: string; city: string; high_c: number; low_c: number; rain_mm: number; source: "MET Norway" };

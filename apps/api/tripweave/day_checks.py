@@ -453,10 +453,15 @@ def outside_hours(day: dict, open_hours: dict[str, list[tuple[int, int]]]) -> li
     return found
 
 
+SHORTEST_VISIT = 45  # minutes: shorter than this, a sight is not worth the trip, so it is left for the AI to swap
+
+
 def hours_moves(day: dict, open_hours: dict[str, list[tuple[int, int]]], skip: set[str] = frozenset()) -> list[dict]:
     """Moves that put a stop planned while closed at the free time nearest its own, inside its opening hours.
 
-    A locked stop, a place closed all day or one with no free slot stays; the checks still report it."""
+    When the full visit fits nowhere, a shorter one is tried, down to half its length and never under SHORTEST_VISIT
+    minutes: an hour inside the hours beats two hours while closed. A locked stop, a place closed all day or one with
+    no free slot even then stays; the checks still report it."""
     wrong = [stop for stop in outside_hours(day, open_hours) if not stop.get("locked") and stop["activity_id"] not in skip]
     if not wrong:
         return []
@@ -465,14 +470,22 @@ def hours_moves(day: dict, open_hours: dict[str, list[tuple[int, int]]], skip: s
             for stop in _timed(day) if stop["activity_id"] not in moving and stop["category"] != "Stay"]
     moves = []
     for stop in wrong:
-        start, length = minutes(stop["start_time"]), stop["duration_minutes"] or 60
-        slots = [slot for first, last in open_hours[stop["activity_id"]]
-                 if (slot := _free_slot(busy, length, start, first, last - length)) is not None]
-        best = min(slots, key=lambda slot: abs(slot - start), default=None)
-        busy.append((best if best is not None else start, (best if best is not None else start) + length))
-        if best is not None:
-            moves.append({"activity_id": stop["activity_id"], "start_time": clock(best),
-                          "why": f"Moved {stop['name']} to {clock(best)} to fit its opening hours"})
+        start, planned = minutes(stop["start_time"]), stop["duration_minutes"] or 60
+        best = length = None
+        for length in range(planned, min(planned, max(SHORTEST_VISIT, planned // 2)) - 1, -15):
+            slots = [slot for first, last in open_hours[stop["activity_id"]]
+                     if (slot := _free_slot(busy, length, start, first, last - length)) is not None]
+            if (best := min(slots, key=lambda slot: abs(slot - start), default=None)) is not None:
+                break
+        if best is None:
+            busy.append((start, start + planned))
+            continue
+        busy.append((best, best + length))
+        move = {"activity_id": stop["activity_id"], "start_time": clock(best),
+                "why": f"Moved {stop['name']} to {clock(best)} to fit its opening hours"}
+        if length != planned:
+            move |= {"duration_minutes": length, "why": move["why"] + f", shortened to {length} min"}
+        moves.append(move)
     return moves
 
 

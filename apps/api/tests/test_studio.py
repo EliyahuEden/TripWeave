@@ -2139,3 +2139,28 @@ def test_session_check_answers_visitors_without_an_error(studio):
         assert client.get("/api/v1/auth/session").json() == {"signed_in": False}
         assert client.post("/api/v1/auth/guest").status_code == 201
         assert client.get("/api/v1/auth/session").json() == {"signed_in": True}
+
+
+def test_trip_weather_gives_each_covered_day_its_city_forecast(studio, monkeypatch):
+    from tripweave import day_weather
+    app, _ = studio
+    asked = []
+
+    def fake_forecast(latitude, longitude, zone, day):
+        asked.append((round(latitude), round(longitude), day.isoformat()))
+        return {"high_c": 18, "low_c": 9, "rain_mm": 4.2, "source": "MET Norway"} if len(asked) == 1 else None
+
+    monkeypatch.setenv("TRIPWEAVE_MET_WEATHER_CONTACT", "team@example.com")
+    monkeypatch.setattr(day_weather, "day_forecast", fake_forecast)
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        days = client.get(f"/api/v1/trips/{trip['id']}/weather").json()
+        # Only the day MET answered for is listed, with the trip's city.
+        assert days == [{"date": trip["start_date"], "city": trip["destinations"][0], "high_c": 18, "low_c": 9,
+                         "rain_mm": 4.2, "source": "MET Norway"}]
+        assert asked[0][2] == trip["start_date"]
+        monkeypatch.delenv("TRIPWEAVE_MET_WEATHER_CONTACT")
+        assert client.get(f"/api/v1/trips/{trip['id']}/weather").json() == []
+        client.cookies.clear()
+        assert client.get(f"/api/v1/trips/{trip['id']}/weather").status_code in (401, 403, 404)
