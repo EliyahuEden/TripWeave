@@ -147,3 +147,52 @@ three friends" as four travellers, and the reader now follows that.
   requests will show misses these did not.
 - The quality of plans the live model produces under the new rules is not measured. That needs `--real --yes-spend`,
   which costs money and needs the owner's OK.
+
+## Phase 3: reviewing big AI changes
+
+### What existed
+
+Every assistant turn saves its changes as one new itinerary version. The chat then offers "Keep new version" or
+"Return to previous version". The undo restores the version from before the turn, with a revision check, so it never
+overwrites a later edit. Locked stops can't be changed by the assistant. What was missing: a way to tell a small tweak
+from a rework of the plan, and a clear picture of what a rework did.
+
+### What changed
+
+- **`change_review.py` (new)** compares the trip's stops before and after a turn. It lists per day what was added,
+  removed and moved (with old and new times), and which locked bookings stayed put. A change is **major** when it
+  removes 2 or more stops, moves 3 or more, reworks 2 or more days that were already planned, or changes the place to
+  stay. Filling empty days is always small, because nothing the traveller had is touched. Each answer carries the result as `review`.
+- **The chat** shows a major change as a day-by-day list: Added, Moved (from → to), Removed (struck through) and Kept
+  (booked). An added or moved stop has a map button that selects it on the map. The decision bar becomes
+  "Review these changes" with the reasons and three actions:
+  - **Keep my current plan:** the existing undo, with its revision check;
+  - **Refine:** puts "Keep these changes, but " in the message box and focuses it;
+  - **Keep changes.**
+
+  Small changes keep the old, lighter bar.
+
+![The review of a change that cleared a planned day](images/v4-change-review.png)
+
+### Tests
+
+- `tests/test_change_review.py` covers the classification and the diff.
+- `tests/test_day_checks.py` checks it through an assistant turn: planning a day is small, removing two planned stops is major.
+- `tests/ai/assistant.spec.ts` covers the review in the browser on desktop and phone: the list, Refine, and "Keep my
+  current plan" restoring both stops.
+
+### Not done: a preview that never touches the saved trip
+
+The brief asks for a preview that does not change the saved trip until it is approved. That is **not** what this does.
+The change is saved first, as a version that can be undone, and the review shows what it did. A collaborator who opens
+the trip before the traveller decides sees the change.
+
+A true preview needs two things:
+- the assistant's turn running against a full copy of the trip (locked stops, hotels and commitments included; the
+  existing `trip_copy` leaves those out on purpose);
+- the copy's diff replayed onto the real trip when the traveller approves, with a revision check.
+
+That is a larger change to the turn loop and was left out of this pass rather than done halfway. Also not done:
+- drawing the proposed route as a separate overlay on the map;
+- automatically refining a proposal while keeping the traveller's other choices. A refine request is an ordinary
+  follow-up turn, guided by `plan_rules`.

@@ -196,6 +196,30 @@ test("clears a day on request and returns to the previous version", async ({ pag
   await expect(page.getByText("1 change undone: previous version restored")).toBeVisible();
 });
 
+test("shows a change to an already planned day for review, and keeps the current plan when asked", async ({ page }) => {
+  const trip = await newTrip(page);
+  let revision = trip.revision;
+  for (const name of ["Tram 28 ride", "Alfama walk"]) {
+    const added = await page.request.post(`/api/v1/trips/${trip.id}/activities`, { data: {
+      revision, day: "2027-05-10", place: { name, category: "Sightseeing" }, duration_minutes: 60 } });
+    expect(added.status()).toBe(201);
+    revision = (await added.json()).revision ?? revision + 1;
+  }
+  await page.goto(`/trips/${trip.id}/studio`);
+  const panel = await ask(page, "Please clear day 1");
+  const review = page.getByRole("region", { name: "Review the AI's changes" });
+  await expect(review).toContainText("2 stops removed");
+  const day = panel.getByRole("region", { name: "Changes on day 1" });
+  await expect(day).toContainText("Removed Tram 28 ride");
+  await expect(day).toContainText("Removed Alfama walk");
+  await review.getByRole("button", { name: "Refine" }).click();
+  await expect(panel.getByLabel("Message the AI assistant")).toHaveValue("Keep these changes, but ");
+  await expect(panel.getByLabel("Message the AI assistant")).toBeFocused();
+  await review.getByRole("button", { name: "Keep my current plan" }).click();
+  await expect(review).toHaveCount(0);
+  await expect.poll(() => stops(page, trip.id)).toEqual(["2027-05-10 Alfama walk", "2027-05-10 Tram 28 ride"]);
+});
+
 test("keeps an AI-planned day in order when estimates find no real saving and restores it in one undo", async ({ page }) => {
   const trip = await newTrip(page);
   await page.goto(`/trips/${trip.id}/studio`);

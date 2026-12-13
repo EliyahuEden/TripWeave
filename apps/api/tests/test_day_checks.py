@@ -1010,3 +1010,24 @@ def test_free_afternoons_asked_for_are_not_filled_by_the_server(app, monkeypatch
         saved = client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]
         assert not [row for row in saved if "13:30" <= row["start_time"] < "17:00"], events[-1]["message"]["content"]["changes"]
         assert not any("fill a long gap" in line for line in events[-1]["message"]["content"].get("changes", []))
+
+
+def test_reworking_a_planned_day_is_marked_for_review_but_planning_one_is_not(app, monkeypatch):
+    class Gardens(FakeProvider):
+        def search(self, query, kind, center, radius, limit, timeout):
+            return [place_search.parse_place(raw(f"g{n}", f"Garden {n}", EAST, 4.5, 5_000, offset=n), None) for n in range(6)]
+
+    plan = [add("P1", start="09:00"), add("P2", start="11:00"), add("P3", start="13:30"), add("P4", start="16:00")]
+    use(monkeypatch, FakeModel([call("search_places", {"query": "gardens", "kind": None, "destination": None})],
+                               [call("update_itinerary", {"operations": plan})], [reply()], [reply()]), Gardens())
+    with app_client(app) as client:
+        trip = start_trip(client)
+        first = ask(client, trip["id"], "Plan day 1 with free afternoons")[-1]["message"]["content"]
+        assert first["review"]["size"] == "small" and first["review"]["days"][0]["added"]
+        saved = client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]
+        drop = [{"action": "remove", "day": None, "place_ref": None, "activity_id": row["id"], "position": None,
+                 "start_time": None, "duration_minutes": None, "notes": None} for row in saved[:2]]
+        use(monkeypatch, FakeModel([call("update_itinerary", {"operations": drop})], [reply()], [reply()]), Gardens())
+        second = ask(client, trip["id"], "Remove the first two stops of day 1")[-1]["message"]["content"]
+        assert second["review"]["size"] == "major" and second["review"]["reasons"] == ["2 stops removed"]
+        assert len(second["review"]["days"][0]["removed"]) == 2

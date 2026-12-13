@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 # The assistant's parts live in assistant_*.py. Some names are imported here only so that callers and tests can keep
 # using them as assistant.X.
-from . import day_routes, itinerary_edits, place_search, provider_budget, trips
+from . import change_review, day_routes, itinerary_edits, place_search, provider_budget, trips
 from .assistant_fill import NO_FILL, PACE_WORDING, _add_hotel, _fill_holes, _usable_for_hole
 from .assistant_model import CALL_COST, ChatModel, MAX_REPLY_BYTES, OpenAIChat, Usage, configured
 from .assistant_prompt import DAY_PERIODS, INSTRUCTIONS, TOOLS
@@ -298,6 +298,7 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
     charge = charge or (lambda: provider_budget.reserve(engine, CALL_COST))
     with Session(engine, expire_on_commit=False) as db:
         history = turn.load_history(db, history_before)
+        before = change_review.snapshot(db, trip_id)
         question = AssistantMessage(trip_id=trip_id, actor_id=actor_id, role="user", content={"text": text},
                                     created_at=trips.now())
         db.add(question)
@@ -393,6 +394,11 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
     }
     if context:
         content["stop_context"] = context.model_dump()
+    if turn.applied_revision is not None:
+        with Session(engine) as db:
+            trip_dates = itinerary_edits.trip_days(db, db.get(Trip, trip_id))
+            if found := change_review.review(before, change_review.snapshot(db, trip_id), trip_dates):
+                content["review"] = found
     if planned_day and turn.applied_revision is not None:
         # Lets this answer's days be put back on their own (undo-day): the day it planned and any other it changed.
         content["planned_days"] = sorted({planned_day.isoformat()} | {dates[number - 1].isoformat()

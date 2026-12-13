@@ -24,7 +24,13 @@ type Content = {
   stop_context?: StopContext;
   /** Set on a day planned side by side with others: the days this answer changed, which can be put back alone. */
   planned_days?: string[];
+  /** What the change did to each day. "major" when it reworked what was already planned, shown for review. */
+  review?: ChangeReview;
 };
+type ReviewStop = { name: string; start: string | null };
+type ChangeReview = { size: "small" | "major"; reasons: string[]; days: {
+  day: number | null; date: string; added: ReviewStop[]; removed: ReviewStop[]; kept_locked: string[];
+  moved: { name: string; from_day: number | null; from: string | null; to_day: number | null; to: string | null }[] }[] };
 export type AssistantMessage = {
   id: string; role: "user" | "assistant"; content: Content; state: "applied" | "kept" | "undone" | null;
   base_revision: number | null; applied_revision: number | null; created_at: string;
@@ -142,6 +148,32 @@ function dayNumbers(days: string[], dates: string[]) {
   return `days ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`;
 }
 
+/** A reworked plan, day by day: what was added, removed and moved, and the bookings that stayed put. */
+function ChangeReviewList({ review, visits, onMap }: { review: ChangeReview; visits: Activity[]; onMap: (card: PlaceCard, day: string) => void }) {
+  function mapButton(name: string, date: string) {
+    const visit = visits.find(item => item.day === date && item.place.name === name);
+    if (!visit || visit.place.latitude == null || visit.place.longitude == null) return null;
+    const card = { ref: "", name, latitude: visit.place.latitude, longitude: visit.place.longitude, category: visit.place.category,
+      provider_id: visit.place.provider_place_id ?? undefined, source: visit.place.source === "sample" ? "sample" : "google-maps-platform" } as PlaceCard;
+    return <button type="button" className="ta-review-map" aria-label={`Show ${name} on map`} onClick={() => onMap(card, date)}>
+      <MapPin size={13} aria-hidden="true" /></button>;
+  }
+  const at = (time: string | null) => time ? ` ${time}` : "";
+  return <div className="ta-review">
+    {review.days.map(day => <section key={day.date} aria-label={`Changes on day ${day.day ?? day.date}`}>
+      <h4>Day {day.day ?? day.date}</h4>
+      <ul>
+        {day.added.map(item => <li key={"a" + item.name} data-kind="added"><span>Added</span> {item.name}{at(item.start)}{mapButton(item.name, day.date)}</li>)}
+        {day.moved.map(item => <li key={"m" + item.name} data-kind="moved"><span>Moved</span> {item.name}:
+          {item.from_day !== item.to_day ? ` day ${item.from_day}${at(item.from)} → day ${item.to_day}${at(item.to)}` : `${at(item.from)} →${at(item.to)}`}
+          {mapButton(item.name, day.date)}</li>)}
+        {day.removed.map(item => <li key={"r" + item.name} data-kind="removed"><span>Removed</span> {item.name}{at(item.start)}</li>)}
+        {day.kept_locked.map(name => <li key={"l" + name} data-kind="kept"><span>Kept</span> {name} (booked)</li>)}
+      </ul>
+    </section>)}
+  </div>;
+}
+
 function Answer({ message, days, visits, editable, busy, onAdd, onMap, onReplace, onUndoDay }: {
   message: AssistantMessage; days: string[]; visits: Activity[]; editable: boolean; busy: boolean;
   onAdd: (card: PlaceCard, day: string) => void; onMap: (card: PlaceCard, day: string) => void; onReplace: (card: PlaceCard) => void;
@@ -169,6 +201,8 @@ function Answer({ message, days, visits, editable, busy, onAdd, onMap, onReplace
         <button type="button" className="button quiet ta-undo-day" disabled={busy} onClick={onUndoDay}>
           <Undo2 size={14} aria-hidden="true" /> Undo {dayNumbers(days, content.planned_days)}</button>}
     </div>}
+    {content.review?.size === "major" && message.state !== "undone" &&
+      <ChangeReviewList review={content.review} visits={visits} onMap={onMap} />}
     {message.state !== "undone" && (Boolean(content.visit_checks?.length) || content.step_free_check) && (
       <details className="ta-visit-checks">
         <summary>Schedule checks{content.visit_checks?.length ? ` · ${content.visit_checks.length} to review` : ""}</summary>
@@ -263,6 +297,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
   const [pool, setPool] = useState<Pool | null>(null);
   const [progress, setProgress] = useState<PlanProgress | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLInputElement>(null);
   const tripId = trip.id;
   const sample = tripId.startsWith("sample");
   const days = trip.start_date && trip.end_date ? dayList(trip.start_date, trip.end_date) : [];
@@ -523,7 +558,18 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       </ul>}
       {children}
     </div>
-    {pending && <div className="ta-decision" role="region" aria-label="Itinerary updated by AI">
+    {pending && pending.content.review?.size === "major" ? <div className="ta-decision" data-major="" role="region" aria-label="Review the AI's changes">
+      <p><strong>Review these changes</strong> {pending.content.review.reasons.join(", ")}. Your itinerary shows them now.</p>
+      <div>
+        <button type="button" className="button secondary" disabled={locked} onClick={() => void decide(pending, false)}>
+          Keep my current plan</button>
+        <button type="button" className="button secondary" disabled={locked} onClick={() => {
+          setPrompt("Keep these changes, but ");
+          requestAnimationFrame(() => composer.current?.focus());
+        }}>Refine</button>
+        <button type="button" className="button primary" disabled={locked} onClick={() => void decide(pending, true)}>Keep changes</button>
+      </div>
+    </div> : pending && <div className="ta-decision" role="region" aria-label="Itinerary updated by AI">
       <p><strong>Itinerary updated</strong> {pending.content.changes?.length ?? 0} {pending.content.changes?.length === 1 ? "change" : "changes"}</p>
       <div>
         <button type="button" className="button secondary" disabled={locked} onClick={() => void decide(pending, false)}>
@@ -534,7 +580,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     <form onSubmit={(event: FormEvent) => { event.preventDefault(); void send(prompt); }} className="tp-chat-composer">
       <label><span className="sr-only">Message the AI assistant</span>
         <input placeholder={editable ? "Ask for places or changes" : "Only trip editors can use the assistant"} required maxLength={2000}
-          value={prompt} disabled={!editable} onChange={event => setPrompt(event.target.value)} /></label>
+          ref={composer} value={prompt} disabled={!editable} onChange={event => setPrompt(event.target.value)} /></label>
       <button className="tp-send" type="submit" disabled={locked || !editable || !prompt.trim()} aria-label="Send message">
         {working ? <LoaderCircle size={16} className="ta-spin" aria-hidden="true" /> : <Send size={16} aria-hidden="true" />}</button>
     </form>
