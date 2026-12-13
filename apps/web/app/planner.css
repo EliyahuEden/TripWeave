@@ -659,8 +659,9 @@ button.tp-trip-dates:hover:not(:disabled) { background: var(--tp-hover); color: 
 .tp-plan-hint { margin: -4px 0 0; color: var(--tp-muted); font-size: 13px; line-height: 1.45; }
 .tp-plan-hint a { color: var(--tp-blue); font-weight: 650; }
 .tp-plan-card .message { margin: 0; }
-.tp-plan-links { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 0 4px; font-size: 13px; }
-.tp-plan-links a { color: var(--tp-muted); text-underline-offset: 3px; }
+.tp-plan-links { display: flex; flex-wrap: wrap; gap: 0 16px; padding: 0 4px; font-size: 13px; }
+/* Tall enough to tap when the row wraps on a phone (24 px is the minimum target; rows used to sit 4 px apart). */
+.tp-plan-links a { display: inline-flex; align-items: center; min-height: 32px; color: var(--tp-muted); text-underline-offset: 3px; }
 .tp-plan-links a:hover { color: var(--tp-blue); }
 
 /* Popovers */

@@ -12,8 +12,26 @@ export function DestinationMap({ points, label }: { points: WorldPoint[]; label:
   const [ready, setReady] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const markerKey = JSON.stringify(points);
+  // The still map shows the same dots, so the live one (a megabyte of MapLibre) waits until it adds something: places to
+  // zoom to, or a visitor who starts using the page. Someone who only reads it never downloads the library.
+  const [wanted, setWanted] = useState(false);
+  if (points.length > 0 && !wanted) setWanted(true);
+  useEffect(() => {
+    if (wanted) return;
+    const wake = () => setWanted(true);
+    const events = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+    for (const name of events) window.addEventListener(name, wake, { once: true, passive: true });
+    // The whole map box, since the still picture sits on top of the live map's container.
+    const target = element.current?.parentElement;
+    target?.addEventListener("pointerenter", wake, { once: true });
+    return () => {
+      for (const name of events) window.removeEventListener(name, wake);
+      target?.removeEventListener("pointerenter", wake);
+    };
+  }, [wanted]);
 
   useEffect(() => {
+    if (!wanted) return;
     let active = true;
     let timeout: number | undefined;
     const stop = element.current ? startWhenShown(element.current, () => {
@@ -36,7 +54,7 @@ export function DestinationMap({ points, label }: { points: WorldPoint[]; label:
     }).catch(() => { if (active) setUnavailable(true); });
     }, 1000) : undefined;
     return () => { active = false; stop?.stop(); window.clearTimeout(timeout); map.current?.remove(); map.current = null; };
-  }, []);
+  }, [wanted]);
 
   useEffect(() => {
     const instance = map.current;

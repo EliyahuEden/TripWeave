@@ -14,12 +14,13 @@ import { ApiError, dateRange, request, signedIn, type JourneyDraft, type TripSum
 type CollectionState = "loading" | "ready" | "sign-in" | "error";
 
 /** Loads the signed-in traveler's trips, then their undated drafts. */
-function useTripCollection() {
-  const [state, setState] = useState<CollectionState>("loading");
+function useTripCollection(signedOut = false) {
+  const [state, setState] = useState<CollectionState>(signedOut ? "sign-in" : "loading");
   const [trips, setTrips] = useState<TripSummary[]>([]);
   const [drafts, setDrafts] = useState<JourneyDraft[]>([]);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (signedOut && !attempt) return;
     let active = true;
     signedIn().then(known => known ? request<TripSummary[]>("/trips") : Promise.reject(new ApiError(401, "Sign in."))).then(rows => {
       if (active) {
@@ -31,7 +32,7 @@ function useTripCollection() {
       if (active) setState(cause instanceof ApiError && cause.status === 401 ? "sign-in" : "error");
     });
     return () => { active = false; };
-  }, [attempt]);
+  }, [attempt, signedOut]);
   return { state, trips, drafts, retry: () => { setState("loading"); setAttempt(value => value + 1); } };
 }
 
@@ -95,8 +96,9 @@ function EmptyState({ state, onRetry }: { state: CollectionState; onRetry: () =>
 }
 
 /** The most recent trips, shown under the planning form. */
-export function TripShelf() {
-  const { state, trips, drafts, retry } = useTripCollection();
+export function TripShelf({ signedOut = false }: { signedOut?: boolean }) {
+  // Without a session cookie there are no trips to load, so the signed-out text is in the first paint, not after a request.
+  const { state, trips, drafts, retry } = useTripCollection(signedOut);
   // Trips with stops come first, so trips started and never filled do not push the real ones off the shelf.
   const active = trips.filter(trip => !trip.archived).sort((a, b) => Number(a.place_count === 0) - Number(b.place_count === 0));
   const shown = [...drafts.map(draft => ({ draft })), ...active.map(trip => ({ trip }))].slice(0, 6);

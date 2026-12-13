@@ -200,8 +200,10 @@ function DestinationField({ number, value, automatic, initialMatches, onChange, 
   </div>;
 }
 
-export function PromptPlanner({ structured = false, initialDestination }: {
+export function PromptPlanner({ structured = false, initialDestination, signedOut = false }: {
   structured?: boolean; initialDestination?: (typeof destinationPresets)[number];
+  /** The server saw no session cookie, so the trip shelf can show its signed-out state at once. */
+  signedOut?: boolean;
 }) {
   const router = useRouter();
   const resumeKey = structured ? "tripweave.structured-brief" : "tripweave.prompt-brief";
@@ -791,7 +793,7 @@ export function PromptPlanner({ structured = false, initialDestination }: {
         <Link href="/studio?start=manual">Advanced trip setup</Link><Link href="/studio?start=import">Import visits</Link>
         <Link href="/samples/lisbon">Lisbon sample</Link><Link href="/samples/chengdu">Chengdu sample</Link>
       </nav>
-      <TripShelf />
+      <TripShelf signedOut={signedOut} />
     </PlannerShell>;
   }
 

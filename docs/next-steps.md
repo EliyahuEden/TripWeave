@@ -118,6 +118,16 @@ Everything described below is committed. The last full runs passed: backend 384,
        Florence day, and a city whose stay has no such day is not searched for day-trip areas at all. The fallback day
        trip goes to the middle full day of the best-known area's stay. The AI's own checks already used each day's city.
        Still not done: a real Google drive time, a hotel move for a night away, day trips on stays under 3 days.
+     - Lighthouse (mobile, production build, demo API): /plan 85 / 96 / 100 -> 100 / 100 / 100 (performance /
+       accessibility / best practices), largest paint 4.2 s -> 1.2 s; home 92 -> 95.
+       - The /plan server checks for a session cookie and, without one, renders the trip shelf's signed-out text at once
+         (`signedOut` on `PromptPlanner` and `TripShelf`); it used to appear after a session request and was the late paint.
+       - The destination map loads MapLibre only when it has places to show or the visitor starts using the page (tap,
+         key, scroll, pointer over the map); the still map with dots shows until then.
+       - "Other ways to start" links are 32 px tall (were about 18 px, 4 px apart): the failing tap-target check.
+       - The 19 city photos in `public/destinations` were re-saved at WebP quality 68, same size: 2.16 MB -> 1.46 MB.
+       - Left on home: the globe's own 3D code and textures (about 100 KB of unused JavaScript, 200 ms blocking time).
+       Test: `tests/plan-loading.spec.ts`.
 9. **Small:** empty trips can now be archived together from My trips (December 13); the first page load
    after a fresh API start can need a reload.
 
