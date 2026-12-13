@@ -229,6 +229,22 @@ test("holds a change to an already planned day for review, and keeps the current
   expect(await stops(page, trip.id)).toEqual(["2027-05-10 Alfama walk", "2027-05-10 Tram 28 ride"]);
 });
 
+test("shows the stops a held change would add on the map before it is applied", async ({ page }) => {
+  const trip = await plannedTrip(page);
+  await page.goto(`/trips/${trip.id}/studio`);
+  await ask(page, "Please swap day 1 for sights");
+  const review = page.getByRole("region", { name: "Review the AI's changes" });
+  await expect(review).toContainText("Your itinerary stays as it is until you apply them.");
+  const view = page.getByRole("group", { name: "Studio view" });
+  if (await view.isVisible()) await view.getByRole("button", { name: "Map", exact: true }).click();
+  const note = page.locator(".tp-map-proposed");
+  await expect(note).toContainText("2 proposed stops shown as pins");
+  expect(await stops(page, trip.id)).toEqual(["2027-05-10 Alfama walk", "2027-05-10 Tram 28 ride"]);
+  if (await view.isVisible()) await view.getByRole("button", { name: "AI", exact: true }).click();
+  await review.getByRole("button", { name: "Keep my current plan" }).click();
+  await expect(note).toHaveCount(0);
+});
+
 test("applies a held change when asked", async ({ page }) => {
   const trip = await plannedTrip(page);
   await page.goto(`/trips/${trip.id}/studio`);

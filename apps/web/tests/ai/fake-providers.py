@@ -96,6 +96,12 @@ def script(request: str, round_number: int):
                  tool("update_itinerary", {"operations": [op("add", 1, "P1", "09:00"), op("add", 1, "P2", "12:00"),
                                                           op("add", 1, "P3", "15:00")]}, 2),
                  answer("Your day is planned.")]
+    elif "swap day 1 for sights" in text:
+        steps = [tool("get_itinerary", {}, 1),
+                 tool("search_places", {"query": "top sights", "kind": "attraction", "destination": None}, 2),
+                 tool("update_itinerary", {"operations": [op("clear_day", 1), op("add", 1, "P1", "10:00"),
+                                                          op("add", 1, "P2", "14:00")]}, 3),
+                 answer("Day 1 is all sights now.")]
     elif "clear day 1" in text:
         steps = [tool("get_itinerary", {}, 1), tool("update_itinerary", {"operations": [op("clear_day", 1)]}, 2),
                  answer("Day 1 is free now.")]

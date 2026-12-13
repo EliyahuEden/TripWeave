@@ -1,8 +1,8 @@
 "use client";
 
 import {
-  ArrowDownUp, ArrowRight, BedDouble, CalendarDays, CalendarPlus, Check, ChevronDown, ChevronRight, CircleHelp, Clock3,
-  Copy, History, Lightbulb, ListChecks, ListPlus, LockKeyhole, LogOut, MapPin, Pencil, Plus,
+  ArrowDownUp, ArrowRight, BedDouble, CalendarDays, CalendarPlus, Check, ChevronRight, CircleHelp, Clock3,
+  Copy, History, Lightbulb, ListPlus, LockKeyhole, LogOut, MapPin, Pencil, Plus,
   Redo2, Route, Share2, Ticket, Undo2, UserRound,
 } from "lucide-react";
 import Link from "next/link";
@@ -20,8 +20,7 @@ import { StudioMap, type DayTravelLeg } from "./studio-map";
 import { StudioDiscovery } from "./studio-discovery";
 import { PlaceFinder, type MapSuggestion } from "./place-finder";
 import { CollaborationPanel } from "./collaboration";
-import { PlanningEvidenceEditor } from "./planning-evidence";
-import { dayLong, ScheduleProposalDetails, ScheduleResult } from "./planning-review";
+import { dayLong } from "./planning-review";
 import { JourneyDetails } from "./journey-details";
 import { ItineraryImport } from "./itinerary-import";
 import { ItineraryVersions } from "./itinerary-versions";
@@ -29,11 +28,12 @@ import { supportsStarter } from "./trip-alternatives";
 import { StarterWorkspace } from "./starter-workspace";
 import { PlanningWorkspace } from "./planning-workspace";
 import { ItineraryChat } from "./itinerary-chat";
-import { matchesPlaceCard, TripAssistant, type PlaceCard, type StopContext } from "./trip-assistant";
+import { matchesPlaceCard, TripAssistant, type PlaceCard, type ProposedStop, type StopContext } from "./trip-assistant";
 import { DaylightLine } from "./daylight";
 import { CopyDay } from "./copy-tools";
 import { StudioBookings, StudioOverview } from "./studio-overview";
 import { StudioStop, type StopActions } from "./studio-stop";
+import { ProposalReview, ScheduleCheck } from "./studio-schedule";
 import { studioRequests } from "./studio-boot";
 import { DayWeatherLine, RainSwap } from "./studio-day-conditions";
 import { AuthForm, DailyLimitsForm } from "./studio-forms";
@@ -52,6 +52,7 @@ export default function Studio() {
   const [suggestion, setSuggestion] = useState<MapSuggestion>();
   const [discovery, setDiscovery] = useState<{ city: string; category: Category; sequence: number }>();
   const [references, setReferences] = useState<{ city: string; places: MapSuggestion[] }>();
+  const [proposed, setProposed] = useState<ProposedStop[]>([]);
   const [dayEvidence, setDayEvidence] = useState<{ key: string; values: PlanningEvidence }>();
   const [weather, setWeather] = useState<{ key: string; days: DayWeather[] }>();
   const [daylight, setDaylight] = useState<{ key: string; days: Daylight[] }>();
@@ -569,21 +570,13 @@ export default function Studio() {
     }, true, setPlanningError);
   }
 
-  const proposalReview = proposal && trip && <div className="check-result proposal" aria-labelledby="proposal-title">
-    <h3 id="proposal-title">{proposal.route || proposal.unavailable ? "Day route comparison" : "Proposed timing changes"}</h3>
-    <ScheduleProposalDetails proposal={proposal} activities={trip.activities} />
-    <div className="proposal-actions">
-      {proposal.id && <button className="button secondary" type="button" disabled={busy}
-        onClick={() => previewOnTrip(proposal)}>Preview on trip</button>}
-      {proposal.id && <button className="button primary" disabled={busy} onClick={() => void run(async () => {
-        const saved = await request<Trip>("/trips/" + trip.id + "/schedule-proposals/" + proposal.id + "/apply", "POST", { revision: proposal.revision });
-        sync(saved);
-        setFeasibility(proposal.result);
-        setNotice(proposal.route ? "Route changes applied" : "Timing changes applied");
-      }, true, setPlanningError)}>{proposal.route ? "Apply route changes" : "Apply timing changes"}</button>}
-      <button className="button quiet" disabled={busy} onClick={() => setProposal(null)}>Dismiss preview</button>
-    </div>
-  </div>;
+  const proposalReview = proposal && trip && <ProposalReview proposal={proposal} activities={trip.activities} busy={busy}
+    onPreview={previewOnTrip} onDismiss={() => setProposal(null)} onApply={() => void run(async () => {
+      const saved = await request<Trip>("/trips/" + trip.id + "/schedule-proposals/" + proposal.id + "/apply", "POST", { revision: proposal.revision });
+      sync(saved);
+      setFeasibility(proposal.result);
+      setNotice(proposal.route ? "Route changes applied" : "Timing changes applied");
+    }, true, setPlanningError)} />;
 
   function addSuggestion(place: MapSuggestion) {
     if (place.article_id || place.maps_url) {
@@ -782,44 +775,24 @@ export default function Studio() {
     <button className="button primary tp-new-trip" onClick={() => open("create")} disabled={busy || loading}><Plus size={16} aria-hidden="true" /> <span className="tp-new-trip-label">New trip</span></button>
   </>;
 
-  const scheduleCheck = <section className="schedule-check tp-tool" aria-labelledby="schedule-check-title">
-    <div className="panel-heading">
-      <div><h2 id="schedule-check-title">Schedule check</h2><p>Check timing conflicts across all days.</p></div>
-      <button className="button secondary" disabled={busy} onClick={() => void run(async () => {
-        setProposal(null);
-        setInlineComparison(false);
-        setFeasibility(await request<Feasibility>("/trips/" + trip.id + "/feasibility"));
-      }, true, setPlanningError)}><ListChecks size={16} /> Check schedule</button>
-    </div>
-    <div className="schedule-tools">
-      <button className="button quiet" type="button" aria-expanded={showEvidence}
-        onClick={() => setShowEvidence(!showEvidence)}>Planning evidence <ChevronDown size={14} /></button>
-      {editable && <button type="button" className="button quiet" disabled={busy} onClick={() => open("limits")}>Daily limits</button>}
-      {editable && activities.length > 1 && <button className="button secondary" type="button" disabled={busy}
-        onClick={() => compareDayRoute(false)}>Compare day route</button>}
-      {Boolean(trip.daily_limit_minutes || trip.preferred_daily_minutes) && <p>
-        {trip.daily_limit_minutes ? `Daily limit ${trip.daily_limit_minutes} min` : ""}
-        {trip.daily_limit_minutes && trip.preferred_daily_minutes ? " · " : ""}
-        {trip.preferred_daily_minutes ? `Preferred ${trip.preferred_daily_minutes} min` : ""}
-      </p>}
-    </div>
-    {planningError && !inlineComparison && <p className="message error" role="alert">{planningError}</p>}
-    {feasibility && <div className="check-result" role="status">
-      <ScheduleResult result={feasibility} activities={trip.activities} />
-      {editable && feasibility.diagnostics.some(item => item.code === "overlap" || item.code === "timeline_out_of_order") && !proposal &&
-        <button className="button secondary" disabled={busy} onClick={() => void run(async () => {
-          setInlineComparison(false);
-          setProposal(await request<ScheduleProposal>("/trips/" + trip.id + "/schedule-proposals", "POST", { revision: trip.revision }));
-        }, true, setPlanningError)}>Preview timing changes</button>}
-    </div>}
-    {!inlineComparison && proposalReview}
-    {showEvidence && <PlanningEvidenceEditor key={trip.id + day}
-      url={"/trips/" + trip.id + "/evidence/" + day} day={day} timezone={timezoneForDay(trip, day)} activities={activities}
-      revision={trip.revision} editable={editable} busy={busy} onChange={(path, method, values) => void run(async () => {
-        sync(await request<Trip>("/trips/" + trip.id + "/evidence/" + day + path, method, { ...values, revision: trip.revision }));
-        setNotice(method === "PUT" ? "Estimate saved" : "Estimate removed");
-      }, true, setPlanningError)} />}
-  </section>;
+
+  const scheduleCheck = <ScheduleCheck trip={trip} day={day} activities={activities} editable={editable} busy={busy}
+    feasibility={feasibility} proposal={proposal} proposalReview={inlineComparison ? null : proposalReview}
+    error={inlineComparison ? null : planningError} showEvidence={showEvidence} onToggleEvidence={() => setShowEvidence(!showEvidence)}
+    onLimits={() => open("limits")} onCompareRoute={() => compareDayRoute(false)}
+    onCheck={() => void run(async () => {
+      setProposal(null);
+      setInlineComparison(false);
+      setFeasibility(await request<Feasibility>("/trips/" + trip.id + "/feasibility"));
+    }, true, setPlanningError)}
+    onPropose={() => void run(async () => {
+      setInlineComparison(false);
+      setProposal(await request<ScheduleProposal>("/trips/" + trip.id + "/schedule-proposals", "POST", { revision: trip.revision }));
+    }, true, setPlanningError)}
+    onEvidence={(path, method, values) => void run(async () => {
+      sync(await request<Trip>("/trips/" + trip.id + "/evidence/" + day + path, method, { ...values, revision: trip.revision }));
+      setNotice(method === "PUT" ? "Estimate saved" : "Estimate removed");
+    }, true, setPlanningError)} />;
 
   // One composer stays in view; checks, proposals and draft tools wait behind this disclosure.
   const assistantTools =
@@ -868,7 +841,7 @@ export default function Studio() {
 
   const assistant = !preview && <TripAssistant trip={trip} editable={timelineEditable} busy={busy} currentDay={Math.max(1, dayIndex + 1)}
     onTrip={(value, message) => { sync(value); setNotice(message); }} onAvailability={setAiReady} onShowPlace={showAssistantPlace}
-    autoPlan={autoPlan} onAutoPlanned={clearAutoPlan} fallback={localChat}>{assistantTools}</TripAssistant>;
+    onProposal={setProposed} autoPlan={autoPlan} onAutoPlanned={clearAutoPlan} fallback={localChat}>{assistantTools}</TripAssistant>;
 
 
   const itineraryHead = <div className="tp-tabs" role="group" aria-label="Itinerary panel">
@@ -1005,7 +978,7 @@ export default function Studio() {
             {showOverview ? overview : dayView}
           </>} map={<StudioMap key={trip.id} activities={showOverview && !timelinePreview ? trip.activities : activities}
             day={day} dates={dates} overview={showOverview} allowRouting={!preview} selected={mapSelected} dayColors={dayColors}
-            suggestion={suggestion} references={nearby} onAsk={timelineEditable && aiReady ? stop => askAssistant(
+            suggestion={suggestion} references={nearby} proposed={proposed} onAsk={timelineEditable && aiReady ? stop => askAssistant(
               `Is ${stop.place.name} on day ${Math.max(1, dayIndex + 1)} well timed? Check the travel to and from it and suggest a fix if the day is rushed`) : undefined} saved={savedCatalog} catalog={cityCatalog} commitments={commitments} legs={legs} onDay={date => {
               if (date) selectDay(date);
               else { selectStop(null); setShowOverview(true); }

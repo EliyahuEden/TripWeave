@@ -33,6 +33,16 @@ type ReviewStop = { name: string; start: string | null; lat?: number | null; lon
 type ChangeReview = { size: "small" | "major"; reasons: string[]; days: {
   day: number | null; date: string; added: ReviewStop[]; removed: ReviewStop[]; kept_locked: string[];
   moved: { name: string; from_day: number | null; from: string | null; to_day: number | null; to: string | null }[] }[] };
+/** A stop a held change would add, with where it is: the studio map shows these before the change is applied. */
+export type ProposedStop = { name: string; date: string; start: string | null; latitude: number; longitude: number };
+
+function proposedStops(messages: AssistantMessage[]): ProposedStop[] {
+  const last = [...messages].reverse().find(item => item.role === "assistant");
+  if (last?.content.preview?.status !== "waiting" || !last.content.review) return [];
+  return last.content.review.days.flatMap(day => day.added.flatMap(stop => stop.lat == null || stop.lon == null ? [] :
+    [{ name: stop.name, date: day.date, start: stop.start, latitude: stop.lat, longitude: stop.lon }]));
+}
+
 export type AssistantMessage = {
   id: string; role: "user" | "assistant"; content: Content; state: "applied" | "kept" | "undone" | null;
   base_revision: number | null; applied_revision: number | null; created_at: string;
@@ -280,13 +290,15 @@ const PoolPreview = memo(function PoolPreview({ pool }: { pool: Pool }) {
   </section>;
 });
 
-export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvailability, onShowPlace, autoPlan, onAutoPlanned, fallback, children }: {
+export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvailability, onShowPlace, onProposal, autoPlan, onAutoPlanned, fallback, children }: {
   trip: Trip; editable: boolean; busy: boolean; currentDay: number;
   /** Called with the saved trip whenever the assistant changed it. */
   onTrip: (trip: Trip, notice: string) => void;
   /** Tells the studio whether the live assistant can take requests. */
   onAvailability?: (available: boolean) => void;
   onShowPlace: (card: PlaceCard, day: string) => void;
+  /** Called with the stops a change waiting for review would add (empty when nothing waits). */
+  onProposal?: (stops: ProposedStop[]) => void;
   /** Opened from "Plan with AI": ask for a full plan built from the trip's preferences, once. */
   autoPlan?: boolean;
   onAutoPlanned?: () => void;
@@ -334,6 +346,8 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
 
   const available = Boolean(status?.available) && !sample;
   useEffect(() => { onAvailability?.(available && editable); }, [available, editable, onAvailability]);
+  const proposal = JSON.stringify(proposedStops(messages));
+  useEffect(() => { onProposal?.(JSON.parse(proposal)); }, [proposal, onProposal]);
 
   // Other parts of the studio (the day's "Find a place to stay" row) ask through a window event.
   const sendRef = useRef<(text: string, stopContext?: StopContext) => void>(() => {});

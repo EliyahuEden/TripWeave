@@ -5,6 +5,7 @@ import { BedDouble, Footprints, Heart, Landmark, MapPin, MapPinned, Plane, Searc
 import { CoordinateMap } from "./coordinate-map";
 import type { MapDayRoute, MapPoint } from "./street-map";
 import type { MapSuggestion } from "./place-finder";
+import type { ProposedStop } from "./trip-assistant";
 import { dateLabel, request, type Activity, type Category, type Commitment, type PlanningEvidence, type RouteLeg, type SamplePlace } from "./types";
 import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
 import { StopPhoto, StopPhotoCredit } from "./stop-photo";
@@ -55,13 +56,15 @@ function matches(activity: Activity, filter: Filter, savedNames: Set<string>) {
 
 const MAX_AUTO_WALK_METERS = 2500;
 
-export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, references = [], saved, catalog, commitments, legs, dayColors, onDay, onSelect, onAdd, onDiscover, onAsk }: {
+export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, references = [], proposed = [], saved, catalog, commitments, legs, dayColors, onDay, onSelect, onAdd, onDiscover, onAsk }: {
   activities: Activity[]; day: string; dates: string[]; selected: string | null; suggestion?: MapSuggestion;
   overview: boolean;
   allowRouting: boolean;
   saved: string[]; catalog: SamplePlace[]; commitments: Commitment[]; onDay: (day: string) => void;
   legs: DayTravelLeg[];
   references?: MapSuggestion[];
+  /** Stops an AI change waiting for review would add on this day: shown as pins, never joined into the day's route. */
+  proposed?: ProposedStop[];
   dayColors?: Record<string, string>;
   onDiscover?: (category: Category) => void;
   onSelect: (id: string | null) => void; onAdd?: (place: MapSuggestion) => void;
@@ -142,6 +145,15 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
     visible.push({ id, day, position: 0, start_time: null, duration_minutes: place.duration_minutes, locked: false,
       notes: "", place: { ...place, source: place.id === suggestion?.id ? suggestion.source ?? "sample" : "sample", hours_status: "unknown", recorded_at: null } });
   }
+  const shownProposed = overview || filter !== "All stops" ? [] :
+    proposed.filter(stop => stop.date === day && !visible.some(activity => activity.place.name === stop.name));
+  for (const stop of shownProposed) {
+    const id = "preview-proposed-" + stop.name;
+    previewIds.push(id);
+    visible.push({ id, day, position: 0, start_time: stop.start ? stop.start + ":00" : null, duration_minutes: 60, locked: false, notes: "",
+      place: { name: stop.name, category: "Sightseeing", latitude: stop.latitude, longitude: stop.longitude, source: "sample",
+        hours_status: "unknown", recorded_at: null } as Activity["place"] });
+  }
   const pinnedPlace = selected?.startsWith("preview-") ? extra.find(place => "preview-" + place.id === selected) : undefined;
   const searchCategory = searchable[filter];
   const info = filter === "Reservations" ? commitments.filter(item => item.kind === "reservation") : [];
@@ -172,6 +184,9 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
       onSelect={onSelect} routes={routes} routeCaption={routeCaption}
       routedLegs={!overview && legs.length > 0 && legs.every(leg => leg.routed)} />
     <div className="tp-map-dock">
+    {shownProposed.length > 0 && <p className="studio-map-message tp-map-proposed" role="status">
+      <MapPin size={14} aria-hidden="true" /> {shownProposed.length === 1 ? "1 proposed stop" : `${shownProposed.length} proposed stops`} shown as pins.
+      Not on your itinerary until you apply the change.</p>}
     {readyForRoute && <div className="map-route-label" role="status">
       {activeRoute ? <>
         <strong title="Follows streets for this stop order"><Footprints size={15} aria-hidden="true" /> Walking · {durationLabel(Math.ceil(activeRoute.duration_seconds / 60))} · {(activeRoute.distance_meters / 1000).toFixed(1)} km</strong>
