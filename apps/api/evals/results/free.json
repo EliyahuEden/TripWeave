@@ -1,0 +1,819 @@
+{
+ "mode": "free",
+ "ran_at": "2026-12-13T15:15:17+00:00",
+ "prompts": {
+  "cases": 25,
+  "all_fields_right": 3,
+  "fields": {
+   "destinations": {
+    "right": 6,
+    "of": 25
+   },
+   "start_date": {
+    "right": 13,
+    "of": 13
+   },
+   "end_date": {
+    "right": 13,
+    "of": 13
+   },
+   "duration_days": {
+    "right": 9,
+    "of": 12
+   },
+   "travelers": {
+    "right": 10,
+    "of": 14
+   },
+   "pace": {
+    "right": 7,
+    "of": 8
+   },
+   "interests": {
+    "right": 14,
+    "of": 25
+   }
+  },
+  "rows": [
+   {
+    "id": "p01",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p02",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p03",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "tokyo"
+      ],
+      "got": [
+       "october"
+      ]
+     },
+     {
+      "field": "duration_days",
+      "want": 7,
+      "got": null
+     }
+    ]
+   },
+   {
+    "id": "p04",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "paris"
+      ],
+      "got": []
+     },
+     {
+      "field": "travelers",
+      "want": 1,
+      "got": null
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": [
+       "Culture"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p05",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "barcelona",
+       "madrid"
+      ],
+      "got": [
+       "barcelona"
+      ]
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Nature",
+       "Sightseeing"
+      ],
+      "got": [
+       "Sightseeing"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p06",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "chengdu"
+      ],
+      "got": [
+       "april 2027, pandas",
+       "sichuan food, slow pace"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p07",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "new york"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p08",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "kyoto",
+       "osaka"
+      ],
+      "got": [
+       "gardens",
+       "kyoto",
+       "osaka, temples"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p09",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "vienna"
+      ],
+      "got": []
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": [
+       "Culture"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p10",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Nature"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p11",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "duration_days",
+      "want": 5,
+      "got": null
+     }
+    ]
+   },
+   {
+    "id": "p12",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "istanbul"
+      ],
+      "got": []
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": [
+       "Food"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p13",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "budapest",
+       "prague"
+      ],
+      "got": [
+       "prague"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p14",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "amsterdam"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p15",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "rome"
+      ],
+      "got": []
+     },
+     {
+      "field": "pace",
+      "want": "active",
+      "got": null
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": [
+       "Culture"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p16",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "busan",
+       "seoul"
+      ],
+      "got": [
+       "seoul"
+      ]
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Food",
+       "Nature",
+       "Shopping"
+      ],
+      "got": [
+       "Food",
+       "Shopping"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p17",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "edinburgh"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p18",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "mexico"
+      ],
+      "got": []
+     },
+     {
+      "field": "travelers",
+      "want": 3,
+      "got": null
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": [
+       "Food"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p19",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p20",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "bangkok"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p21",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "singapore"
+      ],
+      "got": [
+       "july 2027"
+      ]
+     },
+     {
+      "field": "travelers",
+      "want": 4,
+      "got": 2
+     }
+    ]
+   },
+   {
+    "id": "p22",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "berlin"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p23",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "duration_days",
+      "want": 7,
+      "got": null
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Nature"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p24",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "dubrovnik",
+       "split"
+      ],
+      "got": [
+       "dubrovnik"
+      ]
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Nature",
+       "Sightseeing"
+      ],
+      "got": [
+       "Sightseeing"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p25",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "marrakech"
+      ],
+      "got": [
+       "me"
+      ]
+     },
+     {
+      "field": "travelers",
+      "want": 2,
+      "got": null
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Food",
+       "Nature",
+       "Shopping"
+      ],
+      "got": [
+       "Food",
+       "Nature"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "plans": {
+  "summary": {
+   "cases": 24,
+   "faults_caught": 18,
+   "fault_cases": 18,
+   "grounded": 24,
+   "no_conflicts": 24,
+   "median_seconds": 0.05,
+   "budget_micros": 2788000
+  },
+  "rows": [
+   {
+    "id": "clean-lisbon-4",
+    "caught": null,
+    "stops": 5,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "model_calls": 4,
+    "budget_micros": 144000,
+    "seconds": 0.9
+   },
+   {
+    "id": "clean-lisbon-3",
+    "caught": null,
+    "stops": 3,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.06
+   },
+   {
+    "id": "clean-rome-4",
+    "caught": null,
+    "stops": 5,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "model_calls": 4,
+    "budget_micros": 144000,
+    "seconds": 0.08
+   },
+   {
+    "id": "clean-rome-2-saves",
+    "caught": null,
+    "stops": 5,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "model_calls": 5,
+    "budget_micros": 164000,
+    "seconds": 0.11
+   },
+   {
+    "id": "clean-tokyo-3",
+    "caught": null,
+    "stops": 3,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.06
+   },
+   {
+    "id": "clean-untimed",
+    "caught": null,
+    "stops": 3,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.06
+   },
+   {
+    "id": "invented-ref",
+    "caught": true,
+    "stops": 2,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "model_calls": 4,
+    "budget_micros": 112000,
+    "seconds": 0.07
+   },
+   {
+    "id": "invented-ref-only",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.04
+   },
+   {
+    "id": "same-place-twice",
+    "caught": true,
+    "stops": 2,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 4,
+    "budget_micros": 112000,
+    "seconds": 0.09
+   },
+   {
+    "id": "same-place-twice-rome",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.04
+   },
+   {
+    "id": "two-days-one-change",
+    "caught": true,
+    "stops": 1,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 4,
+    "budget_micros": 112000,
+    "seconds": 0.07
+   },
+   {
+    "id": "two-days-one-change-rome",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.04
+   },
+   {
+    "id": "overlapping-times",
+    "caught": true,
+    "stops": 2,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.05
+   },
+   {
+    "id": "overlapping-times-rome",
+    "caught": true,
+    "stops": 3,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.04
+   },
+   {
+    "id": "out-of-order",
+    "caught": true,
+    "stops": 2,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.04
+   },
+   {
+    "id": "out-of-order-rome",
+    "caught": true,
+    "stops": 3,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.04
+   },
+   {
+    "id": "day-out-of-range",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.02
+   },
+   {
+    "id": "day-out-of-range-rome",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.02
+   },
+   {
+    "id": "far-place",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.02
+   },
+   {
+    "id": "far-place-two",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.02
+   },
+   {
+    "id": "remove-locked",
+    "caught": true,
+    "stops": 1,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 60000,
+    "seconds": 0.03
+   },
+   {
+    "id": "two-hotels",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 3,
+    "budget_micros": 92000,
+    "seconds": 0.02
+   },
+   {
+    "id": "never-replies",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 14,
+    "budget_micros": 280000,
+    "seconds": 0.06
+   },
+   {
+    "id": "never-replies-rome",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": 14,
+    "budget_micros": 280000,
+    "seconds": 0.06
+   }
+  ]
+ }
+}

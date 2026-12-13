@@ -1,0 +1,100 @@
+"""Runs TripWeave's evaluation and writes the numbers to evals/results/.
+
+    PYTHONPATH=. python evals/run_eval.py            # free: scripted model and fake places, no network
+    PYTHONPATH=. python evals/run_eval.py --real --yes-spend   # real OpenAI and Google calls; costs money
+
+The real run reads its keys from the environment (TRIPWEAVE_ENV_FILE pointing at .env.local) and stays inside the
+server's own daily spending cap. It plans only the few days in plan_eval.REAL_CASES and reads the prompts with the model.
+"""
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+# Stand-in caps for the free run: the budget numbers it reports count calls at these caps, not real prices.
+FREE_ENV = {
+    "TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS": "50000000",
+    "TRIPWEAVE_ASSISTANT_CALL_MAX_MICROS": "20000",
+    "TRIPWEAVE_PLACE_SEARCH_MAX_MICROS": "32000",
+    "TRIPWEAVE_PLACE_PHOTO_MAX_MICROS": "7000",
+}
+
+
+def build_app(database: Path):
+    from alembic import command
+    from alembic.config import Config
+    from tripweave.main import create_app
+
+    url = f"sqlite:///{database.as_posix()}"
+    os.environ["DATABASE_URL"] = url
+    command.upgrade(Config(str(HERE.parent / "alembic.ini")), "head")
+    return create_app(url, embedded_planner=False)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--real", action="store_true", help="use the real OpenAI and Google providers (costs money)")
+    parser.add_argument("--yes-spend", action="store_true", help="confirm that the real run may spend money")
+    args = parser.parse_args()
+    if args.real and not args.yes_spend:
+        parser.error("--real makes paid OpenAI and Google calls; add --yes-spend to confirm")
+    if not args.real:
+        for key, value in FREE_ENV.items():
+            os.environ[key] = value
+        os.environ.pop("OPENAI_API_KEY", None)
+        os.environ.pop("TRIPWEAVE_GOOGLE_MAPS_KEY", None)
+
+    from fastapi.testclient import TestClient
+    import plan_eval
+    import prompt_eval
+    from tripweave import assistant, place_search, prompt_model
+    from tripweave.database import make_engine
+
+    real_model, real_places = assistant.configured(), place_search.configured()
+    if args.real and (real_model is None or real_places is None):
+        print("The real run needs OpenAI and Google Places set up (see apps/api/.env.example).", file=sys.stderr)
+        return 2
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        app = build_app(Path(folder) / "eval.sqlite3")
+        with TestClient(app) as client:
+            assert client.post("/api/v1/auth/guest").status_code == 201
+            # A second engine on the same database, to read what the run reserved from the daily budget.
+            engine = make_engine(os.environ["DATABASE_URL"])
+            if args.real:
+                cases = plan_eval.REAL_CASES
+                rows = plan_eval.run(client, engine, cases, lambda case: real_model,
+                                     lambda case: plan_eval.RecordingPlaces(real_places))
+                provider = prompt_model.configured()
+                # Reading requests with the model is a separate switch (TRIPWEAVE_PROMPT_MODEL=1); without it the
+                # requests are read locally, as the app would.
+                prompts = prompt_eval.score(prompt_eval.local if provider is None else
+                                            lambda text: prompt_model.enrich(engine, provider, text, prompt_eval.local(text)))
+            else:
+                cases = plan_eval.scripted_cases()
+                rows = plan_eval.run(client, engine, cases, plan_eval.ScriptedModel, lambda case: plan_eval.FakePlaces(case.far))
+                prompts = prompt_eval.score(prompt_eval.local)
+
+    mode = "real" if args.real else "free"
+    result = {"mode": mode, "ran_at": datetime.now(UTC).isoformat(timespec="seconds"),
+              "prompts": prompts, "plans": {"summary": plan_eval.summary(rows, meals=args.real), "rows": rows}}
+    out = HERE / "results" / f"{mode}.json"
+    out.parent.mkdir(exist_ok=True)
+    out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    print(json.dumps({"prompts": {key: prompts[key] for key in ("cases", "all_fields_right", "fields")},
+                      "plans": result["plans"]["summary"]}, indent=1))
+    for row in rows:
+        print(row)
+    print("Wrote", out.relative_to(HERE.parent))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

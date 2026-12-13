@@ -1,0 +1,302 @@
+"""Plans single days through the real assistant loop and scores what gets saved.
+
+With the scripted model (free), each case makes one known mistake, such as an invented place, a double booking or a
+place in another city. The score is whether the save checks caught or repaired it and whether the saved day still
+holds up. With the real model (costs money), the same scores describe what the model actually does.
+"""
+
+import json
+import re
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from tripweave import assistant, place_search
+from tripweave.models import ProviderDailyBudget
+
+# Trips the cases plan in: name, destinations, first and last day, time zone.
+TRIPS = {
+    "lisbon": ("Lisbon long weekend", ["Lisbon"], "2027-05-10", "2027-05-12", "Europe/Lisbon"),
+    "rome": ("Rome in spring", ["Rome"], "2027-04-12", "2027-04-14", "Europe/Rome"),
+    "tokyo": ("Tokyo and Kyoto", ["Tokyo", "Kyoto"], "2027-04-05", "2027-04-08", "Asia/Tokyo"),
+}
+KYOTO = (34.967, 135.773)
+
+
+def _call(name: str, args: dict, n: int) -> dict:
+    return {"type": "function_call", "name": name, "arguments": json.dumps(args), "call_id": f"call-{n}"}
+
+
+def _add(ref, start, day=1, action="add", activity_id=None) -> dict:
+    return {"action": action, "day": day, "place_ref": ref, "activity_id": activity_id, "position": None,
+            "start_time": start, "duration_minutes": None, "notes": None}
+
+
+def _search(kind="attraction", query="top sights", n=1) -> dict:
+    return _call("search_places", {"query": query, "kind": kind, "destination": None}, n)
+
+
+def _save(*operations, n=2) -> dict:
+    return _call("update_itinerary", {"operations": list(operations)}, n)
+
+
+def _reply(n=9) -> dict:
+    return _call("reply", {"text": "Your day is planned.", "sections": [], "suggestions": []}, n)
+
+
+@dataclass
+class Case:
+    id: str
+    trip: str
+    request: str
+    rounds: list[list[dict]] = field(default_factory=list)
+    # How to tell the save checks caught the mistake: a text one of the tool results must contain (any of several), or a
+    # test of the saved trip. None for a clean plan.
+    expect: str | tuple[str, ...] | Callable[[dict], bool] | None = None
+    far: bool = False  # the places provider answers with a place in Kyoto
+    locked_lunch: bool = False  # the trip starts with a locked lunch stop
+    loops: bool = False  # the model never replies
+
+
+def _day(*starts: str) -> list[dict]:
+    """A clean day: sights search, then one save of P1..Pn at these times."""
+    return [_add(f"P{index}", start) for index, start in enumerate(starts, start=1)]
+
+
+def scripted_cases() -> list[Case]:
+    clean = "Plan day 1 with sights, lunch and dinner."
+    return [
+        Case("clean-lisbon-4", "lisbon", clean, [[_search()], [_save(*_day("09:30", "12:30", "15:00", "19:30"))], [_reply()]]),
+        Case("clean-lisbon-3", "lisbon", clean, [[_search()], [_save(*_day("10:00", "13:00", "19:00"))], [_reply()]]),
+        Case("clean-rome-4", "rome", clean, [[_search()], [_save(*_day("09:00", "12:30", "15:30", "20:00"))], [_reply()]]),
+        Case("clean-rome-2-saves", "rome", clean, [[_search()], [_save(*_day("09:00", "12:30"))],
+                                                   [_save(_add("P3", "15:30"), _add("P4", "19:30"), n=3)], [_reply()]]),
+        Case("clean-tokyo-3", "tokyo", clean, [[_search()], [_save(*_day("09:00", "12:00", "18:30"))], [_reply()]]),
+        Case("clean-untimed", "lisbon", clean, [[_search()], [_save(*_day(None, None, None))], [_reply()]]),
+        Case("invented-ref", "lisbon", clean, [[_search()], [_save(_add("P1", "10:00"), _add("P42", "13:00"))],
+                                               [_save(_add("P1", "10:00"), _add("P2", "13:00"), n=3)], [_reply()]],
+             expect="Unknown place_ref"),
+        Case("invented-ref-only", "rome", clean, [[_search()], [_save(_add("P77", "10:00"))], [_reply()]],
+             expect="Unknown place_ref"),
+        Case("same-place-twice", "lisbon", clean, [[_search()], [_save(_add("P1", "10:00"), _add("P1", "16:00"))],
+                                                   [_save(_add("P1", "10:00"), _add("P2", "16:00"), n=3)], [_reply()]],
+             expect=("Added more than once", "is the same visit as")),
+        Case("same-place-twice-rome", "rome", clean, [[_search()], [_save(_add("P2", "12:30"), _add("P2", "19:30"))], [_reply()]],
+             expect=("Added more than once", "is the same visit as")),
+        Case("two-days-one-change", "lisbon", "Plan days 1 and 2.",
+             [[_search()], [_save(_add("P1", "10:00"), _add("P2", "10:00", day=2))],
+              [_save(_add("P1", "10:00"), n=3)], [_reply()]], expect="adds stops to days 1, 2"),
+        Case("two-days-one-change-rome", "rome", "Plan days 1 and 3.",
+             [[_search()], [_save(_add("P1", "10:00"), _add("P3", "11:00", day=3))], [_reply()]], expect="adds stops to days 1, 3"),
+        Case("overlapping-times", "lisbon", clean, [[_search()], [_save(_add("P1", "12:00"), _add("P2", "12:30"))], [_reply()]],
+             expect="Moved "),
+        Case("overlapping-times-rome", "rome", clean,
+             [[_search()], [_save(_add("P1", "09:00"), _add("P2", "09:15"), _add("P3", "09:30"))], [_reply()]], expect="Moved "),
+        Case("out-of-order", "lisbon", clean, [[_search()], [_save(_add("P1", "19:00"), _add("P2", "12:30"))], [_reply()]],
+             expect=lambda trip: _in_clock_order(trip) and len(trip["activities"]) == 2),
+        Case("out-of-order-rome", "rome", clean,
+             [[_search()], [_save(_add("P1", "18:00"), _add("P2", "14:00"), _add("P3", "10:00"))], [_reply()]],
+             expect=lambda trip: _in_clock_order(trip) and len(trip["activities"]) == 3),
+        Case("day-out-of-range", "lisbon", "Plan day 9.", [[_search()], [_save(_add("P1", "10:00", day=9))], [_reply()]],
+             expect="between 1 and 3"),
+        Case("day-out-of-range-rome", "rome", "Plan day 0.", [[_search()], [_save(_add("P1", "10:00", day=0))], [_reply()]],
+             expect="between 1 and 3"),
+        Case("far-place", "tokyo", "Plan day 1 in Tokyo.", [[_search()], [_save(_add("P1", "10:00"))], [_reply()]],
+             expect="is far from Tokyo", far=True),
+        Case("far-place-two", "tokyo", "Plan day 1 in Tokyo.", [[_search()], [_save(_add("P1", "10:00"), _add("P2", "14:00"))], [_reply()]],
+             expect="is far from Tokyo", far=True),
+        Case("remove-locked", "lisbon", "Clear day 1.", [[_call("get_itinerary", {}, 1)],
+                                                         [_save(_add(None, None, action="clear_day"))], [_reply()]],
+             expect="locked", locked_lunch=True),
+        Case("two-hotels", "lisbon", "Add a hotel to days 1 and 2.",
+             [[_search("hotel", "boutique hotel")], [_save(_add("P1", None), _add("P2", None))], [_reply()]],
+             expect="at most one place to stay"),
+        Case("never-replies", "lisbon", clean, expect="I couldn't finish that request", loops=True),
+        Case("never-replies-rome", "rome", clean, expect="I couldn't finish that request", loops=True),
+    ]
+
+
+# For the real model: ordinary day requests, as the studio's "Plan with AI" sends them.
+REAL_CASES = [
+    Case("real-lisbon", "lisbon", "Plan day 1 of my 3-day trip to Lisbon with plenty to do. Include lunch and dinner."),
+    Case("real-rome", "rome", "Plan day 2 of my 3-day trip to Rome, ancient sites and good food. Include lunch and dinner."),
+    Case("real-tokyo", "tokyo", "Plan day 1 of my 4-day trip to Tokyo and Kyoto, using that day's city. Include lunch and dinner."),
+    Case("real-kyoto", "tokyo", "Plan day 3 of my 4-day trip to Tokyo and Kyoto, using that day's city. Temples and gardens. "
+         "Include lunch and dinner."),
+    Case("real-lisbon-relaxed", "lisbon", "Plan a relaxed day 2 in Lisbon with viewpoints and a long lunch. Include dinner."),
+]
+
+
+class ScriptedModel:
+    name = "scripted"
+
+    def __init__(self, case: Case):
+        self.rounds = [list(step) for step in case.rounds]
+        self.loops = case.loops
+        self.seen: list[list[dict]] = []
+
+    def respond(self, instructions, items, tools, force_reply, timeout):
+        self.seen.append([dict(item) for item in items])
+        if self.loops:
+            return [_call("get_itinerary", {}, len(self.seen))], assistant.Usage(input_tokens=100, output_tokens=20)
+        if not self.rounds:
+            return [_reply()], assistant.Usage()
+        return self.rounds.pop(0), assistant.Usage(input_tokens=100, output_tokens=20)
+
+
+class FakePlaces:
+    """Four rated places around the search centre; or, for the far-place cases, places in Kyoto."""
+    name = "fake-places"
+
+    def __init__(self, far: bool):
+        self.far = far
+        self.ids: set[str] = set()
+
+    def search(self, query, kind, center, radius, limit, timeout):
+        base = KYOTO if self.far or center is None else (center.latitude, center.longitude)
+        food = kind in {"restaurant", "cafe"}
+        stem = re.sub(r"[^A-Za-z0-9]", "", query)
+        return [self._place(f"{stem}{index}x{round(base[0] * 100)}", f"{query.title()} {index + 1}", base, index,
+                            "lodging" if kind == "hotel" else "restaurant" if food or index in (1, 3) else "tourist_attraction",
+                            kind) for index in range(4)]
+
+    def _place(self, pid, name, base, index, google_type, kind):
+        self.ids.add(pid)
+        return place_search.parse_place({
+            "id": pid, "displayName": {"text": name}, "primaryType": google_type, "types": [google_type],
+            "location": {"latitude": base[0] + index * 0.004, "longitude": base[1] + index * 0.003},
+            "rating": 4.5, "userRatingCount": 900, "formattedAddress": "Test street",
+            "regularOpeningHours": {"weekdayDescriptions": [f"{day}: 8:00 AM – 11:00 PM" for day in (
+                "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")]},
+        }, kind)
+
+    def photo_url(self, photo_name, max_width, timeout):
+        return ""
+
+    def place_photo(self, place_id, timeout):
+        return None
+
+
+class RecordingPlaces:
+    """Wraps the real provider and keeps every place id it returned, to check that saved stops were really found."""
+
+    def __init__(self, inner):
+        self.inner, self.name, self.ids = inner, inner.name, set()
+
+    def search(self, *args):
+        found = self.inner.search(*args)
+        self.ids.update(place.provider_id for place in found)
+        return found
+
+    def photo_url(self, *args):
+        return self.inner.photo_url(*args)
+
+    def place_photo(self, *args):
+        return self.inner.place_photo(*args)
+
+
+def _budget(engine) -> int:
+    with Session(engine) as db:
+        return sum(row.reserved_micros for row in db.scalars(select(ProviderDailyBudget)))
+
+
+def _ask(client: TestClient, trip_id: str, text: str) -> list[dict]:
+    response = client.post(f"/api/v1/trips/{trip_id}/assistant/messages", json={"text": text})
+    assert response.status_code == 200, response.text
+    return [json.loads(line) for line in response.text.splitlines() if line]
+
+
+def _new_trip(client: TestClient, key: str, locked_lunch: bool) -> dict:
+    name, destinations, start, end, zone = TRIPS[key]
+    trip = client.post("/api/v1/trips", json=dict(name=name, destinations=destinations, start_date=start, end_date=end,
+                                                  timezone=zone))
+    assert trip.status_code == 201, trip.text
+    trip = trip.json()
+    if locked_lunch:
+        locked = client.post(f"/api/v1/trips/{trip['id']}/activities", json={
+            "revision": trip["revision"], "day": start, "place": {"name": "Family lunch", "category": "Food"},
+            "duration_minutes": 90, "start_time": "13:00", "locked": True})
+        assert locked.status_code == 201, locked.text
+    return trip
+
+
+def _meals(stops: list[dict], day: str) -> tuple[bool, bool]:
+    times = [stop["start_time"][:5] for stop in stops
+             if stop["day"] == day and stop["place"]["category"] == "Food" and stop.get("start_time")]
+    return any("11:30" <= t <= "14:30" for t in times), any("18:00" <= t <= "21:30" for t in times)
+
+
+def _in_clock_order(trip: dict) -> bool:
+    stops = sorted(trip["activities"], key=lambda stop: (stop["day"], stop["position"]))
+    times = [(stop["day"], stop["start_time"]) for stop in stops if stop.get("start_time")]
+    return times == sorted(times)
+
+
+def _caught(case: Case, text: str, trip: dict) -> bool | None:
+    if case.expect is None:
+        return None
+    if callable(case.expect):
+        return case.expect(trip)
+    return any(part in text for part in ((case.expect,) if isinstance(case.expect, str) else case.expect))
+
+
+def run_case(client: TestClient, engine, case: Case, model, places) -> dict:
+    trip = _new_trip(client, case.trip, case.locked_lunch)
+    spent_before, started = _budget(engine), time.perf_counter()
+    events = _ask(client, trip["id"], case.request)
+    seconds = time.perf_counter() - started
+    final = client.get(f"/api/v1/trips/{trip['id']}").json()
+    message = next((event["message"] for event in reversed(events) if event.get("type") == "message"), None)
+    outputs = [json.loads(item["output"]) for item in (model.seen[-1] if getattr(model, "seen", None) else [])
+               if item.get("type") == "function_call_output"]
+    saves = [output for output in outputs if "applied" in output]
+    text = json.dumps(outputs) + json.dumps(message or {})
+    found = [stop for stop in final["activities"] if stop["place"].get("provider_place_id")]
+    feasibility = client.get(f"/api/v1/trips/{trip['id']}/feasibility").json()
+    first_day = final["start_date"]
+    lunch, dinner = _meals(final["activities"], first_day)
+    return {
+        "id": case.id,
+        "caught": _caught(case, text, final),
+        "stops": len(final["activities"]),
+        "grounded": all(stop["place"]["provider_place_id"] in places.ids for stop in found),
+        "refused_saves": sum(1 for save in saves if save.get("applied") is False),
+        "conflicts": sum(1 for item in feasibility.get("diagnostics", []) if item.get("severity") == "conflict"),
+        "lunch": lunch, "dinner": dinner,
+        "model_calls": len(getattr(model, "seen", [])) or None,
+        "budget_micros": _budget(engine) - spent_before,
+        "seconds": round(seconds, 2),
+    }
+
+
+def run(client: TestClient, engine, cases: list[Case], model_for: Callable[[Case], object],
+        places_for: Callable[[Case], object]) -> list[dict]:
+    rows, saved = [], (assistant.configured, place_search.configured)
+    try:
+        for case in cases:
+            model, places = model_for(case), places_for(case)
+            assistant.configured = lambda model=model: model
+            place_search.configured = lambda places=places: places
+            place_search.cache.clear()
+            rows.append(run_case(client, engine, case, model, places))
+    finally:
+        assistant.configured, place_search.configured = saved
+    return rows
+
+
+def summary(rows: list[dict], meals: bool) -> dict:
+    """Totals over the cases. Meals count only for real plans: the scripted days do not try to include them."""
+    faults = [row for row in rows if row["caught"] is not None]
+    return ({"with_lunch_and_dinner": sum(1 for row in rows if row["lunch"] and row["dinner"])} if meals else {}) | {
+        "cases": len(rows),
+        "faults_caught": sum(1 for row in faults if row["caught"]), "fault_cases": len(faults),
+        "grounded": sum(1 for row in rows if row["grounded"]),
+        "no_conflicts": sum(1 for row in rows if row["conflicts"] == 0),
+        "median_seconds": sorted(row["seconds"] for row in rows)[len(rows) // 2] if rows else None,
+        "budget_micros": sum(row["budget_micros"] for row in rows),
+    }
+
