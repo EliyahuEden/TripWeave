@@ -24,6 +24,7 @@ TRIPS = {
     "lisbon": ("Lisbon long weekend", ["Lisbon"], "2027-05-10", "2027-05-12", "Europe/Lisbon"),
     "rome": ("Rome in spring", ["Rome"], "2027-04-12", "2027-04-14", "Europe/Rome"),
     "tokyo": ("Tokyo and Kyoto", ["Tokyo", "Kyoto"], "2027-04-05", "2027-04-08", "Asia/Tokyo"),
+    "bucharest": ("Bucharest in December", ["Bucharest"], "2027-12-08", "2027-12-13", "Europe/Bucharest"),
 }
 KYOTO = (34.967, 135.773)
 
@@ -129,6 +130,10 @@ REAL_CASES = [
     Case("real-kyoto", "tokyo", "Plan day 3 of my 4-day trip to Tokyo and Kyoto, using that day's city. Temples and gardens. "
          "Include lunch and dinner."),
     Case("real-lisbon-relaxed", "lisbon", "Plan a relaxed day 2 in Lisbon with viewpoints and a long lunch. Include dinner."),
+    # The brief's acceptance request: Friday (day 3) is mostly shopping and rest, no museums, the evening free.
+    Case("real-bucharest-friday", "bucharest", "Plan Friday (day 3) only. We are four friends who enjoy Christmas markets, "
+         "restaurants and shopping. We want a balanced trip, but Friday should be mostly shopping and relaxing. We don't "
+         "want museums on Friday and we prefer to leave the evening free."),
 ]
 
 

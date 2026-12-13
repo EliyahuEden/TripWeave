@@ -178,11 +178,43 @@ What the real numbers say:
   lunch and dinner, even when the case planned day 2 or 3. It now checks the planned day and keeps the saved stops in
   the results file, so the next paid run will measure all five. On the two day-1 cases, both meals were planned.
 
+### Second paid run, with the V4 planning rules (2026-12-13)
+
+Same model and providers. The cap was $5 (`.env.local`). This run added a sixth day: the Bucharest acceptance request,
+asking for Friday only.
+
+| Day planned | Stops | All from a search | Conflicts | Meals as asked | Quality problems (quality.py) | Budget held | Time |
+|---|---:|:-:|---:|:-:|---|---:|---:|
+| Lisbon, day 1 | 7 | yes | 0 | yes | 1 preferences, 1 schedule | $0.59 | 41 s |
+| Rome, day 2 | 7 | yes | 0 | **no** (lunch 14:45, no dinner) | 2 preferences, 1 geography, 1 variety | $0.69 | 43 s |
+| Tokyo, day 1 | 9 | yes | 0 | yes | none | $0.69 | 43 s |
+| Kyoto, day 3 | 7 | yes | 0 | yes | none | $0.76 | 41 s |
+| Lisbon, relaxed day 2 | 4 | yes | 0 | yes | none | $0.21 | 12 s |
+| **Bucharest Friday** (shopping and rest, no museums, evening free) | 4 | yes | 0 | yes (lunch only, as asked) | none | $0.45 | 30 s |
+| **Total** | **38** | **6 of 6** | **0** | **5 of 6** | | **$3.41** | |
+
+The Bucharest Friday the live model planned:
+- 10:30 Hanul cu Tei (shopping)
+- 12:30 Vatra (lunch)
+- 14:00 Cișmigiu Garden (rest)
+- 15:30 The Grand Avenue (shopping)
+
+It has no museum, no dinner booked and nothing in the evening: the day the traveller asked for. One run of one request
+is a single example, not a rate.
+
+The Rome day missed both meals. Lunch was at 14:45 (the window ends at 14:30), and the evening went to a cabaret
+instead of dinner. The meal check reports this to the model, which did not fix it. This is the main thing the next
+paid run should watch. It is also why this table counts the Bucharest day's missing dinner as correct: that traveller
+asked for the evening free.
+
+The whole run reserved $3.41 for 6 days, with 45 place searches. The relaxed Lisbon day finished this time; in the
+first run the cap ran out during it.
+
 Every call is charged against the server's daily cap (`TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS`), so a run cannot spend more
 than the cap allows. To run it again:
 
 ```sh
-# from apps/api; a $5 cap covers the five days with room to spare
+# from apps/api; a $5 cap covers the six days with room to spare
 TRIPWEAVE_ENV_FILE=.env.local TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS=5000000 PYTHONPATH=. \
   ../../.venv/Scripts/python evals/run_eval.py --real --yes-spend
 ```

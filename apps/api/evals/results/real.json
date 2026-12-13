@@ -1,12 +1,12 @@
 {
  "mode": "real",
- "ran_at": "2026-12-13T15:22:30+00:00",
+ "ran_at": "2026-12-13T19:16:26+00:00",
  "prompts": {
   "cases": 25,
-  "all_fields_right": 3,
+  "all_fields_right": 25,
   "fields": {
    "destinations": {
-    "right": 6,
+    "right": 25,
     "of": 25
    },
    "start_date": {
@@ -18,19 +18,19 @@
     "of": 13
    },
    "duration_days": {
-    "right": 9,
+    "right": 12,
     "of": 12
    },
    "travelers": {
-    "right": 10,
+    "right": 14,
     "of": 14
    },
    "pace": {
-    "right": 7,
+    "right": 8,
     "of": 8
    },
    "interests": {
-    "right": 14,
+    "right": 25,
     "of": 25
    }
   },
@@ -47,320 +47,83 @@
    },
    {
     "id": "p03",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "tokyo"
-      ],
-      "got": [
-       "october"
-      ]
-     },
-     {
-      "field": "duration_days",
-      "want": 7,
-      "got": null
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p04",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "paris"
-      ],
-      "got": []
-     },
-     {
-      "field": "travelers",
-      "want": 1,
-      "got": null
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Culture",
-       "Food"
-      ],
-      "got": [
-       "Culture"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p05",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "barcelona",
-       "madrid"
-      ],
-      "got": [
-       "barcelona"
-      ]
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Nature",
-       "Sightseeing"
-      ],
-      "got": [
-       "Sightseeing"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p06",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "chengdu"
-      ],
-      "got": [
-       "april 2027, pandas",
-       "sichuan food, slow pace"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p07",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "new york"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p08",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "kyoto",
-       "osaka"
-      ],
-      "got": [
-       "gardens",
-       "kyoto",
-       "osaka, temples"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p09",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "vienna"
-      ],
-      "got": []
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Culture",
-       "Food"
-      ],
-      "got": [
-       "Culture"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p10",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "interests",
-      "want": [
-       "Nature"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p11",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "duration_days",
-      "want": 5,
-      "got": null
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p12",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "istanbul"
-      ],
-      "got": []
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Culture",
-       "Food"
-      ],
-      "got": [
-       "Food"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p13",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "budapest",
-       "prague"
-      ],
-      "got": [
-       "prague"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p14",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "amsterdam"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p15",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "rome"
-      ],
-      "got": []
-     },
-     {
-      "field": "pace",
-      "want": "active",
-      "got": null
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Culture",
-       "Food"
-      ],
-      "got": [
-       "Culture"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p16",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "busan",
-       "seoul"
-      ],
-      "got": [
-       "seoul"
-      ]
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Food",
-       "Nature",
-       "Shopping"
-      ],
-      "got": [
-       "Food",
-       "Shopping"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p17",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "edinburgh"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p18",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "mexico"
-      ],
-      "got": []
-     },
-     {
-      "field": "travelers",
-      "want": 3,
-      "got": null
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Culture",
-       "Food"
-      ],
-      "got": [
-       "Food"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p19",
@@ -369,138 +132,329 @@
    },
    {
     "id": "p20",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "bangkok"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p21",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "singapore"
-      ],
-      "got": [
-       "july 2027"
-      ]
-     },
-     {
-      "field": "travelers",
-      "want": 4,
-      "got": 2
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p22",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "berlin"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p23",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "duration_days",
-      "want": 7,
-      "got": null
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Nature"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p24",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p25",
+    "ok": true,
+    "wrong": []
+   }
+  ]
+ },
+ "prompts_held_out": {
+  "cases": 15,
+  "all_fields_right": 15,
+  "fields": {
+   "destinations": {
+    "right": 15,
+    "of": 15
+   },
+   "start_date": {
+    "right": 6,
+    "of": 6
+   },
+   "end_date": {
+    "right": 6,
+    "of": 6
+   },
+   "duration_days": {
+    "right": 8,
+    "of": 8
+   },
+   "travelers": {
+    "right": 9,
+    "of": 9
+   },
+   "pace": {
+    "right": 4,
+    "of": 4
+   },
+   "interests": {
+    "right": 14,
+    "of": 14
+   }
+  },
+  "rows": [
+   {
+    "id": "h01",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h02",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h03",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h04",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h05",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h06",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h07",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h08",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h09",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h10",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h11",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h12",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h13",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h14",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h15",
+    "ok": true,
+    "wrong": []
+   }
+  ]
+ },
+ "prompts_held_out_2": {
+  "cases": 15,
+  "all_fields_right": 12,
+  "fields": {
+   "destinations": {
+    "right": 14,
+    "of": 15
+   },
+   "start_date": {
+    "right": 5,
+    "of": 5
+   },
+   "end_date": {
+    "right": 5,
+    "of": 5
+   },
+   "duration_days": {
+    "right": 10,
+    "of": 10
+   },
+   "travelers": {
+    "right": 7,
+    "of": 7
+   },
+   "pace": {
+    "right": 4,
+    "of": 4
+   },
+   "interests": {
+    "right": 13,
+    "of": 15
+   }
+  },
+  "rows": [
+   {
+    "id": "k01",
     "ok": false,
     "wrong": [
      {
       "field": "destinations",
       "want": [
-       "dubrovnik",
-       "split"
+       "naples"
       ],
       "got": [
-       "dubrovnik"
-      ]
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Nature",
-       "Sightseeing"
-      ],
-      "got": [
-       "Sightseeing"
+       "amalfi",
+       "naples"
       ]
      }
     ]
    },
    {
-    "id": "p25",
+    "id": "k02",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k03",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k04",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k05",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k06",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k07",
     "ok": false,
     "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "marrakech"
-      ],
-      "got": [
-       "me"
-      ]
-     },
-     {
-      "field": "travelers",
-      "want": 2,
-      "got": null
-     },
      {
       "field": "interests",
       "want": [
        "Food",
-       "Nature",
+       "Sightseeing"
+      ],
+      "got": [
+       "Culture",
+       "Food",
+       "Sightseeing"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "k08",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k09",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food",
        "Shopping"
       ],
       "got": [
        "Food",
-       "Nature"
+       "Shopping",
+       "Sightseeing"
       ]
      }
     ]
+   },
+   {
+    "id": "k10",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k11",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k12",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k13",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k14",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k15",
+    "ok": true,
+    "wrong": []
    }
   ]
  },
+ "quality": {
+  "dev": {
+   "scenarios": 6,
+   "all_rules_right": 6
+  },
+  "regression": {
+   "scenarios": 6,
+   "all_rules_right": 6
+  },
+  "holdout": {
+   "scenarios": 6,
+   "all_rules_right": 6
+  },
+  "scorer": {
+   "clean_plans": 18,
+   "clean_plans_passed": 18,
+   "flaws": 97,
+   "flaws_caught": 97,
+   "false_alarms": {},
+   "missed": {}
+  }
+ },
  "plans": {
   "summary": {
-   "with_lunch_and_dinner": 2,
-   "cases": 5,
+   "with_lunch_and_dinner": 4,
+   "cases": 6,
    "faults_caught": 0,
    "fault_cases": 0,
-   "grounded": 5,
-   "no_conflicts": 5,
-   "median_seconds": 34.54,
-   "budget_micros": 2996736
+   "grounded": 6,
+   "no_conflicts": 6,
+   "median_seconds": 41.19,
+   "place_searches": 45,
+   "budget_micros": 3405421
   },
   "rows": [
    {
@@ -513,37 +467,28 @@
     "lunch": true,
     "dinner": true,
     "model_calls": null,
-    "budget_micros": 740518,
-    "seconds": 42.16
+    "place_searches": 11,
+    "budget_micros": 594406,
+    "seconds": 40.72,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 1,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": [
+     "2027-05-10 10:00 Culture: Pal\u00e1cio Nacional da Ajuda",
+     "2027-05-10 12:25 Food: Restaurante Adega de Bel\u00e9m",
+     "2027-05-10 14:25 Nature: Empire Square Garden",
+     "2027-05-10 15:20 Culture: Museu de Marinha",
+     "2027-05-10 17:00 Sightseeing: Monument to the Discoveries",
+     "2027-05-10 18:00 Food: Guelra Restaurante",
+     "2027-05-10 19:35 Nature: Passeio Tejo"
+    ]
    },
    {
     "id": "real-rome",
-    "caught": null,
-    "stops": 9,
-    "grounded": true,
-    "refused_saves": 0,
-    "conflicts": 0,
-    "lunch": false,
-    "dinner": false,
-    "model_calls": null,
-    "budget_micros": 656342,
-    "seconds": 36.19
-   },
-   {
-    "id": "real-tokyo",
-    "caught": null,
-    "stops": 8,
-    "grounded": true,
-    "refused_saves": 0,
-    "conflicts": 0,
-    "lunch": true,
-    "dinner": true,
-    "model_calls": null,
-    "budget_micros": 767721,
-    "seconds": 34.54
-   },
-   {
-    "id": "real-kyoto",
     "caught": null,
     "stops": 7,
     "grounded": true,
@@ -552,21 +497,141 @@
     "lunch": false,
     "dinner": false,
     "model_calls": null,
-    "budget_micros": 514728,
-    "seconds": 33.28
+    "place_searches": 10,
+    "budget_micros": 694731,
+    "seconds": 43.26,
+    "quality": {
+     "preferences": 2,
+     "geography": 1,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 1
+    },
+    "saved": [
+     "2027-04-13 09:00 Sightseeing: Colosseum",
+     "2027-04-13 11:20 Culture: Palatine Hill",
+     "2027-04-13 13:00 Culture: Roman Forum",
+     "2027-04-13 14:45 Food: Taverna Urbana",
+     "2027-04-13 16:05 Culture: Capitoline Museums",
+     "2027-04-13 19:30 Sightseeing: Arch of Constantine",
+     "2027-04-13 20:15 Culture: Cabaret Voltaire Roma"
+    ]
+   },
+   {
+    "id": "real-tokyo",
+    "caught": null,
+    "stops": 9,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "model_calls": null,
+    "place_searches": 7,
+    "budget_micros": 691902,
+    "seconds": 42.73,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": [
+     "2027-04-05 10:00 Shopping: Nakamise Shopping Street",
+     "2027-04-05 12:00 Food: Konosuke Tonkatsu Restaurant",
+     "2027-04-05 13:10 Food: Kagetsud\u014d Melon Pan",
+     "2027-04-05 14:00 Sightseeing: Sens\u014d-ji",
+     "2027-04-05 15:40 Sightseeing: Asakusa Shrine",
+     "2027-04-05 16:30 Nature: Asakusa Culture Tourist Information Center",
+     "2027-04-05 17:15 Nature: Asakusa Culture Tourist Center Observation Terrace",
+     "2027-04-05 18:30 Food: Monr\u014d Asakusa Monjayaki",
+     "2027-04-05 20:00 Sightseeing: Night Out Japan"
+    ]
+   },
+   {
+    "id": "real-kyoto",
+    "caught": null,
+    "stops": 7,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "model_calls": null,
+    "place_searches": 6,
+    "budget_micros": 756405,
+    "seconds": 41.19,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": [
+     "2027-04-07 08:00 Sightseeing: Kiyomizu-dera",
+     "2027-04-07 10:00 Sightseeing: Kenninji Temple main entrance",
+     "2027-04-07 11:35 Food: GYUKATSU Kyoto Katsugyu Kiyomizu Gojozaka",
+     "2027-04-07 14:00 Nature: Kodaiji Park",
+     "2027-04-07 16:00 Sightseeing: K\u014ddaiji Temple",
+     "2027-04-07 18:30 Food: Kyoto Charcoal Eel Suisen Gion Yasaka",
+     "2027-04-07 20:00 Sightseeing: Yasaka Shrine"
+    ]
    },
    {
     "id": "real-lisbon-relaxed",
     "caught": null,
-    "stops": 5,
+    "stops": 4,
     "grounded": true,
     "refused_saves": 0,
     "conflicts": 0,
-    "lunch": false,
+    "lunch": true,
+    "dinner": true,
+    "model_calls": null,
+    "place_searches": 3,
+    "budget_micros": 214799,
+    "seconds": 12.11,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": [
+     "2027-05-11 10:30 Nature: Miradouro de Santa Luzia",
+     "2027-05-11 12:00 Food: Maria Catita",
+     "2027-05-11 15:00 Nature: Santo Est\u00eav\u00e3o Belvedere",
+     "2027-05-11 19:00 Food: Taberna Sal Grosso"
+    ]
+   },
+   {
+    "id": "real-bucharest-friday",
+    "caught": null,
+    "stops": 4,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
     "dinner": false,
     "model_calls": null,
-    "budget_micros": 317427,
-    "seconds": 16.35
+    "place_searches": 8,
+    "budget_micros": 453178,
+    "seconds": 30.02,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": [
+     "2027-12-10 10:30 Shopping: Hanul cu Tei",
+     "2027-12-10 12:30 Food: Vatra",
+     "2027-12-10 14:00 Nature: Ci\u0219migiu Garden",
+     "2027-12-10 15:30 Shopping: The Grand Avenue"
+    ]
    }
   ]
  }

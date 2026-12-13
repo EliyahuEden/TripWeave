@@ -2,7 +2,7 @@
 
 Work log for the V4 brief (personalized planning, quality evaluation, AI edit review, discovery, reliability, pilot).
 Baseline: `main` at `b1523fb`, 13 December 2026. Each phase lists what changed, how it was checked, and what is left.
-Nothing here was tested with real travellers, and no paid provider was called while doing this work.
+Nothing here was tested with real travellers. One paid evaluation run was made, with the owner's OK, after the code changes (see Phase 6).
 
 ## Phase 1: personalized planning
 
@@ -248,9 +248,13 @@ scripted model and fake places.
 | D. Family with children | quality scenario s04 | Quiet evenings, short walks, gaps left alone |
 | E. Multi-city with fixed times | quality scenario s06 plus the existing intercity and commitment tests | Balanced rules every day. Fixed commitments are already protected by the hard rules. |
 
+**Paid run, after the code changes, with the owner's OK.** The live model (OpenAI and Google Places) planned the
+Bucharest Friday as: 10:30 Hanul cu Tei (shopping), 12:30 Vatra (lunch), 14:00 Cișmigiu Garden (rest), 15:30 The
+Grand Avenue (shopping). That is no museum, no dinner and nothing in the evening, as asked, and the quality scorer found
+no problems. One run of one request is an example, not a rate. In the same run, a default Rome day missed both meals
+(see `docs/evaluation.md`).
+
 Not covered by this pilot:
-- **What a live model picks.** Which places it chooses, and whether it keeps to the new rules, needs a paid run
-  (`--real --yes-spend`) and the owner's OK.
 - **Trip Mode, offline use, saving and reopening.** These were covered by the existing browser suites, which all pass,
   but were not re-run as part of a scenario.
 - **Moving a stop between days by hand.** This is in the existing studio tests, not re-checked per scenario.
@@ -265,7 +269,7 @@ Not covered by this pilot:
 | Production build | passed |
 | Main browser suite (Playwright, Chrome) | 172 passed, 4 skipped (time-of-day tests) |
 | AI browser suite (fake providers) | 38 passed (36 before, plus the change review on desktop and phone) |
-| Paid evaluation | **not run**: it costs money and needs the owner's OK |
+| Paid evaluation (owner approved) | 6 real days, 38 stops: all from a search, 0 conflicts, meals as asked on 5 of 6 (Rome missed both), Bucharest Friday kept to every wish; $3.41 reserved |
 
 No separate accessibility audit was run. The new review list uses named regions, real buttons, text labels as well as
 colour (Added, Moved, Removed, Kept), and focus moves to the message box on Refine.
@@ -275,14 +279,15 @@ colour (Added, Moved, Removed, Kept), and focus moves to the message box on Refi
 | Status | Item |
 |---|---|
 | Completed and verified | Phase 1 rules, checks and server filling from the traveller's wishes; request reader fixes; the quality scorer and scenarios; change classification and the review UI; the walking-route and search caches; the Bucharest pilot through the API |
-| Completed, not fully verified | What the live model does with `plan_rules` and the review flow with real plans (needs a paid run) |
+| Completed, partly verified | The live model with `plan_rules`: one paid run, where the Bucharest Friday kept to every wish. One example; the review flow has not been run with real plans |
 | Partly done | A preview before the change is saved (the change is saved first, then reviewed and undoable); map sync (map buttons per stop, no separate proposed-route overlay) |
 | Not done | "Ask AI" and "Find similar" on discovery cards; mixed live and sample search in one panel; suggestions ranked by free time; reading accessibility needs beyond little walking and step-free; named must-visit and must-avoid places in free text; landing-page performance; more splitting of `studio.tsx` |
-| Waiting for approval | The paid evaluation run; any routing provider for larger-scale use; a real usability test with travellers |
+| Waiting for approval | More paid runs to measure rates; any routing provider for larger-scale use; a real usability test with travellers |
 
 Most important open risks, by severity:
-1. **High: the live model is unmeasured under the new rules.** The model may still add a dinner on a lunch-only day.
-   `wish_checks` and the meal check will report it, but only a paid run shows how often.
+1. **High: the live model doesn't always fix what the checks report.** In the paid run, a default Rome day ended with
+   lunch at 14:45 and no dinner; the meal check reported it and the model replied without fixing it. The Bucharest
+   Friday kept to every wish, but one example is not a rate.
 2. **Medium: collaborators see changes before review.** A major change is visible to others before the traveller
    decides, because the preview is not separate from the saved trip.
 3. **Medium: weekday wishes on undated trips.** These attach to placeholder dates until real dates are chosen.
