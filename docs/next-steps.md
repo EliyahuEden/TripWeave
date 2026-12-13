@@ -98,7 +98,7 @@ Everything described below is committed. The last full runs passed: backend 384,
        from the reported tokens and TRIPWEAVE_LLM_*_USD_PER_MILLION). Google reservations stay at list price.
      - Installable: app/manifest.ts, icons in public/icons, app/apple-icon.png, theme colour.
      - Colours: planner.css gained --tp-hover, --tp-wash, --tp-amber, --tp-green; landing.css --lp-white, --lp-shade.
-       71 one-off colours remain in planner.css.
+       (Later the same day: down to 48, see below.)
      - /plan on Chrome's Slow 4G (production build): largest paint 1.75 s, about 900 KB in all. No change needed.
      - Not done: testing on a real phone; the daily spending cap in .env.local is still lifted.
    - **Later on December 13:**
@@ -128,6 +128,11 @@ Everything described below is committed. The last full runs passed: backend 384,
        - The 19 city photos in `public/destinations` were re-saved at WebP quality 68, same size: 2.16 MB -> 1.46 MB.
        - Left on home: the globe's own 3D code and textures (about 100 KB of unused JavaScript, 200 ms blocking time).
        Test: `tests/plan-loading.spec.ts`.
+     - Colours in planner.css: 156 of 195 raw colour uses now go through `--tp-*` tokens. Exact matches use the token,
+       see-through versions use `color-mix(in srgb, var(--tp-...) N%, transparent)`, and greys within 6 steps of a token
+       snap to it. New tokens: `--tp-on-blue` (white text on fills), `--tp-line-bold`, `--tp-blue-line`. Screenshots of
+       the studio, /plan, /trips and /plan/prompt before and after differ by at most 6 of 255 per channel. Left: 48
+       one-off colours, mostly the category and status tints (pairs of fill and text colour).
 9. **Small:** empty trips can now be archived together from My trips (December 13); the first page load
    after a fresh API start can need a reload.
 
