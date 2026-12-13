@@ -1,9 +1,9 @@
 "use client";
 
 import {
-  ArrowDown, ArrowDownUp, ArrowLeftRight, ArrowRight, ArrowUp, BedDouble, CalendarDays, Car, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Footprints, GripVertical,
-  CalendarPlus, Copy, History, Lightbulb, ListChecks, ListPlus, LockKeyhole, LogOut, MapPin, MoreHorizontal, Pencil, Plus, Redo2, Route, Share2,
-  CloudRain, CloudSun, Ticket, TrainFront, Trash2, Undo2, UserRound, Utensils,
+  ArrowDownUp, ArrowRight, BedDouble, CalendarDays, CalendarPlus, Check, ChevronDown, ChevronRight, CircleHelp, Clock3,
+  Copy, History, Lightbulb, ListChecks, ListPlus, LockKeyhole, LogOut, MapPin, Pencil, Plus,
+  Redo2, Route, Share2, Ticket, Undo2, UserRound,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -24,49 +24,26 @@ import { PlanningEvidenceEditor } from "./planning-evidence";
 import { dayLong, ScheduleProposalDetails, ScheduleResult } from "./planning-review";
 import { JourneyDetails } from "./journey-details";
 import { ItineraryImport } from "./itinerary-import";
-import { PasswordField } from "./password-field";
-import { PlaceArea } from "./place-area";
 import { ItineraryVersions } from "./itinerary-versions";
 import { supportsStarter } from "./trip-alternatives";
 import { StarterWorkspace } from "./starter-workspace";
 import { PlanningWorkspace } from "./planning-workspace";
 import { ItineraryChat } from "./itinerary-chat";
 import { matchesPlaceCard, TripAssistant, type PlaceCard, type StopContext } from "./trip-assistant";
-import { StopPhoto, StopPhotoCredit } from "./stop-photo";
 import { PackingHints } from "./packing-hints";
 import { DaylightLine } from "./daylight";
 import { CopyDay, CopyTrip } from "./copy-tools";
 import { StudioNotes } from "./studio-notes";
-import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
-import { categoryIcons, dayColor } from "./planner-theme";
+import { StudioStop, type StopActions } from "./studio-stop";
+import { studioRequests } from "./studio-boot";
+import { DayWeatherLine, RainSwap } from "./studio-day-conditions";
+import { AuthForm, DailyLimitsForm } from "./studio-forms";
+import { dayColor } from "./planner-theme";
 import { ApiError, costLevel, dateLabel, dateRange, placePriceLevels, request, timezoneForDay, tripDays, drySwap, type Activity, type Daylight, type DayWeather, type ActivityDetails,
-  type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type DayRoutes, type PlanningEvidence, type RouteLeg, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
+  type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type DayRoutes, type PlanningEvidence, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
 type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "history" | null;
-const icons = categoryIcons;
 const ROUTES_DAILY_LIMIT_DETAIL = "Live travel times are paused until tomorrow (daily limit reached).";
-type Settled<T> = Promise<{ value: T } | { error: unknown }>;
-const settle = <T,>(promise: Promise<T>): Settled<T> => promise.then(value => ({ value }), (error: unknown) => ({ error }));
-
-/** Everything the studio's first view needs, sent together: each extra round costs a full round trip on phones. */
-function bootRequests(address: URL) {
-  const target = studioTarget(address);
-  const own = target && target !== "sample" && target !== "sample-lisbon";
-  return {
-    href: address.href,
-    me: settle(request<Identity>("/auth/me")),
-    places: settle(request<SamplePlace[]>("/sample/places")),
-    listing: settle(request<TripSummary[]>("/trips")),
-    settings: settle(request<{ timezone: string | null }>("/settings")),
-    ownTrip: own ? settle(request<Trip>("/trips/" + target)) : undefined,
-    sample: target === "sample-lisbon" ? settle(request<Trip>("/sample/lisbon")) : target === "sample" ? settle(request<Trip>("/sample")) : undefined,
-  };
-}
-
-// Sent as soon as this code arrives on a studio address, before React has started the page.
-let earlyRequests: ReturnType<typeof bootRequests> | null =
-  typeof window !== "undefined" && studioTarget(new URL(window.location.href)) ? bootRequests(new URL(window.location.href)) : null;
-
 export default function Studio() {
   const router = useRouter();
   const [studioView, setStudioView] = useState<StudioView>("all");
@@ -212,8 +189,7 @@ export default function Studio() {
       const address = new URL(window.location.href);
       const target = studioTarget(address);
       // The first boot reuses the requests sent while the page was starting; later boots ask again.
-      const sent = earlyRequests?.href === address.href ? earlyRequests : bootRequests(address);
-      earlyRequests = null;
+      const sent = studioRequests(address);
       const { listing, settings, ownTrip } = sent;
       const [me, places] = await Promise.all([sent.me, sent.places]);
       if ("error" in me && !(me.error instanceof ApiError && me.error.status === 401)) throw me.error;
@@ -459,12 +435,19 @@ export default function Studio() {
     selectStop(null, date);
   }
 
+  /** Lets the studio's Undo step back over a save that changed `trip` into `value`. */
+  function remember(value: Trip) {
+    if (!trip) return;
+    const before = trip.revision;
+    setHistory(previous => ({ revision: value.revision, past: [...(previous?.revision === before ? previous.past.slice(-19) : []), before], future: [] }));
+  }
+
   function updateActivity(method: string, suffix: string, data: object, message: string, after?: (value: Trip) => void) {
     if (!trip) return Promise.resolve(false);
     return run(async () => {
       const value = await request<Trip>("/trips/" + trip.id + "/activities" + suffix, method, { ...data, revision: trip.revision });
       sync(value);
-      setHistory(previous => ({ revision: value.revision, past: [...(previous?.revision === trip.revision ? previous.past.slice(-19) : []), trip.revision], future: [] }));
+      remember(value);
       setModal(null);
       setNotice(message);
       after?.(value);
@@ -513,6 +496,12 @@ export default function Studio() {
     const at = parts.indexOf(document.activeElement as HTMLElement);
     parts[(at + (event.key === "ArrowRight" ? 1 : -1) + parts.length) % parts.length]?.focus();
   }
+
+  const stopActions: StopActions = {
+    select: id => selectStop(id), clear: () => setSelected(null), edit: activity => open("activity", activity),
+    update: updateActivity, moveTo: (id, date, position) => moveTo(id, date, position), ask: askAssistant,
+    drop: (event, date, position) => drop(event, date, position), dragEnd: () => setDropDate(""),
+  };
 
   function moveTo(id: string, date: string, position: number) {
     updateActivity("POST", "/" + id + "/move", { day: date, position }, "Activity moved", () => {
@@ -673,23 +662,11 @@ export default function Studio() {
       {modal === "access" && trip && <CollaborationPanel trip={trip} busy={busy} onBusy={setBusy} refreshTrip={sync} />}
       {modal === "history" && trip && <><ItineraryVersions trip={trip} onTrip={sync} />
         <JourneyDetails trip={trip} editable={editable} onTrip={sync} onBusy={setBusy} view="history" /></>}
-      {modal === "limits" && trip && <form onSubmit={event => {
-        event.preventDefault();
-        const fields = new FormData(event.currentTarget);
-        void run(async () => {
-          sync(await request<Trip>("/trips/" + trip.id + "/planning-limits", "PUT", {
-            revision: trip.revision, daily_limit_minutes: Number(fields.get("limit")) || null,
-            preferred_daily_minutes: Number(fields.get("preferred")) || null,
-          }));
-          setModal(null);
-          setNotice("Daily limits saved");
-        }, true);
-      }}>
-        <p className="form-description">Limits apply to time spent on activities each day. The preferred duration flags a gentler pace.</p>
-        <label>Daily activity limit in minutes<input name="limit" type="number" min="1" max="1440" defaultValue={trip.daily_limit_minutes ?? ""} /></label>
-        <label>Preferred daily activity minutes<input name="preferred" type="number" min="1" max="1440" defaultValue={trip.preferred_daily_minutes ?? ""} /></label>
-        <button className="button primary form-submit" disabled={busy}>Save daily limits</button>
-      </form>}
+      {modal === "limits" && trip && <DailyLimitsForm trip={trip} busy={busy} onSave={limits => void run(async () => {
+        sync(await request<Trip>("/trips/" + trip.id + "/planning-limits", "PUT", { revision: trip.revision, ...limits }));
+        setModal(null);
+        setNotice("Daily limits saved");
+      }, true)} />}
       {modal === "activity" && <ActivityForm activity={editing} catalog={cityCatalog} presetPlace={presetPlace} busy={busy}
         onAdd={(value: NewActivity) => updateActivity("POST", "", { ...value, day }, "Activity added", saved => {
           if (!presetPlace) return;
@@ -698,21 +675,9 @@ export default function Studio() {
         })}
         onEdit={(value: ActivityDetails) => updateActivity("PUT", "/" + editing?.id, value, "Activity saved")} />}
       {verificationPending && <p role="status">Check your email to verify your account and set your password.</p>}
-      {!verificationPending && (modal === "sign-in" || modal === "sign-up") && <form onSubmit={submitAuth}>
-        {signInRequired && <p className="form-description">Sign in or create a verified account to save private trips.</p>}
-        {modal === "sign-up" && identity && !identity.email && <p className="form-description">Your guest trips will move to this account.</p>}
-        <label>Email<input name="email" type="email" autoComplete="username" required autoFocus /></label>
-        <PasswordField key={modal} isNew={modal === "sign-up"} />
-        <button className="button primary form-submit" disabled={busy}>{modal === "sign-in" ? "Sign in" : "Create account"}</button>
-        <button type="button" className="button quiet" disabled={busy} onClick={() => open(modal === "sign-in" ? "sign-up" : "sign-in")}>
-          {modal === "sign-in" ? "Create an account" : "Use an existing account"}
-        </button>
-        {modal === "sign-in" && <a className="form-text-link" href="/account" onClick={() => {
-          const current = window.location.pathname + window.location.search;
-          const target = tripReturn(current) ?? tripReturn(new URL(window.location.href).searchParams.get("next"));
-          if (target) sessionStorage.setItem("tripweave-account-return", target);
-        }}>Forgot your password?</a>}
-      </form>}
+      {!verificationPending && (modal === "sign-in" || modal === "sign-up") && <AuthForm mode={modal} busy={busy}
+        signInRequired={signInRequired} guest={Boolean(identity && !identity.email)} onSubmit={submitAuth}
+        onSwitch={() => open(modal === "sign-in" ? "sign-up" : "sign-in")} />}
     </Dialog>;
 
   const dayColors = Object.fromEntries(dates.map((date, index) => [date, dayColor(index)]));
@@ -971,26 +936,20 @@ export default function Studio() {
         {dayCost && <p className="tp-day-cost" title={`Average of the price levels of ${dayCost.count} stops, from Google Maps`}>
           Cost level: <b aria-hidden="true">{dayCost.level === 0 ? "Free" : "$".repeat(dayCost.level)}</b>
           <span className="sr-only">{placePriceLevels[dayCost.level]}</span> · {dayCost.count} stops · Google Maps</p>}
-        {sky && <p className="tp-day-weather" title={`Forecast for ${sky.city}, updated hourly`}>
-          {sky.rain_mm >= 3 ? <CloudRain size={13} aria-hidden="true" /> : <CloudSun size={13} aria-hidden="true" />}
-          <span>{sky.low_c === sky.high_c ? sky.high_c : `${sky.low_c}–${sky.high_c}`} °C · {sky.rain_mm >= 0.5 ? `${sky.rain_mm} mm rain, 8 am to 8 pm` : "Dry, 8 am to 8 pm"} ·{" "}
-            <a href="https://www.met.no/en" target="_blank" rel="noreferrer">MET Norway</a></span></p>}
+        <DayWeatherLine sky={sky} />
         <DaylightLine className="tp-daylight"
           day={daylight?.key === weatherKey ? daylight.days.find(item => item.date === day) : undefined} />
         {!preview && !timelinePreview && activities.some(stop => !stop.locked && stop.place.category !== "Stay") &&
           <CopyDay key={trip.id + day} trip={trip} day={day} trips={trips} onTrip={value => {
             sync(value);
-            setHistory(previous => ({ revision: value.revision, past: [...(previous?.revision === trip.revision ? previous.past.slice(-19) : []), trip.revision], future: [] }));
+            remember(value);
           }} />}
-        {rainy && <div className="tp-day-rain" role="note">
-          <p>Rain is likely and {rainy.outdoor} stops are outdoors.{!rainy.dry && " No dry day in this city to swap with."}</p>
-          {rainy.dry && timelineEditable && <button type="button" className="button quiet" disabled={busy} onClick={() => run(async () => {
-            const value = await request<Trip>(`/trips/${trip.id}/days/swap`, "POST", { first: day, second: rainy.dry!.date, revision: trip.revision });
-            sync(value);
-            setHistory(previous => ({ revision: value.revision, past: [...(previous?.revision === trip.revision ? previous.past.slice(-19) : []), trip.revision], future: [] }));
-            setNotice(`Swapped with ${dateLabel(rainy.dry!.date, { weekday: "long", month: "short", day: "numeric" })}`);
-          })}>Swap with {dateLabel(rainy.dry.date, { weekday: "short", month: "short", day: "numeric" })} (dry)</button>}
-        </div>}</div>
+        {rainy && <RainSwap rainy={rainy} editable={timelineEditable} busy={busy} onSwap={dry => run(async () => {
+          const value = await request<Trip>(`/trips/${trip.id}/days/swap`, "POST", { first: day, second: dry, revision: trip.revision });
+          sync(value);
+          remember(value);
+          setNotice(`Swapped with ${dateLabel(dry, { weekday: "long", month: "short", day: "numeric" })}`);
+        })} />}</div>
     </div>
     <div className="tp-day-tools">
       {timelineEditable && activities.length > 1 && <button className="tp-link-button optimize-day" type="button" disabled={busy}
@@ -1013,97 +972,11 @@ export default function Studio() {
     {activities.length > 0 && <p id="stop-keys" className="sr-only">Up and Down arrows go between stops. Left and Right reach
       the directions and photo credit links.{timelineEditable && " Alt with Up or Down moves the stop earlier or later."}</p>}
     {activities.length ? <ol className="timeline tp-timeline" onKeyDown={stopKeys}>
-      {activities.map((activity, index) => {
-        const Icon = icons[activity.place.category];
-        const active = selected === activity.id;
-        const transit = legs[index - 1]?.estimate;
-        const real = legs[index - 1]?.routed;
-        const rough = index > 0 && !transit ? walkEstimate(activities[index - 1].place, activity.place) : null;
-        const hours = facts?.hours.find(item => item.activity_id === activity.id);
-        return <li key={activity.id} data-active={active} data-stop={activity.id}
-          onDragOver={event => { if (canEdit && dragId.current) event.preventDefault(); }}
-          onDrop={event => { if (canEdit) drop(event, day, activity.position); }}>
-          {index > 0 && (real ? <RoutedLeg leg={real} source={routed?.source ?? "Google Maps"} /> :
-            <div className="studio-transit tp-leg"><Footprints size={14} aria-hidden="true" />
-            <span>{transit ? <>{transit.minutes} min · {transit.status === "stale" ? "Stale estimate" : "Estimated from previous stop"}<small>{transit.source}</small></> :
-              rough ? <>About {rough.minutes} min walk · {distanceLabel(rough.meters)}<small title="Straight-line distance with a detour allowance">estimate</small></> : "Travel time unknown"}</span>
-          </div>)}
-          <div className="activity-row tp-stop">
-            <span className="activity-number tp-stop-index" aria-hidden="true">{activity.position + 1}</span>
-            <div className="tp-stop-card">
-              <button type="button" className="activity-select" aria-expanded={active} aria-describedby="stop-keys"
-                onClick={() => selectStop(active ? null : activity.id)}>
-                <StopPhoto activity={activity} icon={<Icon size={22} />} />
-                <span className="activity-label"><strong>{activity.place.name}</strong>
-                  <PlaceArea activity={activity} className="tp-stop-area" />
-                  <small className="activity-time"><span className="tp-stop-clock">{activity.start_time?.slice(0, 5) || "Any time"}</span>
-                    {activity.locked && <LockKeyhole size={12} aria-label="Locked start" />}<span aria-hidden="true">·</span>{activity.place.category}</small>
-                  <small>Suggested visit: {durationLabel(activity.duration_minutes)}</small>
-                  {hours?.status === "estimated" && <small className="tp-stop-hours">{hours.opens_at === null ? "Closed (estimate)" :
-                    `Open ${hours.opens_at.slice(0, 5)}–${hours.closes_at?.slice(0, 5)} (estimate)`}</small>}
-                  {hours?.status !== "estimated" && activity.place.typical_hours &&
-                    <small className="tp-stop-hours">Typical hours: {activity.place.typical_hours} · Google Maps</small>}
-                  {activity.place.price_level !== undefined && activity.place.price_level !== null &&
-                    <small>Price level: {placePriceLevels[activity.place.price_level]} · Google Maps</small>}
-                </span>
-                <MoreHorizontal size={18} className="row-chevron" aria-hidden="true" />
-              </button>
-              <StopPhotoCredit activity={activity} onPhoto />
-              {timelineEditable && <span className="drag-handle" draggable={canEdit} aria-hidden="true"
-                onDragStart={event => {
-                  dragId.current = activity.id;
-                  event.dataTransfer.setData("text/plain", activity.id);
-                  event.dataTransfer.effectAllowed = "move";
-                }} onDragEnd={() => { dragId.current = null; setDropDate(""); }}>
-                <GripVertical size={16} />
-              </span>}
-            </div>
-          </div>
-          {active && <div className="activity-detail">
-            {activity.notes && <p>{activity.notes}</p>}
-            {!preview && !timelinePreview && activity.start_time && !trip.activity_starts[activity.id] &&
-              <p>Check local start time before traveling.</p>}
-            <small>{activity.place.source === "sample" ? "Sample place" : activity.place.provider_place_id ? "Place from Google Maps" : "Manual entry"}{activity.place.hours_status === "estimated" ? " · Estimated hours" :
-              activity.place.hours_status === "stale" ? " · Hours estimate is stale" : activity.place.typical_hours ? "" : " · Opening hours unknown"}</small>
-            {hours?.status === "estimated" && <small>{hours.opens_at === null ? "Estimated closed" :
-              `Estimated opening ${hours.opens_at.slice(0, 5)}–${hours.closes_at?.slice(0, 5)}`} · {hours.source}</small>}
-            {activity.place.provider_place_id && <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activity.place.name)}&query_place_id=${encodeURIComponent(activity.place.provider_place_id)}`}
-              target="_blank" rel="noreferrer">Check hours and admission on Google Maps</a>}
-            {timelineEditable && aiReady && <div className="activity-actions tp-stop-ai" role="group" aria-label="AI suggestions for this stop">
-              {activity.place.latitude !== null && activity.place.longitude !== null &&
-                <button type="button" className="button quiet" disabled={busy} onClick={() => askAssistant(
-                  `Find food nearby for ${activity.place.name} on day ${dayIndex + 1}.`, { intent: "nearby_food", activity_id: activity.id },
-                )}><Utensils size={14} aria-hidden="true" /> Find food nearby</button>}
-              {!activity.locked &&
-                <button type="button" className="button quiet" disabled={busy} onClick={() => askAssistant(
-                  `Find alternatives to ${activity.place.name} on day ${dayIndex + 1}.`, { intent: "alternatives", activity_id: activity.id },
-                )}><ArrowLeftRight size={14} aria-hidden="true" /> Find alternatives</button>}
-            </div>}
-            {timelineEditable && <div className="activity-actions">
-              <button type="button" className="button quiet" onClick={() => open("activity", activity)} disabled={busy}><Pencil size={14} /> Edit</button>
-              <button type="button" className="icon-button" aria-label="Duplicate activity" disabled={busy} onClick={() => {
-                const { name, category, latitude, longitude } = activity.place;
-                updateActivity("POST", "", { day, duration_minutes: activity.duration_minutes, notes: activity.notes,
-                  place: { name, category, latitude, longitude } }, "Activity duplicated", saved => {
-                  const duplicate = saved.activities.filter(item => item.day === day).at(-1);
-                  if (duplicate) selectStop(duplicate.id);
-                });
-              }}><Copy size={15} aria-hidden="true" /></button>
-              <button type="button" className="icon-button" aria-label="Move activity up" disabled={busy || activity.position === 0}
-                onClick={() => moveTo(activity.id, day, activity.position - 1)}><ArrowUp size={16} /></button>
-              <button type="button" className="icon-button" aria-label="Move activity down" disabled={busy || activity.position === activities.length - 1}
-                onClick={() => moveTo(activity.id, day, activity.position + 1)}><ArrowDown size={16} /></button>
-              <select aria-label="Move activity to another day" value="" disabled={busy || activity.locked || dates.length < 2}
-                onChange={event => moveTo(activity.id, event.target.value, trip.activities.filter(item => item.day === event.target.value).length)}>
-                <option value="" disabled>Move to day…</option>
-                {dates.map((date, index) => date === day ? null : <option key={date} value={date}>Day {index + 1}</option>)}
-              </select>
-              <button type="button" className="icon-button danger" aria-label="Remove activity" disabled={busy || activity.locked}
-                onClick={() => updateActivity("DELETE", "/" + activity.id, {}, "Activity removed", () => setSelected(null))}><Trash2 size={16} /></button>
-            </div>}
-          </div>}
-        </li>;
-      })}
+      {activities.map((activity, index) => <StudioStop key={activity.id} activity={activity} index={index}
+        activities={activities} leg={legs[index - 1]} routedSource={routed?.source ?? "Google Maps"}
+        hours={facts?.hours.find(item => item.activity_id === activity.id)} active={selected === activity.id} day={day}
+        dayIndex={dayIndex} dates={dates} trip={trip} canEdit={canEdit} timelineEditable={timelineEditable} busy={busy}
+        aiReady={aiReady} preview={preview} timelinePreview={Boolean(timelinePreview)} dragId={dragId} actions={stopActions} />)}
     </ol> : <div className="empty-day"><CalendarDays size={24} /><strong>No activities planned</strong><span>{editable ? "Add a place to get this day started." : "This day is open."}</span></div>}
     {timelineEditable && <div className="tp-add-actions" role="group" aria-label={`Add to ${dateLabel(day, { weekday: "long" })}`}>
       <button type="button" onClick={() => { setShowOverview(false); setPanelTab("ideas"); }} disabled={busy}><Plus size={15} aria-hidden="true" /> Places</button>
@@ -1191,22 +1064,4 @@ export default function Studio() {
     </div>
     {dialog}
   </>;
-}
-
-const legModes = {
-  walk: { Icon: Footprints, label: "walk" },
-  transit: { Icon: TrainFront, label: "by transit" },
-  drive: { Icon: Car, label: "drive" },
-} as const;
-
-/** One leg between stops with a routed travel time, its lines, and a link to step-by-step directions. */
-function RoutedLeg({ leg, source }: { leg: RouteLeg; source: string }) {
-  const { Icon, label } = legModes[leg.mode];
-  return <div className="studio-transit tp-leg" data-mode={leg.mode}><Icon size={14} aria-hidden="true" />
-    <span><span className="tp-leg-main"><strong>{durationLabel(leg.minutes)}</strong> {label} · {distanceLabel(leg.meters)}</span>
-      {leg.lines.length > 0 && <span className="tp-leg-lines">{leg.lines.join(", ")}</span>}
-      <small title={leg.typical ? "Timetables for this date are not published yet, so this uses the same weekday and time in a week with timetables." : undefined}>
-        {source}{leg.typical ? " · typical timetable" : ""}</small></span>
-    <a className="tp-leg-directions" href={leg.directions_url} target="_blank" rel="noreferrer" tabIndex={-1} data-card-link>Directions</a>
-  </div>;
 }

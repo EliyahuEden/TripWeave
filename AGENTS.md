@@ -17,7 +17,8 @@ plans and edits itineraries from real place, route and weather data. **The curre
   - `trip_prompt.py`: reads a free-text trip request (dates, group size, pace, interests).
   - `provider_budget.py`: daily spending cap for paid APIs. `provider_http.py`: outbound HTTP helpers.
 - `apps/web/app/`:
-  - `studio.tsx`: the three-panel trip studio. `studio-map.tsx`, `street-map.tsx`, `coordinate-map.tsx`: the map (MapLibre with OpenStreetMap tiles).
+  - `studio.tsx`: the three-panel trip studio and its state. Its parts: `studio-stop.tsx` (a stop card and its travel leg),
+    `studio-day-conditions.tsx` (weather and rain swap), `studio-forms.tsx`, `studio-boot.ts` (the first view's requests). `studio-map.tsx`, `street-map.tsx`, `coordinate-map.tsx`: the map (MapLibre with OpenStreetMap tiles).
   - `trip-assistant.tsx`: the AI chat panel. `plan/prompt/prompt-planner.tsx`: the "plan from a prompt" page.
   - `planner.css`: studio styles (`--tp-*` tokens). `types.ts`: shared types and the `request()` helper.
 
