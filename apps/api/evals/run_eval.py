@@ -45,7 +45,10 @@ def main() -> int:
     args = parser.parse_args()
     if args.real and not args.yes_spend:
         parser.error("--real makes paid OpenAI and Google calls; add --yes-spend to confirm")
-    if not args.real:
+    if args.real:
+        from tripweave import local_env
+        local_env.load_from_setting()  # the keys, when TRIPWEAVE_ENV_FILE points at a key file; set values win
+    else:
         for key, value in FREE_ENV.items():
             os.environ[key] = value
         os.environ.pop("OPENAI_API_KEY", None)

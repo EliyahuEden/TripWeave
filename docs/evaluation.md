@@ -78,11 +78,42 @@ more than once" refusal. The two-hotels case had searched with a kind the API do
 
 ## The real run
 
-The real run is not done yet. It needs the owner's OK because it spends money. It plans the five days in
-`plan_eval.REAL_CASES` (Lisbon, Rome, Tokyo, Kyoto, and a relaxed Lisbon day). If `TRIPWEAVE_PROMPT_MODEL=1`, it also
-reads the 25 requests with the model. It reports the same grounded, conflict, call and budget numbers, plus how many
-days have both lunch and dinner. Every call is charged against the server's own daily cap
-(`TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS`), so a run can never spend more than that cap.
+The paid run on 2026-12-13 used OpenAI `gpt-6-luna` (reasoning effort `none`) and Google Places. It planned the five
+days in `plan_eval.REAL_CASES`, with the daily cap set to $3.00 for the run. The requests were read locally, without
+the model, because `TRIPWEAVE_PROMPT_MODEL` was off.
+
+| Day planned | Stops saved | All from a search | Schedule conflicts | Lunch and dinner | Budget held | Time |
+|---|---:|:-:|---:|:-:|---:|---:|
+| Lisbon, day 1 | 7 | yes | 0 | yes | $0.74 | 42 s |
+| Rome, day 2 | 9 | yes | 0 | not measured | $0.66 | 36 s |
+| Tokyo, day 1 | 8 | yes | 0 | yes | $0.77 | 35 s |
+| Kyoto, day 3 | 7 | yes | 0 | not measured | $0.51 | 33 s |
+| Lisbon, relaxed day 2 | 5 | yes | 0 | not measured | $0.32 | 16 s |
+| **Total** | **36** | **5 of 5** | **0** | **2 of 2** | **$3.00** | |
+
+What the real numbers say:
+
+- **Every stop the real model saved was a Google place it had searched for, and no day had a schedule conflict.** The
+  save checks refused none of its saves. That is the same result the scripted run shows when there is nothing to catch.
+- **A planned day costs about $0.50–0.77 of budget** and takes about 35 seconds. This "budget held" is what the server
+  reserved minus what it gave back. Searches are charged at the configured cap ($0.04 each), so the real bill is at or
+  below these figures. Bringing this down is the next cost task: fewer searches per day, and cached searches across
+  days.
+- **The run reached its $3.00 cap** ($2.997 held). The relaxed Lisbon day was last; it finished with 5 stops in
+  16 seconds and probably stopped when the cap ran out. That is the cap working as designed: the turn stops and keeps
+  what it saved.
+- **Meals were measured for only 2 of the 5 days.** The first version of the harness checked the trip's first day for
+  lunch and dinner, even when the case planned day 2 or 3. It now checks the planned day and keeps the saved stops in
+  the results file, so the next paid run will measure all five. On the two day-1 cases, both meals were planned.
+
+Every call is charged against the server's daily cap (`TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS`), so a run cannot spend more
+than the cap allows. To run it again:
+
+```sh
+# from apps/api; a $5 cap covers the five days with room to spare
+TRIPWEAVE_ENV_FILE=.env.local TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS=5000000 PYTHONPATH=. \
+  ../../.venv/Scripts/python evals/run_eval.py --real --yes-spend
+```
 
 ## Test suites
 

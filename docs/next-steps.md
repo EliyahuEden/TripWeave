@@ -17,10 +17,12 @@ new computer, and again December 11 (the UI review, one-day AI planning and the 
 - **Evaluation harness** in `apps/api/evals` (see [evaluation.md](evaluation.md)): the free run catches 18 of 18
   scripted model mistakes, and every saved stop is grounded. It also found that the request reader without AI gets
   only 3 of 25 requests fully right: destinations 6 of 25. `tests/test_evals.py` keeps both from getting worse.
-  The paid run (`--real --yes-spend`) needs the owner's OK.
+  The paid run was done on 2026-12-13: 5 real days, 36 stops, all grounded, no conflicts, about $0.60 of budget a
+  day. The $3 cap ran out on the last day. Meals were measured on 2 days only (a bug in the harness, now fixed).
 - New README with the pitch, the architecture diagram, the AI design and badges. There is no live link yet.
 - Next: improve the request reader without AI (destinations and interests) and raise the floor in `test_evals.py`.
-  Then run the paid eval once it is approved, and deploy so the README can link a live demo.
+  Then cut the cost of a planned day (fewer searches, cached searches across days), and deploy so the README can link
+  a live demo.
 
 **December 13, second round (committed as a4ce016):** six more additions. Full runs passed: backend 409, main browser 172
 (4 skipped), AI browser 36, `tsc` and the build clean.

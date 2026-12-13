@@ -11,7 +11,8 @@ from tripweave.database import make_engine  # noqa: E402
 
 
 def test_every_scripted_planning_mistake_is_caught_and_saved_days_hold_up(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "")  # build_app sets it; this puts it back afterwards
+    # Importing tripweave.main builds the default app from DATABASE_URL, and build_app changes it; monkeypatch puts it back.
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'eval.sqlite3').as_posix()}")
     for key, value in run_eval.FREE_ENV.items():
         monkeypatch.setenv(key, value)
     app = run_eval.build_app(tmp_path / "eval.sqlite3")

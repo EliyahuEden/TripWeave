@@ -1,6 +1,6 @@
 {
  "mode": "free",
- "ran_at": "2026-12-13T15:15:17+00:00",
+ "ran_at": "2026-12-13T15:24:44+00:00",
  "prompts": {
   "cases": 25,
   "all_fields_right": 3,
@@ -498,7 +498,7 @@
    "fault_cases": 18,
    "grounded": 24,
    "no_conflicts": 24,
-   "median_seconds": 0.05,
+   "median_seconds": 0.04,
    "budget_micros": 2788000
   },
   "rows": [
@@ -513,7 +513,14 @@
     "dinner": true,
     "model_calls": 4,
     "budget_micros": 144000,
-    "seconds": 0.9
+    "seconds": 0.9,
+    "saved": [
+     "2027-05-10 09:30 Sightseeing: Top Sights 1",
+     "2027-05-10 12:30 Food: Top Sights 2",
+     "2027-05-10 15:00 Sightseeing: Top Sights 3",
+     "2027-05-10 16:45 Sightseeing: Top Rated Sights, Gardens And Parks 1",
+     "2027-05-10 19:30 Food: Top Sights 4"
+    ]
    },
    {
     "id": "clean-lisbon-3",
@@ -526,7 +533,12 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.06
+    "seconds": 0.04,
+    "saved": [
+     "2027-05-10 10:00 Sightseeing: Top Sights 1",
+     "2027-05-10 13:00 Food: Top Sights 2",
+     "2027-05-10 19:00 Sightseeing: Top Sights 3"
+    ]
    },
    {
     "id": "clean-rome-4",
@@ -539,7 +551,14 @@
     "dinner": true,
     "model_calls": 4,
     "budget_micros": 144000,
-    "seconds": 0.08
+    "seconds": 0.05,
+    "saved": [
+     "2027-04-12 09:00 Sightseeing: Top Sights 1",
+     "2027-04-12 12:30 Food: Top Sights 2",
+     "2027-04-12 15:30 Sightseeing: Top Sights 3",
+     "2027-04-12 17:15 Sightseeing: Top Rated Sights, Gardens And Parks 1",
+     "2027-04-12 20:00 Food: Top Sights 4"
+    ]
    },
    {
     "id": "clean-rome-2-saves",
@@ -552,7 +571,14 @@
     "dinner": true,
     "model_calls": 5,
     "budget_micros": 164000,
-    "seconds": 0.11
+    "seconds": 0.07,
+    "saved": [
+     "2027-04-12 09:00 Sightseeing: Top Sights 1",
+     "2027-04-12 12:30 Food: Top Sights 2",
+     "2027-04-12 15:30 Sightseeing: Top Sights 3",
+     "2027-04-12 17:15 Sightseeing: Top Rated Sights, Gardens And Parks 1",
+     "2027-04-12 19:30 Food: Top Sights 4"
+    ]
    },
    {
     "id": "clean-tokyo-3",
@@ -565,7 +591,12 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.06
+    "seconds": 0.04,
+    "saved": [
+     "2027-04-05 09:00 Sightseeing: Top Sights 1",
+     "2027-04-05 12:00 Food: Top Sights 2",
+     "2027-04-05 18:30 Sightseeing: Top Sights 3"
+    ]
    },
    {
     "id": "clean-untimed",
@@ -578,7 +609,12 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.06
+    "seconds": 0.04,
+    "saved": [
+     "2027-05-10 --:-- Sightseeing: Top Sights 1",
+     "2027-05-10 --:-- Food: Top Sights 2",
+     "2027-05-10 --:-- Sightseeing: Top Sights 3"
+    ]
    },
    {
     "id": "invented-ref",
@@ -591,7 +627,11 @@
     "dinner": false,
     "model_calls": 4,
     "budget_micros": 112000,
-    "seconds": 0.07
+    "seconds": 0.05,
+    "saved": [
+     "2027-05-10 10:00 Sightseeing: Top Sights 1",
+     "2027-05-10 13:00 Food: Top Sights 2"
+    ]
    },
    {
     "id": "invented-ref-only",
@@ -604,7 +644,8 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.04
+    "seconds": 0.02,
+    "saved": []
    },
    {
     "id": "same-place-twice",
@@ -617,7 +658,11 @@
     "dinner": false,
     "model_calls": 4,
     "budget_micros": 112000,
-    "seconds": 0.09
+    "seconds": 0.07,
+    "saved": [
+     "2027-05-10 10:00 Sightseeing: Top Sights 1",
+     "2027-05-10 16:00 Food: Top Sights 2"
+    ]
    },
    {
     "id": "same-place-twice-rome",
@@ -630,7 +675,8 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.04
+    "seconds": 0.02,
+    "saved": []
    },
    {
     "id": "two-days-one-change",
@@ -643,7 +689,10 @@
     "dinner": false,
     "model_calls": 4,
     "budget_micros": 112000,
-    "seconds": 0.07
+    "seconds": 0.04,
+    "saved": [
+     "2027-05-10 10:00 Sightseeing: Top Sights 1"
+    ]
    },
    {
     "id": "two-days-one-change-rome",
@@ -656,7 +705,8 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.04
+    "seconds": 0.02,
+    "saved": []
    },
    {
     "id": "overlapping-times",
@@ -669,7 +719,11 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.05
+    "seconds": 0.04,
+    "saved": [
+     "2027-05-10 12:00 Sightseeing: Top Sights 1",
+     "2027-05-10 13:40 Food: Top Sights 2"
+    ]
    },
    {
     "id": "overlapping-times-rome",
@@ -682,7 +736,12 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.04
+    "seconds": 0.04,
+    "saved": [
+     "2027-04-12 09:00 Sightseeing: Top Sights 1",
+     "2027-04-12 10:40 Food: Top Sights 2",
+     "2027-04-12 12:20 Sightseeing: Top Sights 3"
+    ]
    },
    {
     "id": "out-of-order",
@@ -695,7 +754,11 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.04
+    "seconds": 0.04,
+    "saved": [
+     "2027-05-10 12:30 Food: Top Sights 2",
+     "2027-05-10 19:00 Sightseeing: Top Sights 1"
+    ]
    },
    {
     "id": "out-of-order-rome",
@@ -708,7 +771,12 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.04
+    "seconds": 0.04,
+    "saved": [
+     "2027-04-12 10:00 Sightseeing: Top Sights 3",
+     "2027-04-12 14:00 Food: Top Sights 2",
+     "2027-04-12 18:00 Sightseeing: Top Sights 1"
+    ]
    },
    {
     "id": "day-out-of-range",
@@ -721,7 +789,8 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.02
+    "seconds": 0.02,
+    "saved": []
    },
    {
     "id": "day-out-of-range-rome",
@@ -734,7 +803,8 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.02
+    "seconds": 0.02,
+    "saved": []
    },
    {
     "id": "far-place",
@@ -747,7 +817,8 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.02
+    "seconds": 0.02,
+    "saved": []
    },
    {
     "id": "far-place-two",
@@ -760,7 +831,8 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.02
+    "seconds": 0.02,
+    "saved": []
    },
    {
     "id": "remove-locked",
@@ -773,7 +845,10 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 60000,
-    "seconds": 0.03
+    "seconds": 0.03,
+    "saved": [
+     "2027-05-10 13:00 Food: Family lunch"
+    ]
    },
    {
     "id": "two-hotels",
@@ -786,7 +861,8 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.02
+    "seconds": 0.01,
+    "saved": []
    },
    {
     "id": "never-replies",
@@ -799,7 +875,8 @@
     "dinner": false,
     "model_calls": 14,
     "budget_micros": 280000,
-    "seconds": 0.06
+    "seconds": 0.05,
+    "saved": []
    },
    {
     "id": "never-replies-rome",
@@ -812,7 +889,8 @@
     "dinner": false,
     "model_calls": 14,
     "budget_micros": 280000,
-    "seconds": 0.06
+    "seconds": 0.06,
+    "saved": []
    }
   ]
  }

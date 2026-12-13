@@ -257,8 +257,10 @@ def run_case(client: TestClient, engine, case: Case, model, places) -> dict:
     text = json.dumps(outputs) + json.dumps(message or {})
     found = [stop for stop in final["activities"] if stop["place"].get("provider_place_id")]
     feasibility = client.get(f"/api/v1/trips/{trip['id']}/feasibility").json()
-    first_day = final["start_date"]
-    lunch, dinner = _meals(final["activities"], first_day)
+    # The day the request planned: the one with the most stops (a case may plan day 2 or 3).
+    days = [stop["day"] for stop in final["activities"]]
+    planned = max(set(days), key=days.count) if days else final["start_date"]
+    lunch, dinner = _meals(final["activities"], planned)
     return {
         "id": case.id,
         "caught": _caught(case, text, final),
@@ -270,6 +272,8 @@ def run_case(client: TestClient, engine, case: Case, model, places) -> dict:
         "model_calls": len(getattr(model, "seen", [])) or None,
         "budget_micros": _budget(engine) - spent_before,
         "seconds": round(seconds, 2),
+        "saved": [f'{stop["day"]} {(stop.get("start_time") or "--:--")[:5]} {stop["place"]["category"]}: {stop["place"]["name"]}'
+                  for stop in sorted(final["activities"], key=lambda stop: (stop["day"], stop["position"]))],
     }
 
 

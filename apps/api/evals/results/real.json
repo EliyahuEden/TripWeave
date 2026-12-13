@@ -1,0 +1,573 @@
+{
+ "mode": "real",
+ "ran_at": "2026-12-13T15:22:30+00:00",
+ "prompts": {
+  "cases": 25,
+  "all_fields_right": 3,
+  "fields": {
+   "destinations": {
+    "right": 6,
+    "of": 25
+   },
+   "start_date": {
+    "right": 13,
+    "of": 13
+   },
+   "end_date": {
+    "right": 13,
+    "of": 13
+   },
+   "duration_days": {
+    "right": 9,
+    "of": 12
+   },
+   "travelers": {
+    "right": 10,
+    "of": 14
+   },
+   "pace": {
+    "right": 7,
+    "of": 8
+   },
+   "interests": {
+    "right": 14,
+    "of": 25
+   }
+  },
+  "rows": [
+   {
+    "id": "p01",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p02",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p03",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "tokyo"
+      ],
+      "got": [
+       "october"
+      ]
+     },
+     {
+      "field": "duration_days",
+      "want": 7,
+      "got": null
+     }
+    ]
+   },
+   {
+    "id": "p04",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "paris"
+      ],
+      "got": []
+     },
+     {
+      "field": "travelers",
+      "want": 1,
+      "got": null
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": [
+       "Culture"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p05",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "barcelona",
+       "madrid"
+      ],
+      "got": [
+       "barcelona"
+      ]
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Nature",
+       "Sightseeing"
+      ],
+      "got": [
+       "Sightseeing"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p06",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "chengdu"
+      ],
+      "got": [
+       "april 2027, pandas",
+       "sichuan food, slow pace"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p07",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "new york"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p08",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "kyoto",
+       "osaka"
+      ],
+      "got": [
+       "gardens",
+       "kyoto",
+       "osaka, temples"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p09",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "vienna"
+      ],
+      "got": []
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": [
+       "Culture"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p10",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Nature"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p11",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "duration_days",
+      "want": 5,
+      "got": null
+     }
+    ]
+   },
+   {
+    "id": "p12",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "istanbul"
+      ],
+      "got": []
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": [
+       "Food"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p13",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "budapest",
+       "prague"
+      ],
+      "got": [
+       "prague"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p14",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "amsterdam"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p15",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "rome"
+      ],
+      "got": []
+     },
+     {
+      "field": "pace",
+      "want": "active",
+      "got": null
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": [
+       "Culture"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p16",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "busan",
+       "seoul"
+      ],
+      "got": [
+       "seoul"
+      ]
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Food",
+       "Nature",
+       "Shopping"
+      ],
+      "got": [
+       "Food",
+       "Shopping"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p17",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "edinburgh"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p18",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "mexico"
+      ],
+      "got": []
+     },
+     {
+      "field": "travelers",
+      "want": 3,
+      "got": null
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": [
+       "Food"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p19",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p20",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "bangkok"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p21",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "singapore"
+      ],
+      "got": [
+       "july 2027"
+      ]
+     },
+     {
+      "field": "travelers",
+      "want": 4,
+      "got": 2
+     }
+    ]
+   },
+   {
+    "id": "p22",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "berlin"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p23",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "duration_days",
+      "want": 7,
+      "got": null
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Nature"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "p24",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "dubrovnik",
+       "split"
+      ],
+      "got": [
+       "dubrovnik"
+      ]
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Nature",
+       "Sightseeing"
+      ],
+      "got": [
+       "Sightseeing"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "p25",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "marrakech"
+      ],
+      "got": [
+       "me"
+      ]
+     },
+     {
+      "field": "travelers",
+      "want": 2,
+      "got": null
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Food",
+       "Nature",
+       "Shopping"
+      ],
+      "got": [
+       "Food",
+       "Nature"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "plans": {
+  "summary": {
+   "with_lunch_and_dinner": 2,
+   "cases": 5,
+   "faults_caught": 0,
+   "fault_cases": 0,
+   "grounded": 5,
+   "no_conflicts": 5,
+   "median_seconds": 34.54,
+   "budget_micros": 2996736
+  },
+  "rows": [
+   {
+    "id": "real-lisbon",
+    "caught": null,
+    "stops": 7,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "model_calls": null,
+    "budget_micros": 740518,
+    "seconds": 42.16
+   },
+   {
+    "id": "real-rome",
+    "caught": null,
+    "stops": 9,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": null,
+    "budget_micros": 656342,
+    "seconds": 36.19
+   },
+   {
+    "id": "real-tokyo",
+    "caught": null,
+    "stops": 8,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "model_calls": null,
+    "budget_micros": 767721,
+    "seconds": 34.54
+   },
+   {
+    "id": "real-kyoto",
+    "caught": null,
+    "stops": 7,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": null,
+    "budget_micros": 514728,
+    "seconds": 33.28
+   },
+   {
+    "id": "real-lisbon-relaxed",
+    "caught": null,
+    "stops": 5,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "model_calls": null,
+    "budget_micros": 317427,
+    "seconds": 16.35
+   }
+  ]
+ }
+}
