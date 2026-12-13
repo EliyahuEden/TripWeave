@@ -263,7 +263,7 @@ Not covered by this pilot:
 
 | Check | Result |
 |---|---|
-| API tests (pytest, SQLite) | **478 passed** (448 before V4) |
+| API tests (pytest, SQLite) | **480 passed** (448 before V4) |
 | Free evaluation | requests 25/25, 15/15, 12/15; quality scenarios 6/6 per split; scorer 18/18 clean plans, 97/97 flaws caught; scripted faults 18/18 caught, 24/24 grounded, 24/24 without conflicts |
 | TypeScript (`tsc --noEmit`) | passed |
 | Production build | passed |
@@ -286,7 +286,9 @@ colour (Added, Moved, Removed, Kept), and focus moves to the message box on Refi
 
 Most important open risks, by severity:
 1. **High: the live model doesn't always fix what the checks report.** In the paid run, a default Rome day ended with
-   lunch at 14:45 and no dinner; the meal check reported it and the model replied without fixing it. The Bucharest
+   lunch at 14:45 and no dinner; the meal check reported it and the model replied without fixing it. The server now
+   repairs this after the turn (`_fix_meals`): a meal near its window is moved in, and a missing one is added nearby.
+   It only adds meals the day's rules plan. This is tested with scripted turns, not yet in a paid run. The Bucharest
    Friday kept to every wish, but one example is not a rate.
 2. **Medium: collaborators see changes before review.** A major change is visible to others before the traveller
    decides, because the preview is not separate from the saved trip.

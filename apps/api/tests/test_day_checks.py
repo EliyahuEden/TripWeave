@@ -1031,3 +1031,48 @@ def test_reworking_a_planned_day_is_marked_for_review_but_planning_one_is_not(ap
         second = ask(client, trip["id"], "Remove the first two stops of day 1")[-1]["message"]["content"]
         assert second["review"]["size"] == "major" and second["review"]["reasons"] == ["2 stops removed"]
         assert len(second["review"]["days"][0]["removed"]) == 2
+
+
+def test_a_late_lunch_is_moved_into_lunchtime_and_a_missing_dinner_is_added(app, monkeypatch):
+    class Rome(FakeProvider):
+        def search(self, query, kind, center, radius, limit, timeout):
+            if kind == "restaurant":
+                return [place_search.parse_place(raw(f"r{n}", f"Trattoria {n}", EAST, 4.6, 3_000, kind="restaurant", offset=n), "restaurant")
+                        for n in range(3)]
+            return [place_search.parse_place(raw(f"s{n}", f"Ruin {n}", EAST, 4.6, 9_000, offset=n), None) for n in range(4)]
+
+    rounds = [[call("search_places", {"query": "ruins", "kind": None, "destination": None}),
+               call("search_places", {"query": "trattoria", "kind": "restaurant", "destination": None}, "c-food")]]
+    # Like the paid Rome day: lunch at 14:45, just past lunchtime, and nothing for dinner.
+    plan = [add("P1", start="09:00"), add("P2", start="11:00"), add("P5", start="14:45"), add("P3", start="16:15"),
+            add("P4", start="20:00")]
+    model = FakeModel(*rounds, [call("update_itinerary", {"operations": plan})], [reply()], [reply()])
+    use(monkeypatch, model, Rome())
+    with app_client(app) as client:
+        trip = start_trip(client)
+        events = ask(client, trip["id"], "Plan day 1")
+        changes = events[-1]["message"]["content"]["changes"]
+        saved = {row["place"]["name"]: row["start_time"][:5] for row in client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]}
+        lunch = next(name for name in saved if name.startswith("Trattoria") and "11:00" <= saved[name] <= "14:30")
+        dinners = [name for name in saved if name.startswith("Trattoria") and "17:00" <= saved[name] <= "21:30"]
+        assert lunch and len(dinners) == 1, saved
+        assert any("so day 1 has lunch" in line for line in changes) and any(line.endswith("for dinner") for line in changes), changes
+
+
+def test_a_lunch_only_day_gets_no_dinner_from_the_server(app, monkeypatch):
+    class Rome(FakeProvider):
+        def search(self, query, kind, center, radius, limit, timeout):
+            if kind == "restaurant":
+                return [place_search.parse_place(raw(f"r{n}", f"Trattoria {n}", EAST, 4.6, 3_000, kind="restaurant", offset=n), "restaurant")
+                        for n in range(3)]
+            return [place_search.parse_place(raw(f"s{n}", f"Ruin {n}", EAST, 4.6, 9_000, offset=n), None) for n in range(4)]
+
+    rounds = [[call("search_places", {"query": "ruins", "kind": None, "destination": None}),
+               call("search_places", {"query": "trattoria", "kind": "restaurant", "destination": None}, "c-food")]]
+    plan = [add("P1", start="09:00"), add("P2", start="10:45"), add("P5", start="12:30"), add("P3", start="14:00")]
+    use(monkeypatch, FakeModel(*rounds, [call("update_itinerary", {"operations": plan})], [reply()], [reply()]), Rome())
+    with app_client(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Plan day 1 and leave the evening free")
+        saved = client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]
+        assert not [row for row in saved if row["start_time"][:5] >= "17:00"], saved

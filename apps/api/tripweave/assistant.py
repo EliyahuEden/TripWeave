@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 # The assistant's parts live in assistant_*.py. Some names are imported here only so that callers and tests can keep
 # using them as assistant.X.
 from . import change_review, day_routes, itinerary_edits, place_search, provider_budget, trips
-from .assistant_fill import NO_FILL, PACE_WORDING, _add_hotel, _fill_holes, _usable_for_hole
+from .assistant_fill import NO_FILL, PACE_WORDING, _add_hotel, _fill_holes, _fix_meals, _usable_for_hole
 from .assistant_model import CALL_COST, ChatModel, MAX_REPLY_BYTES, OpenAIChat, Usage, configured
 from .assistant_prompt import DAY_PERIODS, INSTRUCTIONS, TOOLS
 from .assistant_update import _update_itinerary
@@ -375,7 +375,7 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
             return
     with saving:
         try:
-            filled = _fill_holes(turn) + _add_hotel(turn)
+            filled = _fix_meals(turn) + _fill_holes(turn) + _add_hotel(turn)
         except ProviderUnavailable:
             filled = []
         _clean_notes(turn)

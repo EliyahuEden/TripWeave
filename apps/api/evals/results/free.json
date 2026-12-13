@@ -1,6 +1,6 @@
 {
  "mode": "free",
- "ran_at": "2026-12-13T18:44:16+00:00",
+ "ran_at": "2026-12-13T19:20:38+00:00",
  "prompts": {
   "cases": 25,
   "all_fields_right": 25,
@@ -451,7 +451,7 @@
    "fault_cases": 18,
    "grounded": 24,
    "no_conflicts": 24,
-   "median_seconds": 0.06,
+   "median_seconds": 0.05,
    "place_searches": 24,
    "budget_micros": 2788000
   },
@@ -468,7 +468,7 @@
     "model_calls": 4,
     "place_searches": 2,
     "budget_micros": 144000,
-    "seconds": 0.88,
+    "seconds": 0.91,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -496,7 +496,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.05,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -522,7 +522,7 @@
     "model_calls": 4,
     "place_searches": 2,
     "budget_micros": 144000,
-    "seconds": 0.08,
+    "seconds": 0.07,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -550,7 +550,7 @@
     "model_calls": 5,
     "place_searches": 2,
     "budget_micros": 164000,
-    "seconds": 0.11,
+    "seconds": 0.09,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -578,7 +578,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.05,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -604,7 +604,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.05,
     "quality": {
      "preferences": 2,
      "geography": 0,
@@ -630,7 +630,7 @@
     "model_calls": 4,
     "place_searches": 1,
     "budget_micros": 112000,
-    "seconds": 0.07,
+    "seconds": 0.05,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -655,7 +655,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.02,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -677,7 +677,7 @@
     "model_calls": 4,
     "place_searches": 1,
     "budget_micros": 112000,
-    "seconds": 0.09,
+    "seconds": 0.07,
     "quality": {
      "preferences": 2,
      "geography": 0,
@@ -702,7 +702,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.03,
+    "seconds": 0.02,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -724,7 +724,7 @@
     "model_calls": 4,
     "place_searches": 1,
     "budget_micros": 112000,
-    "seconds": 0.07,
+    "seconds": 0.05,
     "quality": {
      "preferences": 2,
      "geography": 0,
@@ -748,7 +748,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.03,
+    "seconds": 0.02,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -770,7 +770,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.05,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -795,7 +795,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.05,
     "quality": {
      "preferences": 2,
      "geography": 0,
@@ -821,7 +821,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.07,
+    "seconds": 0.05,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -846,7 +846,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.05,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -872,7 +872,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.02,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -894,7 +894,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.02,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -916,7 +916,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.02,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -938,7 +938,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.02,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -960,7 +960,7 @@
     "model_calls": 3,
     "place_searches": 0,
     "budget_micros": 60000,
-    "seconds": 0.05,
+    "seconds": 0.04,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -984,7 +984,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.03,
+    "seconds": 0.02,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -1006,7 +1006,7 @@
     "model_calls": 14,
     "place_searches": 0,
     "budget_micros": 280000,
-    "seconds": 0.1,
+    "seconds": 0.06,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -1028,7 +1028,7 @@
     "model_calls": 14,
     "place_searches": 0,
     "budget_micros": 280000,
-    "seconds": 0.1,
+    "seconds": 0.06,
     "quality": {
      "preferences": 0,
      "geography": 0,

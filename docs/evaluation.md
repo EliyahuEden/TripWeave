@@ -203,8 +203,11 @@ It has no museum, no dinner booked and nothing in the evening: the day the trave
 is a single example, not a rate.
 
 The Rome day missed both meals. Lunch was at 14:45 (the window ends at 14:30), and the evening went to a cabaret
-instead of dinner. The meal check reports this to the model, which did not fix it. This is the main thing the next
-paid run should watch. It is also why this table counts the Bucharest day's missing dinner as correct: that traveller
+instead of dinner. The meal check reports this to the model, which did not fix it. Since this run, the server fixes it
+itself after the turn (`assistant_fill._fix_meals`). A meal just outside its window is moved into it, and a missing
+one is added from a restaurant search near the stop closest to mealtime, in a free slot. It only does this for meals
+the day's rules plan: a lunch-only day never gets a dinner. This fix has been tested with scripted turns, not yet in a
+paid run. It is also why this table counts the Bucharest day's missing dinner as correct: that traveller
 asked for the evening free.
 
 The whole run reserved $3.41 for 6 days, with 45 place searches. The relaxed Lisbon day finished this time; in the
@@ -225,7 +228,7 @@ These counts are from the same day:
 
 | Suite | Result |
 |---|---:|
-| API tests (pytest, SQLite) | 478 passed |
+| API tests (pytest, SQLite) | 480 passed |
 | Browser tests without AI or Google (Playwright, Chrome) | 172 passed, 4 skipped |
 | AI and Google browser flows against local fakes | 36 passed |
 

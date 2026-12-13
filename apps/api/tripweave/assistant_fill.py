@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import day_checks, itinerary_edits, place_search, provider_budget
-from .assistant_review import _repair_times
+from .assistant_review import DINNER, LUNCH, MEAL_MINUTES, _is_meal_stop, _repair_times
 from .assistant_tools import _get_itinerary, _outline_place, latest_outline, outline_fit
 from .assistant_turn import DAY_TRIP_FROM_METERS, Turn, _city_point, _ref_from_card
 from .models import Activity, Place, Trip
@@ -247,6 +247,115 @@ def _fill_holes(turn: Turn) -> list[str]:
         return f"{change} to fill a long gap"
     changes = [reason(change) if change.startswith("Added") else change for change in changes]
     return changes + _repair_times(turn, operations, set())
+
+
+# A meal the model left just outside its window is moved into it; one it left out is added near the day's stops.
+MEALS = {"lunch": (LUNCH, 12 * 60 + 30, 60, (10 * 60, 16 * 60)), "dinner": (DINNER, 19 * 60, 90, (16 * 60, 22 * 60 + 30))}
+MEAL_QUERIES = {"lunch": "popular local restaurant for lunch", "dinner": "popular local restaurant for dinner"}
+
+
+def _usable_meal(card: dict, center: tuple[float, float], taken: tuple[set, set, list]) -> bool:
+    ids, names, _ = taken
+    return (card.get("category") == "Food" and card.get("provider_id") not in ids and (card.get("name") or "").casefold() not in names
+            and not day_checks.DRINKS.search(card.get("name") or "") and (card.get("rating") or 0) >= FILL_MIN_RATING
+            and (card.get("rating_count") or 0) >= day_checks.MIN_FOOD_REVIEWS
+            and card.get("latitude") is not None and card.get("longitude") is not None
+            and day_checks.meters(center, (card["latitude"], card["longitude"])) <= FILL_RADIUS_METERS)
+
+
+def _meal_card(turn: Turn, meal: str, center: tuple[float, float], taken: tuple[set, set, list]) -> str | None:
+    request = place_search.PlaceSearch(query=MEAL_QUERIES[meal], kind="restaurant", limit=10, radius_meters=FILL_RADIUS_METERS)
+    try:
+        found = place_search.search(turn.places_provider, request, place_search.Point(latitude=center[0], longitude=center[1]),
+                                    lambda key: provider_budget.reserve(turn.engine, key))
+    except ProviderUnavailable:
+        return None
+    cards = []
+    for place in found:
+        card = place.model_dump(mode="json", exclude={"weekly_windows", "wheelchair_entrance"}) | {"source": turn.places_provider.name}
+        if _usable_meal(card, center, taken):
+            cards.append(turn.cards[turn.remember(card, _ref_from_card(card))])
+    best = max(cards, key=lambda card: _hole_score(card, center), default=None)
+    return best["ref"] if best else None
+
+
+def _fix_meals(turn: Turn) -> list[str]:
+    """Lunch and dinner on a day this turn saved, when the day's rules plan them and the model left one out.
+
+    The meal check tells the model first; this runs only when it replied without fixing it. A meal just outside its
+    window is moved into it; a missing one is added near the stop closest to mealtime, in a free slot. A day with no room
+    keeps its gap and the reply's checks still say so. A lunch-only day (an evening kept free) never gets a dinner."""
+    if turn.places_provider is None or not turn.touched_days:
+        return []
+    plan = _get_itinerary(turn)
+    with Session(turn.engine) as db:
+        rows = db.execute(select(Activity.id, Place.latitude, Place.longitude, Place.provider_place_id, Place.name)
+                          .join(Place, Place.id == Activity.place_id).where(Activity.trip_id == turn.trip_id)).all()
+    points = {row.id: (row.latitude, row.longitude) for row in rows if row.latitude is not None and row.longitude is not None}
+    taken = ({row.provider_place_id for row in rows if row.provider_place_id}, {row.name.casefold() for row in rows}, [])
+    operations, notes = [], {}
+    for day in plan["days"]:
+        timed = [stop for stop in day["stops"] if stop["start_time"] and stop["category"] != "Stay"]
+        if day["day"] not in turn.touched_days or len(timed) < 4:
+            continue
+        wanted = {"lunch_and_dinner": ("lunch", "dinner"), "lunch": ("lunch",)}.get(day_checks.rules(day)["meals"], ())
+        blocked = [day_checks.PART_HOURS[part] for part in day_checks.rules(day)["keep_free"]]
+        for meal in wanted:
+            (first, last), desired, length, (near_low, near_high) = MEALS[meal]
+            low, high = day_checks.minutes(first), day_checks.minutes(last)
+            meals = [stop for stop in timed if _is_meal_stop(stop["category"], stop["name"]) and (stop["duration_minutes"] or 0) >= MEAL_MINUTES]
+            if any(low <= day_checks.minutes(stop["start_time"]) <= high for stop in meals):
+                continue
+            busy = [(day_checks.minutes(stop["start_time"]), day_checks.minutes(stop["start_time"]) + (stop["duration_minutes"] or 0))
+                    for stop in timed] + blocked
+            # Just outside the window: move that meal in, rather than adding a second one.
+            near = next((stop for stop in meals if not stop["locked"] and near_low <= day_checks.minutes(stop["start_time"]) <= near_high), None)
+            if near:
+                start, span = day_checks.minutes(near["start_time"]), near["duration_minutes"] or length
+                others = [item for item in busy if item != (start, start + span)]
+                slot = day_checks._free_slot(others, span, desired, low, high)
+                if slot is not None:
+                    operations.append({"action": "retime", "day": day["day"], "place_ref": None, "activity_id": near["activity_id"],
+                                       "position": None, "start_time": day_checks.clock(slot), "duration_minutes": None, "notes": None})
+                    notes[near["name"]] = f"Moved {near['name']} to {day_checks.clock(slot)} so day {day['day']} has {meal}"
+                    timed = [dict(stop, start_time=day_checks.clock(slot)) if stop is near else stop for stop in timed]
+                    continue
+            slot = day_checks._free_slot(busy, length, desired, low, high)
+            if slot is None:
+                continue
+            closest = min((stop for stop in timed if stop["activity_id"] in points),
+                          key=lambda stop: abs(day_checks.minutes(stop["start_time"]) - slot), default=None)
+            ref = _meal_card(turn, meal, points[closest["activity_id"]], taken) if closest else None
+            if ref is None:
+                continue
+            card = turn.cards[ref]
+            taken[0].add(card.get("provider_id"))
+            taken[1].add(card["name"].casefold())
+            operations.append({"action": "add", "day": day["day"], "place_ref": ref, "start_time": day_checks.clock(slot),
+                               "duration_minutes": length, "notes": None})
+            notes[card["name"]] = meal
+            timed.append({"activity_id": None, "name": card["name"], "category": "Food", "start_time": day_checks.clock(slot),
+                          "duration_minutes": length, "locked": False})
+    if not operations:
+        return []
+    with Session(turn.engine, expire_on_commit=False) as db:
+        trip = db.get(Trip, turn.trip_id)
+        before = trip.revision
+        try:
+            changes, _ = itinerary_edits.apply(db, trip, turn.actor_id, operations, turn.refs)
+        except Exception:  # a clash or a conflicting edit: the meal check in the reply still reports the gap
+            db.rollback()
+            return []
+        db.commit()
+        if turn.base_revision is None:
+            turn.base_revision = before
+        turn.applied_revision = trip.revision
+    result = []
+    for change in changes:
+        name = next((item for item in notes if change.startswith(f"Added {item} ")), None)
+        moved = next((text for item, text in notes.items() if change.startswith(f"Retimed {item}")), None)
+        result.append(f"{change} for {notes[name]}" if name else moved or change)
+    return result
 
 
 STAY_ASKED = re.compile(r"to stay in as the last stop of the day|add an? [\w -]+ to stay", re.IGNORECASE)
