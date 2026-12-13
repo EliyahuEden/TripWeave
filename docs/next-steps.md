@@ -110,6 +110,9 @@ Everything described below is committed. The last full runs passed: backend 384,
      - Undo one parallel day: each day's answer records the days it changed (`planned_days`), and
        `POST .../assistant/messages/{id}/undo-day` puts back just those days. It refuses if one of them was edited
        since. The AI panel shows "Undo day 2" or "Undo days 1 and 2" under the changes.
+     - Trip mode weather: the forecast card now uses the same any-city forecast ("Paris forecast · 18 °C"), fetched
+       once per trip, and the offline copy keeps it. The Lisbon-only `/forecast` endpoint stays for older clients.
+     - Flaky phone-menu test fixed: it tapped the loading screen's menu, which is replaced (closed) when the trip arrives.
 9. **Small:** empty trips can now be archived together from My trips (December 13); the first page load
    after a fresh API start can need a reload.
 

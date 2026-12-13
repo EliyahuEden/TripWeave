@@ -1,36 +1,30 @@
 "use client";
 
-import { CloudSun } from "lucide-react";
+import { CloudRain, CloudSun } from "lucide-react";
 import { useEffect, useState } from "react";
-import { request } from "./types";
+import { request, type DayWeather } from "./types";
 
-type Forecast = {
-  source: "MET Norway";
-  updated_at: string;
-  reading: { at: string; temperature_c: number; precipitation_next_6h_mm: number | null };
-};
-
+/** MET Norway's forecast for the shown day, in whichever city the trip is in that day. Fetched once per trip (the server
+ * keeps it for an hour), so switching days is instant and trip mode's offline copy has every covered day. */
 export function TripForecast({ tripId, day }: { tripId: string; day: string }) {
-  const [forecast, setForecast] = useState<Forecast | null>(null);
+  const [days, setDays] = useState<DayWeather[]>([]);
   useEffect(() => {
     let active = true;
-    request<Forecast | null>("/trips/" + tripId + "/forecast?day=" + encodeURIComponent(day)).then(
-      value => { if (active) setForecast(value); },
+    request<DayWeather[]>(`/trips/${tripId}/weather`).then(
+      value => { if (active) setDays(value); },
       () => { /* The itinerary remains available when weather is unavailable. */ },
     );
     return () => { active = false; };
-  }, [tripId, day]);
+  }, [tripId]);
 
-  if (!forecast) return null;
-  const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
-  const time = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "Europe/Lisbon" });
+  const sky = days.find(item => item.date === day);
+  if (!sky) return null;
+  const Icon = sky.rain_mm >= 3 ? CloudRain : CloudSun;
   return <div className="trip-forecast">
-    <CloudSun size={21} aria-hidden="true" />
-    <div><strong>Lisbon forecast at noon · {number.format(forecast.reading.temperature_c)} °C</strong>
-      {forecast.reading.precipitation_next_6h_mm !== null &&
-        <p>{number.format(forecast.reading.precipitation_next_6h_mm)} mm of precipitation forecast over the following 6 hours.</p>}
-      <small>Updated {time.format(new Date(forecast.updated_at))} Lisbon time · <a href="https://www.met.no/en">MET Norway</a> ·{" "}
-        <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></small>
+    <Icon size={21} aria-hidden="true" />
+    <div><strong>{sky.city} forecast · {sky.low_c === sky.high_c ? sky.high_c : `${sky.low_c}–${sky.high_c}`} °C</strong>
+      <p>{sky.rain_mm >= 0.5 ? `${sky.rain_mm} mm of rain between 8 am and 8 pm.` : "Dry between 8 am and 8 pm."}</p>
+      <small><a href="https://www.met.no/en">MET Norway</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></small>
     </div>
   </div>;
 }

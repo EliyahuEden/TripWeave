@@ -128,7 +128,7 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay }: 
       <h2>{today ? "Today · " : ""}{dateLabel(day, longDay)}</h2>
       <p>{stage && stage.destination + " / "}{stage?.kind === "travel" ? "Travel day / " :
         stage?.kind === "rest" ? "Rest day / " : ""}Times shown in {timezoneForDay(trip, day)}</p>
-      <TripForecast key={trip.id + day} tripId={trip.id} day={day} />
+      <TripForecast key={trip.id} tripId={trip.id} day={day} />
       {next ? <div className="created-link next-stop-card">
         <h3>{today ? "Next scheduled stop" : "First scheduled stop"}</h3>
         {standalone && photo && <Image className="next-stop-image" src={photo.src} alt="" width={640} height={150} />}

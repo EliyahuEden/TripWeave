@@ -3,7 +3,7 @@
 const STATIC = "tw-static-v1";
 const TRIPS = "tw-trips-v1";
 const TRIP_MODE = /^\/trips\/[a-z0-9-]+\/today$/;
-const TRIP_DATA = /^\/api\/v1\/trips\/[a-z0-9-]+(\/(commitments|forecast))?$/;
+const TRIP_DATA = /^\/api\/v1\/trips\/[a-z0-9-]+(\/(commitments|forecast|weather))?$/;
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", event => event.waitUntil((async () => {

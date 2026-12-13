@@ -281,3 +281,17 @@ test("shows MET Norway's forecast for each day it covers, in the day header", as
   await expect(forecast).toHaveText("18 °C · Dry, 8 am to 8 pm · MET Norway");
   await expect(forecast.getByRole("link", { name: "MET Norway" })).toHaveAttribute("href", "https://www.met.no/en");
 });
+
+test("trip mode shows the forecast for whichever city the trip is in, not only Lisbon", async ({ page }) => {
+  expect((await page.request.post("/api/v1/auth/guest")).status()).toBe(201);
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const created = await page.request.post("/api/v1/trips", { data: {
+    name: "Paris this week", destinations: ["Paris"], start_date: day(1), end_date: day(2), timezone: "Europe/Paris" } });
+  expect(created.status()).toBe(201);
+  const trip = await created.json() as Trip;
+  await page.goto(`/trips/${trip.id}/today?day=${day(2)}`);
+  const forecast = page.locator(".trip-forecast");
+  await expect(forecast).toContainText("Paris forecast · 18 °C");
+  await expect(forecast).toContainText("Dry between 8 am and 8 pm.");
+  await expect(forecast.getByRole("link", { name: "MET Norway" })).toBeVisible();
+});
