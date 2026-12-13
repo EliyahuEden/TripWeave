@@ -1,12 +1,12 @@
 {
  "mode": "free",
- "ran_at": "2026-12-13T15:46:18+00:00",
+ "ran_at": "2026-12-13T16:50:59+00:00",
  "prompts": {
   "cases": 25,
-  "all_fields_right": 24,
+  "all_fields_right": 25,
   "fields": {
    "destinations": {
-    "right": 24,
+    "right": 25,
     "of": 25
    },
    "start_date": {
@@ -157,27 +157,17 @@
    },
    {
     "id": "p25",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "marrakech"
-      ],
-      "got": [
-       "me"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    }
   ]
  },
  "prompts_held_out": {
   "cases": 15,
-  "all_fields_right": 3,
+  "all_fields_right": 15,
   "fields": {
    "destinations": {
-    "right": 13,
+    "right": 15,
     "of": 15
    },
    "start_date": {
@@ -193,15 +183,15 @@
     "of": 8
    },
    "travelers": {
-    "right": 8,
+    "right": 9,
     "of": 9
    },
    "pace": {
-    "right": 2,
+    "right": 4,
     "of": 4
    },
    "interests": {
-    "right": 4,
+    "right": 14,
     "of": 14
    }
   },
@@ -213,54 +203,18 @@
    },
    {
     "id": "h02",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "interests",
-      "want": [
-       "Food",
-       "Shopping"
-      ],
-      "got": [
-       "Shopping"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "h03",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "pace",
-      "want": "relaxed",
-      "got": null
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Food",
-       "Sightseeing"
-      ],
-      "got": [
-       "Food"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "h04",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "interests",
-      "want": [
-       "Culture",
-       "Food"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "h05",
@@ -269,124 +223,38 @@
    },
    {
     "id": "h06",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "cusco",
-       "lima"
-      ],
-      "got": [
-       "cusco",
-       "lima",
-       "peru"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "h07",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "pace",
-      "want": "relaxed",
-      "got": null
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "h08",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "interests",
-      "want": [
-       "Food",
-       "Nature",
-       "Sightseeing"
-      ],
-      "got": [
-       "Food",
-       "Nature"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "h09",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "interests",
-      "want": [
-       "Culture",
-       "Food"
-      ],
-      "got": [
-       "Culture"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "h10",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "travelers",
-      "want": 3,
-      "got": null
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Food",
-       "Sightseeing"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "h11",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "lucerne",
-       "zurich"
-      ],
-      "got": [
-       "zurich"
-      ]
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Nature"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "h12",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "interests",
-      "want": [
-       "Culture",
-       "Food"
-      ],
-      "got": [
-       "Food"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "h13",
@@ -395,35 +263,162 @@
    },
    {
     "id": "h14",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h15",
+    "ok": true,
+    "wrong": []
+   }
+  ]
+ },
+ "prompts_held_out_2": {
+  "cases": 15,
+  "all_fields_right": 12,
+  "fields": {
+   "destinations": {
+    "right": 14,
+    "of": 15
+   },
+   "start_date": {
+    "right": 5,
+    "of": 5
+   },
+   "end_date": {
+    "right": 5,
+    "of": 5
+   },
+   "duration_days": {
+    "right": 10,
+    "of": 10
+   },
+   "travelers": {
+    "right": 7,
+    "of": 7
+   },
+   "pace": {
+    "right": 4,
+    "of": 4
+   },
+   "interests": {
+    "right": 13,
+    "of": 15
+   }
+  },
+  "rows": [
+   {
+    "id": "k01",
     "ok": false,
     "wrong": [
      {
-      "field": "interests",
+      "field": "destinations",
       "want": [
-       "Culture",
-       "Food"
+       "naples"
       ],
       "got": [
-       "Culture"
+       "amalfi",
+       "naples"
       ]
      }
     ]
    },
    {
-    "id": "h15",
+    "id": "k02",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k03",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k04",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k05",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k06",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k07",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Food",
+       "Sightseeing"
+      ],
+      "got": [
+       "Culture",
+       "Food",
+       "Sightseeing"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "k08",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k09",
     "ok": false,
     "wrong": [
      {
       "field": "interests",
       "want": [
        "Culture",
-       "Nature"
+       "Food",
+       "Shopping"
       ],
       "got": [
-       "Culture"
+       "Food",
+       "Shopping",
+       "Sightseeing"
       ]
      }
     ]
+   },
+   {
+    "id": "k10",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k11",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k12",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k13",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k14",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k15",
+    "ok": true,
+    "wrong": []
    }
   ]
  },
@@ -449,7 +444,7 @@
     "dinner": true,
     "model_calls": 4,
     "budget_micros": 144000,
-    "seconds": 0.88,
+    "seconds": 0.91,
     "saved": [
      "2027-05-10 09:30 Sightseeing: Top Sights 1",
      "2027-05-10 12:30 Food: Top Sights 2",
@@ -811,7 +806,7 @@
     "dinner": false,
     "model_calls": 14,
     "budget_micros": 280000,
-    "seconds": 0.1,
+    "seconds": 0.09,
     "saved": []
    },
    {

@@ -85,15 +85,17 @@ def main() -> int:
                 rows = plan_eval.run(client, engine, cases, plan_eval.ScriptedModel, lambda case: plan_eval.FakePlaces(case.far))
                 prompts = prompt_eval.score(prompt_eval.local)
             held_out = prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT)
+            held_out_2 = prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT2)
 
     mode = "real" if args.real else "free"
     result = {"mode": mode, "ran_at": datetime.now(UTC).isoformat(timespec="seconds"),
-              "prompts": prompts, "prompts_held_out": held_out, "plans": {"summary": plan_eval.summary(rows, meals=args.real), "rows": rows}}
+              "prompts": prompts, "prompts_held_out": held_out, "prompts_held_out_2": held_out_2, "plans": {"summary": plan_eval.summary(rows, meals=args.real), "rows": rows}}
     out = HERE / "results" / f"{mode}.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
     print(json.dumps({"prompts": {key: prompts[key] for key in ("cases", "all_fields_right", "fields")},
                       "prompts_held_out": {key: held_out[key] for key in ("cases", "all_fields_right", "fields")},
+                      "prompts_held_out_2": {key: held_out_2[key] for key in ("cases", "all_fields_right", "fields")},
                       "plans": result["plans"]["summary"]}, indent=1))
     for row in rows:
         print(row)

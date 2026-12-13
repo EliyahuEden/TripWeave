@@ -20,9 +20,10 @@ new computer, and again December 11 (the UI review, one-day AI planning and the 
   The paid run was done on 2026-12-13: 5 real days, 36 stops, all grounded, no conflicts, about $0.60 of budget a
   day. The $3 cap ran out on the last day. Meals were measured on 2 days only (a bug in the harness, now fixed).
 - New README with the pitch, the architecture diagram, the AI design and badges. There is no live link yet.
-- The request reader without AI now reads 24 of 25 requests fully right (was 3), and 3 of 15 held-out requests
-  (was 0; destinations 13 of 15). Interests still don't carry over to new wording, and the city index lacks some
-  English names (Lucerne, Seville, Marrakech). See evaluation.md.
+- The request reader without AI now reads 25 of 25 eval requests and 15 of 15 on the first held-out set. On a second
+  held-out set it was never tuned on, it read 11 of 15 (12 after fixing "Sept"). English city names and small
+  destination towns are in `city_index`. See evaluation.md.
+- The globe test (`globe.spec.ts:137`, two "Rome" labels at once) failed in two full runs and passed on re-run both times.
 - Next: cut the cost of a planned day (fewer searches, cached searches across days), and deploy so the README can link
   a live demo.
 

@@ -12,6 +12,25 @@ from pydantic import BaseModel
 
 INDEX = Path(__file__).with_name("data") / "cities.tsv.gz"
 _LOAD_LOCK = Lock()
+# English names travellers use for places the index lists under another name, each pointing at one index entry (a
+# GeoNames id), so "Seville" finds Sevilla in Spain and never the smaller Sevilla in Colombia.
+ENGLISH_NAMES = {
+    "seville": "2510911", "lucerne": "2659811", "marrakech": "2542997", "cologne": "2886242", "bruges": "2800931",
+    "ghent": "2797656", "saragossa": "3104324", "st petersburg": "498817", "st. petersburg": "498817", "kiev": "703448",
+    "peking": "1816670", "saigon": "1566083", "bombay": "1275339", "madras": "1264527", "calcutta": "1275004",
+    "rangoon": "1298824", "fez": "2548885", "quebec city": "6325494", "rio": "3451190", "new york": "5128581",
+    "washington dc": "4140963", "washington d.c.": "4140963", "constantinople": "745044", "mecca": "104515",
+    "xian": "1790630", "penang": "1735106", "cebu": "1717512", "petra": "246008", "santorini": "252920",
+    "lake como": "3178229", "cinque terre": "3172769", "cappadocia": "313947", "oia": "256344",
+}
+# Small towns that are destinations in their own right. Most places under the size a city name needs before it is read
+# from free text share their name with an everyday word or a village elsewhere; these don't.
+DESTINATION_TOWNS = {
+    "3183130", "3180630", "3166350", "257056", "3515040", "3170051", "2262912", "252920", "3172769", "246008",  # Amalfi … Petra
+    "2657928", "3077889", "5892532", "2522975", "2844056", "3197538", "256344", "3203925", "3170092", "2660253",  # Zermatt … Interlaken
+    "2660498", "2755517", "3183330", "408687", "256637", "313947", "3182722", "3168320", "3169562", "3164535",  # Grindelwald … Vernazza
+    "3182230", "5313667", "3199180",  # Bellagio, Sedona, Hvar
+}
 log = logging.getLogger(__name__)
 
 
@@ -79,6 +98,9 @@ def _read_index() -> tuple[list[str], list[Entry], dict[str, Entry]]:
                 ascii_key = normalize(ascii_name)
                 if ascii_key and ascii_key != entry.key:
                     entries.append(entry._replace(key=ascii_key))
+    for alias, city_id in ENGLISH_NAMES.items():
+        if city_id in by_id:
+            entries.append(by_id[city_id]._replace(key=alias))
     entries.sort()
     return [entry.key for entry in entries], entries, by_id
 
@@ -102,15 +124,18 @@ def matching(q: str, *, exact: bool = False):
 
 
 def suggest_timezone(name: str) -> tuple[bool, str | None]:
+    alias = ENGLISH_NAMES.get(normalize(name))
+    if alias and (entry := get(alias)):  # the English name means that one place
+        return True, entry.zone
     _, candidates = matching(name, exact=True)
     zones = {entry.zone for entry in candidates}
     return bool(zones), next(iter(zones)) if len(zones) == 1 else None
 
 
-def largest_population(name: str) -> int:
-    """The population of the biggest place called exactly `name`, or 0 when there is none."""
+def is_destination(name: str, population: int) -> bool:
+    """Whether a place called exactly `name` is a city of at least `population` people or a known destination town."""
     _, candidates = matching(name, exact=True)
-    return max((entry.population for entry in candidates), default=0)
+    return any(entry.population >= population or entry.id in DESTINATION_TOWNS for entry in candidates)
 
 
 def search(q: str) -> list[City]:

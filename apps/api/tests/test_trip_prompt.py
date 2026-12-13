@@ -101,3 +101,48 @@ def test_group_size_from_everyday_wording(text, size):
 def test_a_landmark_named_after_a_city_is_not_a_destination():
     brief = read("Plan three days in Lisbon from 2027-05-10 to 2027-05-12. Keep it relaxed with gardens and Belém Tower.")
     assert [city.name for city in brief.destinations] == ["Lisbon"]
+
+
+@pytest.mark.parametrize("text, names", [
+    ("Seville and Granada, 5 days", ["Seville", "Granada"]),  # English names the index lists as Sevilla
+    ("Zurich and Lucerne for 5 days", ["Zurich", "Lucerne"]),
+    ("Two weeks in Peru: Lima and Cusco", ["Lima", "Cusco"]),  # the country gives way to its cities
+    ("Marrakech 4 days, souks, my partner and me", ["Marrakech"]),  # "me" is not a place
+    ("Positano and Capri, 4 days", ["Positano", "Capri"]),  # small, but destinations in their own right
+])
+def test_more_city_names_are_read(text, names):
+    assert [city.name for city in read(text).destinations] == names
+
+
+def test_an_english_city_name_gets_its_own_time_zone():
+    assert [city.timezone for city in read("Seville for 3 days").destinations] == ["Europe/Madrid"]
+
+
+@pytest.mark.parametrize("text, size", [
+    ("Hong Kong with my parents", 3), ("Vancouver with my parents and my brother", 4), ("Krakow, my sister and I", 2),
+    ("Kyoto, group of 6", 6), ("Petra, party of 3", 3), ("Rome with my wife and my kids", None),
+])
+def test_group_size_from_people_named(text, size):
+    assert read(text).travelers == size
+
+
+@pytest.mark.parametrize("text, pace", [
+    ("Hanoi, laid-back", "relaxed"), ("Quebec, gentle pace", "relaxed"), ("Venice, action-packed", "active"),
+])
+def test_more_pace_words(text, pace):
+    assert read(text).pace == pace
+
+
+@pytest.mark.parametrize("text, interests", [
+    ("Barcelona: tapas and flamenco", {"Food", "Culture"}),
+    ("Bergen, fjords and lakes", {"Nature"}),
+    ("Hong Kong, dim sum and harbour views", {"Food", "Sightseeing"}),
+    ("Napa for the wine", set()),  # drinks are not a food interest
+])
+def test_interests_from_dishes_sights_and_activities(text, interests):
+    assert set(read(text).interests) == interests
+
+
+def test_sept_is_september():
+    brief = read("Warsaw, Sept 1-5, 2027")
+    assert (brief.start_date.isoformat(), brief.end_date.isoformat()) == ("2027-09-01", "2027-09-05")

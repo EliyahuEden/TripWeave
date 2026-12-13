@@ -1,7 +1,7 @@
 # TripWeave
 
 [![Tests](https://github.com/EliyahuEden/TripWeave/actions/workflows/tests.yml/badge.svg)](https://github.com/EliyahuEden/TripWeave/actions/workflows/tests.yml)
-![API tests](https://img.shields.io/badge/API%20tests-428%20passing-2f7de1)
+![API tests](https://img.shields.io/badge/API%20tests-448%20passing-2f7de1)
 ![Browser tests](https://img.shields.io/badge/browser%20tests-208%20passing-2f7de1)
 [![AI eval](https://img.shields.io/badge/AI%20eval-18%2F18%20mistakes%20caught-1fb5a8)](docs/evaluation.md)
 
@@ -129,7 +129,7 @@ it. Keep the spending cap (`TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS`) low.
 
 ```sh
 # from apps/api
-PYTHONIOENCODING=utf-8 ../../.venv/Scripts/python -m pytest -q        # 428 API tests
+PYTHONIOENCODING=utf-8 ../../.venv/Scripts/python -m pytest -q        # 448 API tests
 PYTHONPATH=. ../../.venv/Scripts/python evals/run_eval.py               # AI evaluation (free, no network)
 # from apps/web
 npx tsc --noEmit -p .

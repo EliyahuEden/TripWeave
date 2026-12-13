@@ -26,7 +26,10 @@ def test_every_scripted_planning_mistake_is_caught_and_saved_days_hold_up(tmp_pa
 
 
 def test_reading_trip_requests_does_not_get_worse():
-    tuned, held_out = prompt_eval.score(prompt_eval.local), prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT)
-    # The numbers after the reader was last improved; raise them as it gets better. (They started at 3 of 25 and 0 of 15.)
-    assert tuned["all_fields_right"] >= 24
-    assert held_out["all_fields_right"] >= 3 and held_out["fields"]["destinations"]["right"] >= 13
+    score = {path.name: prompt_eval.score(prompt_eval.local, path)
+             for path in (prompt_eval.CASES, prompt_eval.HOLDOUT, prompt_eval.HOLDOUT2)}
+    # The numbers after the reader was last improved; raise them as it gets better. They started at 3 of 25, then 0 of 15
+    # on each held-out set before it was written against.
+    assert score["prompt_cases.json"]["all_fields_right"] == 25
+    assert score["prompt_cases_holdout.json"]["all_fields_right"] == 15
+    assert score["prompt_cases_holdout2.json"]["all_fields_right"] >= 12

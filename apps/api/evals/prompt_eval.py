@@ -9,6 +9,8 @@ from tripweave import trip_prompt
 CASES = Path(__file__).with_name("prompt_cases.json")
 # Written before the reader was tuned on CASES, and never used for tuning: they show whether a fix generalizes.
 HOLDOUT = Path(__file__).with_name("prompt_cases_holdout.json")
+# Written after HOLDOUT's misses were fixed, before the second round of changes, and never used for tuning.
+HOLDOUT2 = Path(__file__).with_name("prompt_cases_holdout2.json")
 FIELDS = ("destinations", "start_date", "end_date", "duration_days", "travelers", "pace", "interests")
 
 

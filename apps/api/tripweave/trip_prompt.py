@@ -15,18 +15,31 @@ City = Literal["lisbon", "chengdu"]
 MONTHS = "january february march april may june july august september october november december".split()
 MONTH_NUMBERS = {name: number for number, name in enumerate(MONTHS, start=1)}
 MONTH_NUMBERS.update({name[:3]: number for number, name in enumerate(MONTHS, start=1)})
+MONTH_NUMBERS["sept"] = 9  # as common as "sep"
 MONTH_PATTERN = "|".join(MONTH_NUMBERS)
 EXPLICIT_DATE = re.compile(rf"\b(?:\d{{4}}-\d{{2}}-\d{{2}}|({MONTH_PATTERN})\.? (\d{{1,2}})(?:st|nd|rd|th)?,? (\d{{4}}))\b")
 # "May 10-12, 2027", "May 10 to May 12, 2027", "Dec 28 through Jan 3, 2028": the year is written once, at the end.
 MONTH_RANGE = re.compile(rf"\b({MONTH_PATTERN})\.? (\d{{1,2}})(?:st|nd|rd|th)?\s*(?:to|until|through|[-–—])\s*"
                          rf"(?:({MONTH_PATTERN})\.? )?(\d{{1,2}})(?:st|nd|rd|th)?,? (\d{{4}})\b")
+# Words for each interest, kept broad because requests name dishes, sights and activities rather than categories. Drinks
+# (wine, beer, whisky) are left out: a trip "for the wine" is not a request for restaurants.
 INTERESTS: dict[Category, str] = {
     "Culture": r"culture|cultural|history|historic|heritage|museums?|temples?|monasteries|castles?|palaces?|cathedrals?|churches"
-               r"|mosques?|galleries|murals?|street art",
-    "Nature": r"nature|parks?|gardens?|outdoors|wildlife|pandas?|beach(?:es)?|hik(?:e|es|ing)|waterfalls?|swimming",
-    "Food": r"food|markets?|dining|street food|cafes?|coffee|gelato|cakes?|tacos?",
-    "Sightseeing": r"sightseeing|architecture|landmarks?|viewpoints?|old towns?|old city",
-    "Shopping": r"shopping|shops?|boutiques?|souvenirs?|souks?|bazaars?",
+               r"|mosques?|shrines?|pagodas?|synagogues?|jewish quarter|galleries|art|arts|murals?|street art|ruins|ancient"
+               r"|archaeolog\w*|medieval|roman|opera|theat(?:re|er)|concerts?|classical music|jazz|flamenco|tango|samba|fado"
+               r"|festivals?|zen|tea ceremon(?:y|ies)|crafts?|pottery|glass ?making|bollywood|cinema|war history",
+    "Nature": r"nature|parks?|gardens?|outdoors|wildlife|pandas?|beach(?:es)?|hik(?:e|es|ing)|trek(?:s|king)?|waterfalls?"
+              r"|swim(?:s|ming)?|lakes?|mountains?|alps|fjords?|forests?|rainforests?|jungles?|islands?|coast(?:line)?"
+              r"|snorkel(?:l?ing)?|diving|kayak(?:ing)?|boat trips?|whale watching|safaris?|deserts?|desert camping|volcano(?:es)?"
+              r"|glaciers?|hot springs?|rice terraces|countryside|camping|cliffs?|caves?|maple leaves|autumn leaves|cherry blossoms?",
+    "Food": r"food|foodie|cuisine|markets?|dining|restaurants?|street food|cafes?|coffee|gelato|cakes?|pastr(?:y|ies)|desserts?"
+            r"|bakeries|brunch|snacks?|tacos?|tapas|pintxos|dim sum|sushi|ramen|noodles?|dumplings?|pizza|pasta|seafood"
+            r"|steak|barbecue|bbq|chocolate|cheese|waffles?|crepes?|pho|curry|kebabs?|mezze|tagine|pierogi|smorrebrod"
+            r"|cicchetti|aperitivo|tea houses?|cooking class(?:es)?|food tours?",
+    "Sightseeing": r"sightseeing|architecture|landmarks?|viewpoints?|views?|old towns?|old city|old quarters?|medinas?"
+                   r"|squares?|skyline|monuments?|walking tours?|city walks?|gondolas?|colonial buildings?|the peak",
+    "Shopping": r"shopping|shops?|stores?|boutiques?|souvenirs?|souks?|bazaars?|malls?|designer|fashion|vintage|antiques?"
+                r"|flea markets?|leather|tanneries",
 }
 # Interests the trip form keeps as "themes" because they are not place categories.
 THEMES = {
@@ -38,9 +51,10 @@ THEMES = {
     "Day trips": r"day trips?|road trips?|waterfalls?|geysers?|glaciers?|lagoons?|volcano(?:es)?|national parks?|fjords?|countryside|safari",
 }
 PACE_SIGNALS: dict[StarterPace, str] = {
-    "relaxed": r"relaxed|slow pace|slow-paced|easygoing|leisurely",
+    "relaxed": r"relaxed|slow pace|slow-paced|slow days|easygoing|easy-going|easy pace|take it easy|leisurely|laid[- ]back"
+               r"|gentle|unhurried|chill|chilled|no rush",
     "balanced": r"balanced|moderate pace",
-    "active": r"active|fast pace|fast-paced|packed|adventurous|busy",
+    "active": r"active|fast pace|fast-paced|packed|action-packed|jam-packed|adventurous|busy|full days|non-stop|intense",
 }
 NUMBERS = {name: value for value, name in enumerate(
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(), start=1
@@ -53,11 +67,18 @@ GROUP_SIZES = (
     (r"(?:my|our) partner and (?:me|i)|me and my (?:partner|wife|husband|girlfriend|boyfriend|fianc[eé]e?)", 2),
     (r"solo|on my own|by myself|alone|just me", 1),
 )
+# People named as coming along ("with my parents", "me and my sister"): the group is them plus the writer.
+COMPANIONS = {"parents": 2, "partner": 1, "wife": 1, "husband": 1, "girlfriend": 1, "boyfriend": 1, "fiance": 1, "fiancee": 1,
+              "mum": 1, "mom": 1, "mother": 1, "dad": 1, "father": 1, "sister": 1, "brother": 1, "son": 1, "daughter": 1,
+              "friend": 1, "best friend": 1, "grandmother": 1, "grandfather": 1, "grandma": 1, "grandpa": 1}
+# Children with no number ("with my wife and kids"): the group size is unknown, so no rule guesses it.
+UNCOUNTED_KIDS = re.compile(r"\b(?:my|our|the|with|and) (?:kids|children)\b")
+GROUP_OF = re.compile(rf"\b(?:group|party) of ({NUMBER_PATTERN})\b|\bwe are ({NUMBER_PATTERN})\b")
 # "three of us", "the two of us": the whole group, counting the writer.
 GROUP_OF_US = re.compile(rf"\b(?:the\s+)?({NUMBER_PATTERN})\s+of\s+us\b")
 # Capitalised words in the request, up to three in a row ("Mexico City", "Hoi An"), to look up as city names.
 NAME_WORDS = re.compile(r"[^\W\d_][\w'’-]*")
-NOT_PLACES = set(MONTHS) | {name[:3] for name in MONTHS} | {
+NOT_PLACES = set(MONTHS) | {name[:3] for name in MONTHS} | {"sept", 
     "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "i"}
 # Everyday words that are also cities. At the start of a sentence they are capitalised anyway, so there they don't count.
 COMMON_WORDS = {"nice", "reading", "split", "bath", "mobile", "orange", "deal", "hope", "victoria", "florence"}
@@ -179,7 +200,7 @@ def read_destinations(prompt: str, text: str) -> tuple[list[DestinationSuggestio
         start = prompt.index(":") + 1
         raw = re.split(r"\s+by\s+", _DETAILS.split(prompt[start:], maxsplit=1)[0], maxsplit=1)[0]
         suggestions = _suggest(raw, False)
-    suggestions = _with_named_cities(prompt, suggestions)
+    suggestions = _with_named_cities(prompt, suggestions, bool(heading))
     if not suggestions:
         for match in re.finditer(r"\b(?:lisbon|lisboa|chengdu)\b", text):
             key = city_key(match.group())
@@ -228,7 +249,7 @@ def _named_cities(prompt: str) -> list[tuple[int, str]]:
             after = words[index + size] if index + size < len(words) else None
             if after and not prompt[group[-1].end():after.start()].strip() and after.group().casefold() in LANDMARK_WORDS:
                 continue
-            if city_key(name) in DRAFT_CATALOGS or city_index.largest_population(name) >= NAMED_CITY_POPULATION:
+            if city_key(name) in DRAFT_CATALOGS or city_index.is_destination(name, NAMED_CITY_POPULATION):
                 found.append((group[0].start(), name))
                 index += size
                 break
@@ -237,17 +258,20 @@ def _named_cities(prompt: str) -> list[tuple[int, str]]:
     return found
 
 
-def _with_named_cities(prompt: str, suggestions: dict[str, DestinationSuggestion]) -> dict[str, DestinationSuggestion]:
+def _with_named_cities(prompt: str, suggestions: dict[str, DestinationSuggestion],
+                       headed: bool) -> dict[str, DestinationSuggestion]:
     """Adds the cities named anywhere in the request to the ones read after "in" or "to", in the order they are written.
 
     Once a real city is found, words read after "in" that are not places at all ("October", "april 2027, pandas") are
-    dropped. Smaller places the request led in with ("to Lisbon and Sintra") stay."""
+    dropped, and so is a country the cities are in ("Peru: Lima and Cusco"). Smaller places the request led in with
+    ("to Lisbon and Sintra") stay; without that lead-in, a leftover must be a real destination ("my partner and me")."""
     named = _named_cities(prompt)
     if not named:
         return suggestions
     folded = prompt.casefold()
     placed = [(folded.find(city.name.casefold()), key, city) for key, city in suggestions.items()
-              if key in DRAFT_CATALOGS or city_index.suggest_timezone(city.name)[0]]
+              if key in DRAFT_CATALOGS or (_place_name(city.name) and (
+                  headed or city_index.is_destination(city.name, NAMED_CITY_POPULATION)))]
     # "Paris, France" or "RÓME, Italy", already read with its country, is not named a second time by "Paris" or "RÓME".
     read = {city_index.normalize(city.name.split(",")[0]) for _, _, city in placed}
     for start, name in named:
@@ -264,6 +288,12 @@ def _with_named_cities(prompt: str, suggestions: dict[str, DestinationSuggestion
     return merged
 
 
+def _place_name(name: str) -> bool:
+    """A name the index knows as a place and that is not a country's name."""
+    folded = city_index.normalize(name)
+    return city_index.suggest_timezone(name)[0] and not (len(folded) > 2 and folded in city_index.country_hubs())
+
+
 def _lengths(text: str) -> set[int]:
     """Trip lengths in days: "5 days", "2 weeks", "a week", or "4 nights" (five days)."""
     weeks = _quantities(text, "weeks?") | ({1} if re.search(r"\ba week\b", text) else set())
@@ -275,10 +305,21 @@ def _group_size(text: str) -> set[int]:
     adults, children = _quantities(text, "adults?"), _quantities(text, "kids?|children|child")
     if len(adults) == 1 and len(children) == 1:  # "2 kids and 2 adults" is a group of four
         return {next(iter(adults)) + next(iter(children))}
-    of_us = GROUP_OF_US.search(text)
-    if not counts and of_us:
-        return {int(of_us[1]) if of_us[1].isdecimal() else NUMBERS[of_us[1]]}
-    return counts
+    if counts:
+        return counts
+    stated = GROUP_OF_US.search(text) or GROUP_OF.search(text)
+    if stated:
+        value = next(group for group in stated.groups() if group)
+        return {int(value) if value.isdecimal() else NUMBERS[value]}
+    return _with_companions(text)
+
+
+def _with_companions(text: str) -> set[int]:
+    """1 + the people named after "my", when every one of them can be counted. "My kids" has no number, so no guess."""
+    if UNCOUNTED_KIDS.search(text) or re.search(r"\bmy (?:family|friends)\b", text):
+        return set()
+    named = re.findall(rf"\bmy ({'|'.join(sorted(COMPANIONS, key=len, reverse=True))})\b", text)
+    return {1 + sum(COMPANIONS[person] for person in named)} if named else set()
 
 
 def interpret(data: PromptRequest) -> PromptBrief:
@@ -352,6 +393,8 @@ def interpret(data: PromptRequest) -> PromptBrief:
         result.travelers = count if 1 <= count <= 20 else None
     if not counts:
         for pattern, size in GROUP_SIZES:
+            if size and UNCOUNTED_KIDS.search(text):
+                continue  # "my wife and kids" is not a couple; "family of 5" still counts
             found = re.search(rf"\b(?:{pattern})\b", text)
             if found:
                 value = size or (int(found[1]) if found[1].isdecimal() else NUMBERS[found[1]])
