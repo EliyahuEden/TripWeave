@@ -22,7 +22,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from . import account_links, evidence, operations, planner_worker, planning_runs, proposals, schemas, sharing, sharing_contracts, trips
+from . import account_links, evidence, operations, planner_worker, planning_runs, proposals, schemas, sharing, sharing_contracts, trip_copy, trips
 from .catalog import CATALOG, sample_trip
 from .database import database_url, expected_schema_heads, make_engine
 from .feasibility import Result, unique_instant, validate
@@ -804,6 +804,11 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         trip, role = trips.trip_access(db, trip_id, user.id)
         return assistant.trip_weather(db, trip, role)
 
+    @app.get("/api/v1/trips/{trip_id}/daylight")
+    def trip_daylight(trip_id: str, user: Actor, db: DB) -> list[dict]:
+        trip, role = trips.trip_access(db, trip_id, user.id)
+        return assistant.trip_daylight(db, trip, role)
+
     @app.get("/api/v1/trips/{trip_id}/intercity/evidence")
     def intercity_evidence(trip_id: str, user: Actor, db: DB) -> intercity.EvidenceView:
         trip, role = trips.trip_access(db, trip_id, user.id)
@@ -1356,6 +1361,47 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
             for index, row in enumerate(sorted(trips.activity_rows(db, trip_id, day),
                                                key=lambda row: (row.start_time is None, row.start_time or time(), row.position))):
                 row.position = index
+        return finish(db, trip, role)
+
+    @app.post("/api/v1/trips/{trip_id}/copy", status_code=201)
+    def copy_trip(trip_id: str, data: schemas.CopyTrip, user: Actor, db: DB) -> schemas.TripView:
+        source, _ = trips.trip_access(db, trip_id, user.id)
+        return finish(db, trip_copy.copy_trip(db, source, user.id, data.name, data.start_date), "owner")
+
+    @app.post("/api/v1/trips/{trip_id}/days/{day}/copy")
+    def copy_day(trip_id: str, day: date, data: schemas.CopyDay, user: Actor, db: DB) -> schemas.TripView:
+        source, _ = trips.trip_access(db, trip_id, user.id)
+        trips.require_day(db, trip_id, day)
+        target, role = trips.trip_access(db, data.target_trip_id, user.id, write=True)
+        trips.require_day(db, target.id, data.target_day)
+        trips.bump(db, target, data.revision, user.id, "itinerary.day_copied")
+        trip_copy.copy_day(db, source, day, target, data.target_day)
+        return finish(db, target, role)
+
+    @app.post("/api/v1/trips/{trip_id}/days/{day}/delay")
+    def delay_day(trip_id: str, day: date, data: schemas.DelayDay, user: Actor, db: DB) -> schemas.TripView:
+        # "Running late": the stop you are heading to and every timed stop after it move later together. Locked stops
+        # are bookings, so they keep their time even if the day now runs into them.
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        rows = trips.activity_rows(db, trip_id, day)
+        start = next((row for row in rows if row.id == data.from_id), None)
+        if start is None or start.start_time is None:
+            raise HTTPException(422, "Choose a timed stop on this day.")
+        moving = [row for row in rows if not row.locked and row.start_time is not None and row.start_time >= start.start_time]
+        if not moving:
+            raise HTTPException(409, "The rest of this day is locked, so nothing can move.")
+        late = [row for row in moving
+                if row.start_time.hour * 60 + row.start_time.minute + data.minutes + row.duration_minutes > 24 * 60]
+        if late:
+            raise HTTPException(422, f"That would push {db.get(Place, late[-1].place_id).name} past midnight.")
+        trips.bump(db, trip, data.revision, user.id, "itinerary.day_delayed")
+        for row in moving:
+            minutes = row.start_time.hour * 60 + row.start_time.minute + data.minutes
+            row.start_time = time(minutes // 60, minutes % 60)
+        db.flush()
+        for index, row in enumerate(sorted(trips.activity_rows(db, trip_id, day),
+                                           key=lambda row: (row.start_time is None, row.start_time or time(), row.position))):
+            row.position = index
         return finish(db, trip, role)
 
     @app.delete("/api/v1/trips/{trip_id}/activities/{activity_id}")

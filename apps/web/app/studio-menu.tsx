@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
 import {
-  CalendarDays, CircleAlert, Clock3, Compass, GitCompareArrows, History, LayoutGrid, Luggage, Menu, Plus, Route, Settings,
+  CalendarDays, CircleAlert, Clock3, Compass, GitCompareArrows, History, LayoutGrid, Luggage, Menu, Plus, Printer, Route, Settings,
   Ticket, Users, Wallet,
 } from "lucide-react";
 
@@ -27,6 +27,7 @@ const moreTripLinks = [
   { label: "Commitments", path: "commitments", icon: Ticket },
   { label: "People & sharing", path: "sharing", icon: Users },
   { label: "Trip history", path: "history", icon: History },
+  { label: "Print itinerary", path: "print", icon: Printer },
 ];
 
 /** The studio's single navigation menu: workspace, trip tools, other trips and account. */

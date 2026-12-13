@@ -2193,3 +2193,87 @@ def test_two_days_swap_their_plans_but_keep_hotels_and_refuse_other_cities(studi
             "start_time": "14:00", "duration_minutes": 75, "notes": "", "locked": True, "revision": response.json()["revision"]})
         assert locked.status_code == 200, locked.text
         assert swap(first, second, locked.json()["revision"]).status_code == 409
+
+
+def test_running_late_moves_the_rest_of_the_day_but_not_bookings(studio):
+    app, _ = studio
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        day = "2027-04-12"
+        trip = add(client, trip, sample=False, day=day, start_time="09:00", place={"name": "Breakfast", "category": "Food"}).json()
+        trip = add(client, trip, sample=False, day=day, start_time="11:00", place={"name": "Museum", "category": "Culture"}).json()
+        trip = add(client, trip, sample=False, day=day, start_time="15:00", locked=True,
+                   place={"name": "Opera booking", "category": "Culture"}).json()
+        trip = add(client, trip, sample=False, day=day, start_time="21:00", place={"name": "Dinner", "category": "Food"}).json()
+        ids = {item["place"]["name"]: item["id"] for item in trip["activities"]}
+        delay = lambda minutes, rev, name="Museum": client.post(f"/api/v1/trips/{trip['id']}/days/{day}/delay",
+                                                                json={"from_id": ids[name], "minutes": minutes, "revision": rev})
+        moved = delay(30, trip["revision"])
+        assert moved.status_code == 200, moved.text
+        times = {item["place"]["name"]: item["start_time"][:5] for item in moved.json()["activities"]}
+        assert times == {"Breakfast": "09:00", "Museum": "11:30", "Opera booking": "15:00", "Dinner": "21:30"}
+        assert trip["revision"] + 1 == moved.json()["revision"]
+        assert moved.json()["revision"] - 1 in client.get(f"/api/v1/trips/{trip['id']}/versions").json()
+        past_midnight = delay(180, moved.json()["revision"], "Dinner")
+        assert past_midnight.status_code == 422 and "Dinner past midnight" in past_midnight.json()["detail"]
+        after_booking = delay(15, moved.json()["revision"], "Opera booking")
+        assert {item["place"]["name"]: item["start_time"][:5] for item in after_booking.json()["activities"]}["Opera booking"] == "15:00"
+
+
+def test_daylight_gives_sunrise_and_sunset_for_each_day_in_its_city(studio):
+    from datetime import date
+    from tripweave import day_checks
+    # Lisbon on the June solstice: about 06:12 and 21:05 local time (NOAA tables), within a few minutes.
+    assert "06:08" <= day_checks.sunrise(38.72, -9.14, date(2027, 6, 21), "Europe/Lisbon") <= "06:16"
+    assert "21:01" <= day_checks.sunset(38.72, -9.14, date(2027, 6, 21), "Europe/Lisbon") <= "21:09"
+    assert day_checks.sunrise(78.22, 15.65, date(2027, 6, 21), "Arctic/Longyearbyen") is None  # midnight sun
+    app, _ = studio
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        days = client.get(f"/api/v1/trips/{trip['id']}/daylight").json()
+        # Days 3 and 4 are in Dujiangyan, which the offline city list does not know: no times rather than Chengdu's.
+        assert [day["date"] for day in days] == ["2027-04-12", "2027-04-13"]
+        assert days[0]["city"] == "Chengdu" and "06:30" <= days[0]["sunrise"] <= "07:15" and "19:15" <= days[0]["sunset"] <= "19:55"
+
+
+def test_a_trip_or_one_day_can_be_copied_without_hotels_or_bookings(studio):
+    app, _ = studio
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        trip = add(client, trip).json()
+        trip = add(client, trip, sample=False, day="2027-04-12", start_time="21:00", place={"name": "River Hotel", "category": "Stay"}).json()
+        trip = add(client, trip, sample=False, day="2027-04-13", start_time="09:00", locked=True,
+                   place={"name": "Panda base booking", "category": "Nature"}).json()
+        trip = add(client, trip, sample=False, day="2027-04-13", start_time="14:00", place={"name": "Tea stop", "category": "Food"}).json()
+
+        copied = client.post(f"/api/v1/trips/{trip['id']}/copy", json={"name": "Chengdu again", "start_date": "2028-10-01"})
+        assert copied.status_code == 201, copied.text
+        again = copied.json()
+        assert again["id"] != trip["id"] and again["role"] == "owner" and again["destinations"] == trip["destinations"]
+        assert (again["start_date"], again["end_date"]) == ("2028-10-01", "2028-10-04")
+        assert {(item["place"]["name"], item["day"], item["start_time"][:5]) for item in again["activities"]} == {
+            ("Wenshu Monastery", "2028-10-01", "10:15"), ("Tea stop", "2028-10-02", "14:00")}
+
+        # One day into another trip: times kept on an empty day, left open where the day already has timed stops.
+        day = lambda target, target_day, rev: client.post(f"/api/v1/trips/{trip['id']}/days/2027-04-13/copy",
+                                                          json={"target_trip_id": target, "target_day": target_day, "revision": rev})
+        empty = day(again["id"], "2028-10-03", again["revision"])
+        assert empty.status_code == 200, empty.text
+        assert [(item["place"]["name"], item["start_time"]) for item in empty.json()["activities"] if item["day"] == "2028-10-03"] == [
+            ("Tea stop", "14:00:00")]
+        busy = day(again["id"], "2028-10-01", empty.json()["revision"])
+        assert [(item["place"]["name"], item["start_time"]) for item in busy.json()["activities"] if item["day"] == "2028-10-01"] == [
+            ("Wenshu Monastery", "10:15:00"), ("Tea stop", None)]
+        assert empty.json()["revision"] in client.get(f"/api/v1/trips/{again['id']}/versions").json()
+        assert day(again["id"], "2029-01-01", busy.json()["revision"]).status_code in (404, 422)
+
+        # Copying into someone else's trip needs edit rights there.
+        with TestClient(app) as stranger:
+            assert stranger.post("/api/v1/auth/guest").status_code == 201
+            theirs = create(stranger)
+            refused = client.post(f"/api/v1/trips/{trip['id']}/days/2027-04-13/copy",
+                                  json={"target_trip_id": theirs["id"], "target_day": "2027-04-12", "revision": theirs["revision"]})
+            assert refused.status_code in (403, 404)

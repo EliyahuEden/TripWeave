@@ -331,6 +331,14 @@
 .trip-forecast small { color: var(--muted); }
 .leave-by { display: flex; align-items: center; gap: 8px; margin-block: 8px; line-height: 1.45; }
 .leave-by svg { flex: none; color: var(--atlas-accent); }
+.daylight { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-block: 4px; color: var(--muted); }
+.daylight span { display: inline-flex; align-items: center; gap: 4px; }
+.done-toggle { display: inline-grid; flex: none; place-items: center; width: 44px; height: 44px; margin-inline-end: 8px; border: 1.5px solid var(--line, #c8d3e2); border-radius: 50%; background: transparent; color: transparent; cursor: pointer; }
+.done-toggle[aria-pressed="true"] { border-color: var(--atlas-accent); background: var(--atlas-accent); color: #fff; }
+.access-list li[data-done] > span { color: var(--muted, #5b6b80); text-decoration: line-through; }
+.running-late [role="group"], .running-late p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-block: 8px; }
+.running-late [role="group"] > span { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: 4px; }
+.running-late .button { min-height: 44px; padding-inline: 12px; }
 .trip-day-map { position: relative; height: clamp(220px, 38vh, 360px); margin-block: 12px; border-radius: 10px; overflow: hidden; }
 .trip-day-map .street-map { position: absolute; inset: 0; }
 .packing-hints { margin-block: 10px; padding: 10px 12px; border-radius: 8px; background: var(--wash, var(--tp-wash)); line-height: 1.45; }

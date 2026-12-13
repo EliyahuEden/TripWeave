@@ -286,6 +286,17 @@ def day_routes(provider: RoutesProvider, stops: list[Stop], day: date, zone: Zon
     return legs
 
 
+def drive_time(provider: RoutesProvider, a: Stop, b: Stop, charge) -> Found | None:
+    """One drive with no set departure (a typical time), as for a day trip out of the city. `charge` as in day_routes."""
+    key = ("drive", provider.name, round(a.latitude, 5), round(a.longitude, 5), round(b.latitude, 5), round(b.longitude, 5))
+    found = cache.get(key)
+    if found is None:
+        charge(LEG_COST)
+        found = provider.route(a, b, "drive", None, TIMEOUT) or False
+        cache.put(key, found)
+    return found or None
+
+
 def _coordinates(stop: Stop) -> tuple[float, float]:
     return stop.latitude, stop.longitude
 

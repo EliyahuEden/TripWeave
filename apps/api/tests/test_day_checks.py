@@ -746,6 +746,30 @@ def test_a_day_trip_theme_says_how_long_the_drive_is():
     note = trip_outline.drive_note([falls], centre)
     assert "about 1 h 45 min" in note or "about 1 h 50 min" in note
     assert "no earlier than 10:00" in note and "ends by 19:30" in note
+    assert "(a straight-line estimate)" in note
+
+
+def test_a_day_trip_uses_googles_drive_time_when_routing_is_on(monkeypatch):
+    from tripweave import day_routes, trip_outline
+
+    class Routes:
+        name = "fake-drive"
+        calls: list[str] = []
+
+        def route(self, origin, destination, mode, departs, timeout):
+            self.calls.append(mode)
+            return day_routes.Found(minutes=135, meters=140_000)
+
+    centre = (64.1355, -21.8954)
+    falls = place_search.parse_place(raw("s", "Seljalandsfoss", EAST, 4.8, 24_000, offset=0) | {"location": {"latitude": 63.616, "longitude": -19.99}}, None)
+    turn = type("Turn", (), {"routes_provider": Routes(), "engine": None})()
+    charged = []
+    monkeypatch.setattr(trip_outline.provider_budget, "reserve", lambda engine, key, count=1: charged.append(key))
+    note = trip_outline.drive_note([falls], centre, trip_outline.google_drive(turn))
+    assert "about 2 h 15 min each way from the city (by Google Maps)" in note
+    assert "no earlier than 10:00" in note and "ends by 19:00" in note  # 2 h 15 min back rounds to 2 h 30 min
+    assert Routes.calls == ["drive"] and charged == [day_routes.LEG_COST]
+    assert trip_outline.google_drive(type("Turn", (), {"routes_provider": None})()) is None
 
 
 def test_a_theme_like_relaxation_gets_a_pick_when_the_model_skipped_it():

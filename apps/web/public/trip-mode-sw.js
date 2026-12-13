@@ -6,7 +6,7 @@ const TILES = "tw-tiles-v1";
 const MAP_HOST = "tiles.openfreemap.org";
 const MAX_TILES = 800; // about 30 MB of vector tiles: a few days of maps, not the whole region
 const TRIP_MODE = /^\/trips\/[a-z0-9-]+\/today$/;
-const TRIP_DATA = /^\/api\/v1\/trips\/[a-z0-9-]+(\/(commitments|forecast|weather))?$/;
+const TRIP_DATA = /^\/api\/v1\/trips\/[a-z0-9-]+(\/(commitments|forecast|weather|daylight))?$/;
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", event => event.waitUntil((async () => {

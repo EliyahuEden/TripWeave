@@ -102,9 +102,16 @@ button.tp-trip-dates:hover:not(:disabled) { background: var(--tp-hover); color: 
 .tp-studio .tp-day-head .tp-day-zone { display: flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 12.5px; }
 .tp-studio .tp-day-head .tp-day-cost { margin-top: 2px; font-size: 12.5px; color: var(--tp-muted); }
 .tp-studio .tp-day-head .tp-day-cost b { color: var(--tp-ink-2); font-weight: 650; letter-spacing: .04em; }
-.tp-studio .tp-day-head .tp-day-weather { display: flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 12.5px; color: var(--tp-muted); }
-.tp-studio .tp-day-head .tp-day-weather svg { flex: none; color: var(--tp-faint); }
+.tp-studio .tp-day-head .tp-day-weather, .tp-studio .tp-day-head .tp-daylight { display: flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 12.5px; color: var(--tp-muted); }
+.tp-studio .tp-day-head .tp-day-weather svg, .tp-studio .tp-day-head .tp-daylight svg { flex: none; color: var(--tp-faint); }
 .tp-studio .tp-day-head .tp-day-weather a { color: inherit; }
+.tp-studio .tp-day-head .tp-daylight span { display: inline-flex; align-items: center; gap: 4px; }
+.tp-studio .copy-tool { margin-top: 6px; font-size: 13px; }
+.tp-studio .copy-tool summary { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; color: var(--tp-blue); cursor: pointer; }
+.tp-studio .copy-tool form { display: grid; gap: 6px; max-width: 22rem; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--tp-line); border-radius: 8px; background: var(--tp-panel); }
+.tp-studio .copy-tool form p { margin: 0; color: var(--tp-ink-2); }
+.tp-studio .copy-tool input, .tp-studio .copy-tool select { min-height: 40px; }
+.tp-studio .copy-tool .button { justify-self: start; min-height: 40px; }
 .tp-studio .tp-day-head .tp-day-rain { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: var(--tp-blue-soft); font-size: 12.5px; color: var(--tp-ink-2); }
 .tp-studio .tp-day-head .tp-day-rain p { margin: 0; }
 .tp-studio .tp-day-head .tp-day-rain .button { min-height: 32px; padding-inline: 10px; font-size: 12.5px; }

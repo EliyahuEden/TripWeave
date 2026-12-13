@@ -265,6 +265,8 @@ export function signedIn(): Promise<boolean> {
 }
 
 /** One day's forecast from MET Norway (high, low, rain between 08:00 and 20:00). */
+/** Sunrise and sunset in a day's city, local time; null where the sun doesn't rise or set that day. */
+export type Daylight = { date: string; city: string; sunrise: string | null; sunset: string | null };
 export type DayWeather = { date: string; city: string; high_c: number; low_c: number; rain_mm: number; source: "MET Norway" };
 
 const OUTDOOR = /\b(park|gardens?|viewpoint|lookout|miradouro|beach|hike|trail|zoo|botanical|promenade|waterfront)\b/i;

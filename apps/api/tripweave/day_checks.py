@@ -62,6 +62,15 @@ def clock(total: int) -> str:
 
 def sunset(latitude: float, longitude: float, day: date, zone: str | None) -> str | None:
     """Local sunset as HH:MM (NOAA's general solar calculation, good to a few minutes). None where the sun doesn't set."""
+    return _sun(latitude, longitude, day, zone, rising=False)
+
+
+def sunrise(latitude: float, longitude: float, day: date, zone: str | None) -> str | None:
+    """Local sunrise as HH:MM, as `sunset`. None where the sun doesn't rise or set that day."""
+    return _sun(latitude, longitude, day, zone, rising=True)
+
+
+def _sun(latitude: float, longitude: float, day: date, zone: str | None, *, rising: bool) -> str | None:
     try:
         tz = ZoneInfo(zone) if zone else None
         n = day.timetuple().tm_yday
@@ -75,7 +84,7 @@ def sunset(latitude: float, longitude: float, day: date, zone: str | None) -> st
         if not -1 <= cosine <= 1:
             return None
         hour_angle = math.degrees(math.acos(cosine))
-        utc_minutes = 720 - 4 * (longitude - hour_angle) - equation
+        utc_minutes = 720 - 4 * (longitude + (hour_angle if rising else -hour_angle)) - equation
         moment = datetime(day.year, day.month, day.day) + timedelta(minutes=utc_minutes)
         local = moment.replace(tzinfo=ZoneInfo("UTC")).astimezone(tz) if tz else moment
         return f"{local.hour:02d}:{local.minute:02d}"
@@ -517,6 +526,7 @@ def drive_minutes(meters: float) -> int:
     return max(30, round(meters / 1000 * 1.25 / 75 * 60 / 5) * 5)
 
 
-def day_trip_last_end(meters: float) -> int:
-    """The minute a day trip's last stop should end by, so the drive back does not run past 21:30."""
-    return 21 * 60 + 30 - (drive_minutes(meters) + 29) // 30 * 30
+def day_trip_last_end(meters: float, minutes: int | None = None) -> int:
+    """The minute a day trip's last stop should end by, so the drive back does not run past 21:30. `minutes` is a real
+    one-way drive time when one is known; otherwise the straight-line estimate for `meters`."""
+    return 21 * 60 + 30 - ((minutes or drive_minutes(meters)) + 29) // 30 * 30

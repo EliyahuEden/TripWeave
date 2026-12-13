@@ -1,0 +1,25 @@
+.print-itinerary { max-width: 46rem; margin: 0 auto; padding: 24px 20px 48px; font-family: "DM Sans Variable", system-ui, sans-serif; color: #14243a; line-height: 1.45; }
+.print-itinerary h1 { margin: 0 0 4px; font-size: 1.9rem; }
+.print-itinerary header p, .print-itinerary .print-meta, .print-itinerary small, .print-itinerary footer { color: #4d5d72; }
+.print-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
+.print-actions .button { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; }
+.print-day { margin-top: 28px; padding-top: 16px; border-top: 1px solid #cfd8e6; }
+.print-day h2 { margin: 0 0 2px; font-size: 1.25rem; }
+.print-day h3 { margin: 16px 0 6px; font-size: 1rem; }
+.print-meta { margin: 0 0 12px; font-size: .92rem; }
+.print-stops, .print-bookings { margin: 0; padding: 0; list-style: none; }
+.print-stops li { display: grid; grid-template-columns: 4.2rem 1fr; gap: 10px; padding: 8px 0; break-inside: avoid; }
+.print-stops li + li, .print-bookings li + li { border-top: 1px solid #e3e9f2; }
+.print-stops time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.print-stops small, .print-bookings small { display: block; }
+.print-stops p { margin: 4px 0 0; white-space: pre-wrap; }
+.print-bookings li { padding: 6px 0; break-inside: avoid; }
+.print-itinerary footer { margin-top: 32px; font-size: .85rem; }
+
+@media print {
+  @page { margin: 16mm; }
+  .print-actions { display: none; }
+  .print-itinerary { max-width: none; padding: 0; color: #000; }
+  .print-day { break-before: page; border-top: 0; margin-top: 0; padding-top: 0; }
+  .print-day:first-of-type { break-before: auto; margin-top: 16px; }
+}

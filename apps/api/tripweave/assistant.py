@@ -498,6 +498,22 @@ def trip_weather(db: Session, trip: Trip, role: str) -> list[dict]:
             if (sky := _weather(city, day, trip.timezone))]
 
 
+def trip_daylight(db: Session, trip: Trip, role: str) -> list[dict]:
+    """Sunrise and sunset for every trip day, in the city the day is in and its local time. Worked out, not fetched."""
+    summary = trips.summary(db, trip, role)
+    days = itinerary_edits.trip_days(db, trip)
+    zones = trips.stage_zones(trip.stages)
+    found = []
+    for day, city in zip(days, _day_cities(summary.destinations, trip.stages, days)):
+        point = _city_point(city)
+        zone = zones.get(day, trip.timezone)
+        if point:
+            found.append({"date": str(day), "city": city,
+                          "sunrise": day_checks.sunrise(point.latitude, point.longitude, day, zone),
+                          "sunset": day_checks.sunset(point.latitude, point.longitude, day, zone)})
+    return found
+
+
 def _sunset(city: str | None, day: date, zone: str | None) -> str | None:
     point = _city_point(city)
     return day_checks.sunset(point.latitude, point.longitude, day, zone) if point else None

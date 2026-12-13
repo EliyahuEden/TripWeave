@@ -3,13 +3,16 @@
 import Image from "next/image";
 import { placePhoto } from "./place-photography";
 import Link from "next/link";
-import { CalendarDays, Clock3, Download, LockKeyhole, Navigation } from "lucide-react";
+import { CalendarDays, Check, Clock3, Download, LockKeyhole, Navigation, Printer } from "lucide-react";
 import { useEffect, useState } from "react";
 import { TripForecast } from "./trip-forecast";
 import { LeaveBy } from "./leave-by";
+import { RunningLate } from "./running-late";
+import { useDoneStops } from "./done-stops";
+import { DaylightLine } from "./daylight";
 import { StreetMap } from "./street-map";
 import { commitmentLabel } from "./journey-details";
-import { dateLabel, request, timezoneForDay, tripDays, type Commitment, type Trip } from "./types";
+import { dateLabel, request, timezoneForDay, tripDays, type Commitment, type Daylight, type Trip } from "./types";
 
 const longDay = { weekday: "long", month: "long", day: "numeric" } as const;
 
@@ -80,8 +83,10 @@ function localDate(now: Date, timeZone: string) {
   }
 }
 
-export function TripMode({ trip, selectedDay, standalone = false, initialDay }: {
+export function TripMode({ trip, selectedDay, standalone = false, initialDay, onTrip }: {
   trip: Trip; selectedDay: string; standalone?: boolean; initialDay?: string;
+  /** Given only where the trip may be edited and is online: lets "Running late" save. */
+  onTrip?: (trip: Trip) => void;
 }) {
   const [viewDay, setViewDay] = useState(initialDay);
   const [commitments, setCommitments] = useState<Commitment[]>([]);
@@ -94,6 +99,13 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay }: 
     return () => { active = false; };
   }, [trip.id, trip.revision]);
   const [now, setNow] = useState(() => new Date());
+  const { done, toggle } = useDoneStops(trip.id);
+  const [daylight, setDaylight] = useState<{ tripId: string; days: Daylight[] }>();
+  useEffect(() => {
+    let active = true;
+    request<Daylight[]>(`/trips/${trip.id}/daylight`).then(days => { if (active) setDaylight({ tripId: trip.id, days }); }, () => {});
+    return () => { active = false; };
+  }, [trip.id]);
   // Offline, the map shows only the tiles saved on an earlier visit; with none it says so and the list below remains.
   const [mapOff, setMapOff] = useState(false);
   useEffect(() => {
@@ -112,12 +124,15 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay }: 
   const today = activeDates.includes(day);
   const rows = trip.activities.filter(row => row.day === day);
   const nowMinute = Math.floor(now.getTime() / 60000) * 60000;
-  const next = rows.filter(row => {
-    const instant = trip.activity_starts[row.id];
-    return instant && (!today || Date.parse(instant) >= nowMinute);
-  }).sort((a, b) => trip.activity_starts[a.id].localeCompare(trip.activity_starts[b.id]))[0];
+  const timed = rows.filter(row => trip.activity_starts[row.id])
+    .sort((a, b) => trip.activity_starts[a.id].localeCompare(trip.activity_starts[b.id]));
+  // Once a stop is ticked off, the day runs from there: the next stop is the first open one after it, even if you are
+  // early or its time has passed, and "Leave by" counts from the stop you ticked.
+  const lastDone = today ? timed.filter(row => done.has(row.id)).at(-1) : undefined;
+  const next = lastDone ? timed.slice(timed.indexOf(lastDone) + 1).find(row => !done.has(row.id)) :
+    timed.find(row => !done.has(row.id) && (!today || Date.parse(trip.activity_starts[row.id]) >= nowMinute));
   const ordered = [...rows].sort((a, b) => a.position - b.position);
-  const before = next ? ordered[ordered.findIndex(row => row.id === next.id) - 1] : undefined;
+  const before = lastDone ?? (next ? ordered[ordered.findIndex(row => row.id === next.id) - 1] : undefined);
   const fixed = commitments.filter(item => item.active_days.includes(day));
   const mapped = ordered.filter(row => row.place.latitude !== null && row.place.longitude !== null);
   const place = next?.place;
@@ -135,12 +150,16 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay }: 
       <h2>{today ? "Today · " : ""}{dateLabel(day, longDay)}</h2>
       <p>{stage && stage.destination + " / "}{stage?.kind === "travel" ? "Travel day / " :
         stage?.kind === "rest" ? "Rest day / " : ""}Times shown in {timezoneForDay(trip, day)}</p>
+      <DaylightLine day={daylight?.tripId === trip.id ? daylight.days.find(item => item.date === day) : undefined} />
       <TripForecast key={trip.id} tripId={trip.id} day={day} />
       {next ? <div className="created-link next-stop-card">
         <h3>{today ? "Next scheduled stop" : "First scheduled stop"}</h3>
         {standalone && photo && <Image className="next-stop-image" src={photo.src} alt="" width={640} height={150} />}
         <div className="next-stop-heading"><time>{next.start_time?.slice(0, 5)}</time><div><strong>{next.place.name}</strong><small>{next.duration_minutes} min{next.locked ? " · Locked" : ""}</small></div></div>
         {today && <LeaveBy tripId={trip.id} day={day} revision={trip.revision} from={before} to={next} />}
+        {today && onTrip && <RunningLate trip={trip} day={day} next={next} onTrip={onTrip} />}
+        {today && <button type="button" className="button secondary" onClick={() => toggle(next.id)}>
+          <Check size={15} aria-hidden="true" /> Done at {next.place.name}</button>}
         {next.notes && <p className="trip-note">{next.notes}</p>}
         {place && place.latitude !== null && place.longitude !== null && <a className="button quiet"
           href={`https://www.openstreetmap.org/?mlat=${place.latitude}&mlon=${place.longitude}#map=17/${place.latitude}/${place.longitude}`}
@@ -150,7 +169,9 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay }: 
         <StreetMap key={day} activities={mapped} selected={next?.id ?? null} previewIds={[]} routes={[]}
           onSelect={() => {}} onUnavailable={() => setMapOff(true)} />
       </section>}
-      {!!rows.length && <ul className="access-list">{rows.map(row => <li key={row.id}>
+      {!!rows.length && <ul className="access-list">{rows.map(row => <li key={row.id} data-done={done.has(row.id) || undefined}>
+        {today && <button type="button" className="done-toggle" aria-pressed={done.has(row.id)} onClick={() => toggle(row.id)}
+          aria-label={`Done at ${row.place.name}`}><Check size={16} aria-hidden="true" /></button>}
         <span>{row.start_time?.slice(0, 5) ?? "Any time"} · {row.place.name}
           {row.start_time && !trip.activity_starts[row.id] && <small>Check local start time</small>}
           {row.locked && <small><LockKeyhole size={13} aria-hidden="true" /> Locked commitment</small>}
@@ -175,6 +196,7 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay }: 
       <button type="button" className="button secondary" disabled={commitmentStatus === "loading"} onClick={() => snapshot(trip, commitments)}>
         <Download size={16} /> Download itinerary
       </button>
+      <Link className="button quiet" href={`/trips/${trip.id}/print`}><Printer size={16} aria-hidden="true" /> Print itinerary</Link>
     </section>
     {standalone && <nav className="travel-dock" aria-label="Day of travel"><a href="#travel-day"><CalendarDays size={17} /> Day plan</a><a href="#travel-commitments"><LockKeyhole size={16} /> Commitments</a><a href="#travel-offline"><Download size={16} /> Offline</a></nav>}
   </div>;

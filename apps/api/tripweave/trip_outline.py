@@ -24,7 +24,7 @@ from difflib import SequenceMatcher
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from . import assistant, day_checks, itinerary_edits, place_search, provider_budget, trips
+from . import assistant, day_checks, day_routes, itinerary_edits, place_search, provider_budget, trips
 from .models import AssistantMessage, Trip
 from .provider_http import ProviderUnavailable
 
@@ -238,17 +238,41 @@ def outlying(places: list[place_search.PlaceCandidate], center: tuple[float, flo
     return sorted(kept, key=popularity, reverse=True)[:DAY_TRIP_POOL]
 
 
-def drive_note(places: list[place_search.PlaceCandidate], center: tuple[float, float]) -> str:
+DriveTime = Callable[[tuple[float, float], place_search.PlaceCandidate], int | None]
+
+
+def drive_note(places: list[place_search.PlaceCandidate], center: tuple[float, float], drive: DriveTime | None = None) -> str:
     """What the drive means for the day: how long it takes each way, so the stops start later and end earlier.
 
-    A straight-line distance stretched for roads at a country road speed; the planner's own travel times come later."""
+    `drive` gives Google's drive time from the city to the day's main place when routing is on; without it (or when it
+    has no answer) a straight-line distance stretched for roads at a country road speed, and the note says so."""
     km = sum(_meters(center, (place.latitude, place.longitude)) for place in places) / max(1, len(places)) / 1000
-    minutes = day_checks.drive_minutes(km * 1000)
+    real = drive(center, places[0]) if drive and places else None
+    minutes = real or day_checks.drive_minutes(km * 1000)
     first = min(10 * 60, 8 * 60 + (minutes + 29) // 30 * 30)
-    last = day_checks.day_trip_last_end(km * 1000)
+    last = day_checks.day_trip_last_end(km * 1000, real)
     clock = lambda total: f"{total // 60:02d}:{total % 60:02d}"
-    return (f" The drive is about {minutes // 60} h {minutes % 60:02d} min each way from the city: the first stop starts no earlier "
-            f"than {clock(first)} and the last one ends by {clock(last)}, so the way back is not at night.")
+    source = "by Google Maps" if real else "a straight-line estimate"
+    return (f" The drive is about {minutes // 60} h {minutes % 60:02d} min each way from the city ({source}): the first stop starts "
+            f"no earlier than {clock(first)} and the last one ends by {clock(last)}, so the way back is not at night.")
+
+
+def google_drive(turn: "assistant.Turn") -> DriveTime | None:
+    """Google's drive time for a day trip, charged to the routes budget; None when routing is off. A failure or a spent
+    budget gives no answer, so that day falls back to the estimate."""
+    provider = turn.routes_provider
+    if provider is None:
+        return None
+
+    def drive(center: tuple[float, float], place: place_search.PlaceCandidate) -> int | None:
+        try:
+            found = day_routes.drive_time(provider, day_routes.Stop(id="city", latitude=center[0], longitude=center[1]),
+                                          day_routes.Stop(id=place.provider_id, latitude=place.latitude, longitude=place.longitude),
+                                          lambda key, count=1: provider_budget.reserve(turn.engine, key, count))
+        except (ProviderUnavailable, provider_budget.DailyLimitReached):
+            return None
+        return found.minutes if found else None
+    return drive
 
 
 def stay_middle(day: int, total: int, day_cities: dict[int, str] | None, city: str | None = None) -> bool:
@@ -264,7 +288,7 @@ def stay_middle(day: int, total: int, day_cities: dict[int, str] | None, city: s
 
 def settle_day_trips(plan: dict, outlying_areas: dict[str, str], pool: dict[str, place_search.PlaceCandidate] | None = None,
                      centers: dict[int, tuple[float, float]] | None = None, day_cities: dict[int, str] | None = None,
-                     area_cities: dict[str, str] | None = None) -> list[int]:
+                     area_cities: dict[str, str] | None = None, drive: "DriveTime | None" = None) -> list[int]:
     """Make every day all city or all day trip, and keep the day trips to one in three days.
 
     A day trip keeps only the places of its main area (a drive to two far places in opposite directions is no day), and its
@@ -288,7 +312,7 @@ def settle_day_trips(plan: dict, outlying_areas: dict[str, str], pool: dict[str,
             if "day trip" not in day["title"].casefold():
                 day["title"] = f"Day trip: {day['title']}"[:90]
             if pool and centers and day["day"] in centers:
-                day["theme"] = (day["theme"] + drive_note([pool[ref] for ref in day["place_refs"]], centers[day["day"]]))[:600]
+                day["theme"] = (day["theme"] + drive_note([pool[ref] for ref in day["place_refs"]], centers[day["day"]], drive))[:600]
             taken += 1
             found.append(day["day"])
         else:
@@ -298,7 +322,7 @@ def settle_day_trips(plan: dict, outlying_areas: dict[str, str], pool: dict[str,
 
 def force_day_trip(plan: dict, pool: dict[str, place_search.PlaceCandidate], outlying_areas: dict[str, str],
                    centers: dict[int, tuple[float, float]] | None = None, day_cities: dict[int, str] | None = None,
-                   area_cities: dict[str, str] | None = None) -> int | None:
+                   area_cities: dict[str, str] | None = None, drive: DriveTime | None = None) -> int | None:
     """When the traveller likes day trips and the model planned none, the middle day becomes a day trip to the best-known area.
 
     The model is asked to do this itself, but a city-only outline is the easy answer, and the nature the traveller asked
@@ -324,7 +348,7 @@ def force_day_trip(plan: dict, pool: dict[str, place_search.PlaceCandidate], out
     day["area"] = label
     day["theme"] = "A drive out of the city to the best-known places of this kind, with the day built around them."
     if centers and day["day"] in centers:
-        day["theme"] += drive_note([pool[ref] for ref in day["place_refs"]], centers[day["day"]])
+        day["theme"] += drive_note([pool[ref] for ref in day["place_refs"]], centers[day["day"]], drive)
     return day["day"]
 
 
@@ -450,9 +474,10 @@ def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:
     plan = clean(raw, len(trip["days"]), set(by_ref))
     centers = {day["day"]: (point.latitude, point.longitude) for day in trip["days"] if day["city"]
                and (point := assistant._city_point(day["city"]))}
-    settle_day_trips(plan, outlying_areas, by_ref, centers, day_cities, area_cities)
+    drive = google_drive(turn)
+    settle_day_trips(plan, outlying_areas, by_ref, centers, day_cities, area_cities, drive)
     if day_trips:
-        force_day_trip(plan, by_ref, outlying_areas, centers, day_cities, area_cities)
+        force_day_trip(plan, by_ref, outlying_areas, centers, day_cities, area_cities, drive)
     cover_interests(plan, by_ref, [*(trip["trip"]["preferences"].get("interests") or []),
                                    *(theme for theme in trip["trip"]["preferences"].get("themes") or [] if theme not in NO_PICK_THEMES)],
                     set(outlying_areas))

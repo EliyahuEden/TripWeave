@@ -117,6 +117,21 @@ class MoveActivity(Revision):
     position: int = Field(ge=0)
 
 
+class CopyTrip(Payload):
+    name: Name
+    start_date: date
+
+
+class CopyDay(Revision):
+    target_trip_id: str = Field(min_length=1, max_length=36)
+    target_day: date
+
+
+class DelayDay(Revision):
+    from_id: str
+    minutes: int = Field(ge=5, le=180)
+
+
 class SwapDays(Revision):
     first: date
     second: date

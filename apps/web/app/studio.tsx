@@ -34,10 +34,12 @@ import { ItineraryChat } from "./itinerary-chat";
 import { matchesPlaceCard, TripAssistant, type PlaceCard, type StopContext } from "./trip-assistant";
 import { StopPhoto, StopPhotoCredit } from "./stop-photo";
 import { PackingHints } from "./packing-hints";
+import { DaylightLine } from "./daylight";
+import { CopyDay, CopyTrip } from "./copy-tools";
 import { StudioNotes } from "./studio-notes";
 import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
 import { categoryIcons, dayColor } from "./planner-theme";
-import { ApiError, costLevel, dateLabel, dateRange, placePriceLevels, request, timezoneForDay, tripDays, drySwap, type Activity, type DayWeather, type ActivityDetails,
+import { ApiError, costLevel, dateLabel, dateRange, placePriceLevels, request, timezoneForDay, tripDays, drySwap, type Activity, type Daylight, type DayWeather, type ActivityDetails,
   type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type DayRoutes, type PlanningEvidence, type RouteLeg, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
 type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "history" | null;
@@ -76,6 +78,7 @@ export default function Studio() {
   const [references, setReferences] = useState<{ city: string; places: MapSuggestion[] }>();
   const [dayEvidence, setDayEvidence] = useState<{ key: string; values: PlanningEvidence }>();
   const [weather, setWeather] = useState<{ key: string; days: DayWeather[] }>();
+  const [daylight, setDaylight] = useState<{ key: string; days: Daylight[] }>();
   const [dayRoutes, setDayRoutes] = useState<{ key: string; values: DayRoutes | "daily-limit" }>();
   const [fixedItems, setFixedItems] = useState<{ key: string; items: Commitment[] }>();
   const [unavailable, setUnavailable] = useState<"sign-in" | "access" | null>(null);
@@ -158,6 +161,7 @@ export default function Studio() {
     if (!weatherKey) return;
     let live = true;
     request<DayWeather[]>(`/trips/${weatherKey.split("/")[0]}/weather`).then(days => { if (live) setWeather({ key: weatherKey, days }); }, () => {});
+    request<Daylight[]>(`/trips/${weatherKey.split("/")[0]}/daylight`).then(days => { if (live) setDaylight({ key: weatherKey, days }); }, () => {});
     return () => { live = false; };
   }, [weatherKey]);
 
@@ -938,6 +942,7 @@ export default function Studio() {
       </button></li>;
     })}</ol>
     {weather?.key === weatherKey && <PackingHints days={weather.days} />}
+    {!preview && <CopyTrip trip={trip} />}
     <section className="tp-overview-section" aria-labelledby="unplanned-title">
       <h3 id="unplanned-title">To be planned</h3>
       {trip.activities.some(item => !item.start_time) ? <ul className="tp-unplanned">
@@ -970,6 +975,13 @@ export default function Studio() {
           {sky.rain_mm >= 3 ? <CloudRain size={13} aria-hidden="true" /> : <CloudSun size={13} aria-hidden="true" />}
           <span>{sky.low_c === sky.high_c ? sky.high_c : `${sky.low_c}–${sky.high_c}`} °C · {sky.rain_mm >= 0.5 ? `${sky.rain_mm} mm rain, 8 am to 8 pm` : "Dry, 8 am to 8 pm"} ·{" "}
             <a href="https://www.met.no/en" target="_blank" rel="noreferrer">MET Norway</a></span></p>}
+        <DaylightLine className="tp-daylight"
+          day={daylight?.key === weatherKey ? daylight.days.find(item => item.date === day) : undefined} />
+        {!preview && !timelinePreview && activities.some(stop => !stop.locked && stop.place.category !== "Stay") &&
+          <CopyDay key={trip.id + day} trip={trip} day={day} trips={trips} onTrip={value => {
+            sync(value);
+            setHistory(previous => ({ revision: value.revision, past: [...(previous?.revision === trip.revision ? previous.past.slice(-19) : []), trip.revision], future: [] }));
+          }} />}
         {rainy && <div className="tp-day-rain" role="note">
           <p>Rain is likely and {rainy.outdoor} stops are outdoors.{!rainy.dry && " No dry day in this city to swap with."}</p>
           {rainy.dry && timelineEditable && <button type="button" className="button quiet" disabled={busy} onClick={() => run(async () => {

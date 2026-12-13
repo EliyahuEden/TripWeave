@@ -196,7 +196,8 @@ def save_checkpoint(db: Session, trip: Trip, revision: int):
 
 
 # Whole-itinerary edits that version history (and the studio's Undo) must be able to step back over.
-CHECKPOINTED = ("itinerary.version_restored", "itinerary.day_restored", "itinerary.days_swapped")
+CHECKPOINTED = ("itinerary.version_restored", "itinerary.day_restored", "itinerary.days_swapped",
+                "itinerary.day_delayed", "itinerary.day_copied")
 
 
 def bump(

@@ -6,6 +6,26 @@ new computer, and again December 11 (the UI review, one-day AI planning and the 
 
 ## Where things stand (December 12, 2026)
 
+**December 13, second round, not committed yet:** six more additions. Full runs passed: backend 409, main browser 172
+(4 skipped), AI browser 36, `tsc` and the build clean.
+- **Running late** (`running-late.tsx`, `POST /trips/{id}/days/{day}/delay`): in Trip mode, today only, +15/+30/+60 min
+  moves the next stop and every later unlocked timed stop in one save. Locked stops keep their time. It refuses to push
+  a stop past midnight, and it can be undone.
+- **Check off stops** (`done-stops.ts`): ticks are kept on the device in localStorage, not in the shared trip. Once a
+  stop is ticked, the next stop and "Leave by" count from it.
+- **Day-trip drive time:** `trip_outline.google_drive` asks Google Routes for one drive (city to the day's main place),
+  charged to `TRIPWEAVE_ROUTE_ELEMENT_MAX_MICROS`, and falls back to the straight-line estimate. The note says which.
+  The later day checks (`day_trip_last_end` after a save) still use the estimate.
+- **Sunrise and sunset** (`GET /trips/{id}/daylight`, `day_checks.sunrise`): worked out per day for the day's city in
+  its time zone, with no API. A city missing from the offline city index gets no times. Shown in the studio day header,
+  Trip mode and the print page. Kept offline by the service worker.
+- **Printable itinerary** at `/trips/{id}/print`: one day per printed page, with stops, notes, bookings and sunrise
+  and sunset. Linked from the studio menu and Trip mode.
+- **Copy a trip or a day** (`trip_copy.py`, `copy-tools.tsx`): `POST /trips/{id}/copy` makes a new trip on new dates,
+  and `POST /trips/{id}/days/{day}/copy` copies into a day of any trip you can edit (undoable). Hotels and locked
+  bookings stay behind. Copied times are kept only on a day with no timed stops yet.
+- The time-based Trip mode tests (`trip-mode-today.spec.ts`, leave-by) skip after 19:00 Lisbon time.
+
 **December 13, not committed yet:** six additions. Full runs passed: backend 405, main browser 163 (3 skipped), AI
 browser 36, `tsc` and the build clean.
 - **Rainy-day swap.** `POST /trips/{id}/days/swap` swaps two days' stops in one save. Hotels stay on their nights,
