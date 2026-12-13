@@ -1,0 +1,213 @@
+"""The AI trip assistant: chat, day planning, the trip outline and the places it finds."""
+
+import json
+import os
+from datetime import date
+from typing import Annotated
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from .. import assistant, day_routes, itinerary_edits, itinerary_versions, operations, place_search, prompt_model, schemas, trip_outline, trip_prompt, trips
+from .context import AppContext
+from ..models import AssistantMessage
+
+
+def register(app: FastAPI, ctx: AppContext) -> None:
+    engine, redis, DB, Actor, finish = ctx.engine, ctx.redis, ctx.DB, ctx.Actor, ctx.finish
+
+    class AssistantAsk(schemas.Payload):
+        text: Annotated[str, Field(min_length=1, max_length=2000)]
+        stop_context: assistant.StopContext | None = None
+
+    class AssistantState(BaseModel):
+        available: bool
+        live_places: bool
+        messages: list[assistant.MessageView]
+
+    @app.get("/api/v1/assistant/capabilities")
+    def assistant_capabilities() -> dict[str, bool]:
+        return {"available": assistant.configured() is not None, "live_places": place_search.configured() is not None}
+
+    @app.get("/api/v1/trips/{trip_id}/assistant")
+    def assistant_state(trip_id: str, user: Actor, db: DB) -> AssistantState:
+        trips.trip_access(db, trip_id, user.id, allow_draft=True)
+        return AssistantState(available=assistant.configured() is not None,
+                              live_places=place_search.configured() is not None,
+                              messages=assistant.history(db, trip_id))
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/messages")
+    def ask_assistant(trip_id: str, data: AssistantAsk, user: Actor, db: DB):
+        trips.trip_access(db, trip_id, user.id, write=True, allow_draft=True)
+        if data.stop_context:
+            target = trips.get_activity(db, trip_id, data.stop_context.activity_id)
+            if data.stop_context.intent == "alternatives" and target.locked:
+                raise HTTPException(422, "This stop is locked and cannot be replaced.")
+        actor = user.id
+        db.rollback()
+        model = assistant.configured()
+        if model is None:
+            raise HTTPException(503, "The AI assistant is not set up on this server yet.")
+        operations.rate_limit(redis, "assistant", actor)
+        events = assistant.run_turn(engine, trip_id, actor, data.text.strip(), model, place_search.configured(),
+                                  routes=day_routes.configured(), context=data.stop_context)
+
+        def lines():
+            for event in events:
+                yield json.dumps(event, default=lambda value: value.model_dump(mode="json")) + "\n"
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    class DayAsk(schemas.Payload):
+        day: Annotated[int, Field(ge=1, le=366)]
+        text: Annotated[str, Field(min_length=1, max_length=2000)]
+
+    class PlanDays(schemas.Payload):
+        days: Annotated[list[DayAsk], Field(min_length=1, max_length=31)]
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/plan-days")
+    def plan_days(trip_id: str, data: PlanDays, user: Actor, db: DB):
+        """Plan several days at once, one assistant turn each, side by side. Events carry their day."""
+        trips.trip_access(db, trip_id, user.id, write=True, allow_draft=True)
+        if len({ask.day for ask in data.days}) != len(data.days):
+            raise HTTPException(422, "Each day can be asked for once.")
+        actor = user.id
+        db.rollback()
+        model = assistant.configured()
+        if model is None:
+            raise HTTPException(503, "The AI assistant is not set up on this server yet.")
+        operations.rate_limit(redis, "assistant", actor)
+        events = assistant.plan_days(engine, trip_id, actor, [(ask.day, ask.text.strip()) for ask in data.days], model,
+                                     place_search.configured(), routes=day_routes.configured())
+
+        def lines():
+            for event in events:
+                yield json.dumps(event, default=lambda value: value.model_dump(mode="json")) + "\n"
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/outline")
+    def outline_trip(trip_id: str, user: Actor, db: DB):
+        """Lay the trip out before its days are filled: one area and theme per day, from real popular places."""
+        trips.trip_access(db, trip_id, user.id, write=True, allow_draft=True)
+        actor = user.id
+        db.rollback()
+        model, places = assistant.configured(), place_search.configured()
+        if model is None:
+            raise HTTPException(503, "The AI assistant is not set up on this server yet.")
+        if places is None:
+            raise HTTPException(503, "Live place search is off, so the trip can't be outlined. Plan the days directly instead.")
+        operations.rate_limit(redis, "assistant", actor)
+        events = trip_outline.run(engine, trip_id, actor, model, places)
+
+        def lines():
+            for event in events:
+                yield json.dumps(event, default=lambda value: value.model_dump(mode="json")) + "\n"
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/undo")
+    def undo_assistant_edit(trip_id: str, message_id: str, data: schemas.Revision, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        row = db.get(AssistantMessage, message_id)
+        if row is None or row.trip_id != trip_id or row.base_revision is None:
+            raise HTTPException(404, "This assistant change was not found.")
+        if row.state != "applied" or row.applied_revision != trip.revision:
+            raise HTTPException(409, "The trip changed after this edit. Use version history to go back.")
+        itinerary_versions.restore(db, trip, row.base_revision, data.revision, user.id)
+        row.state = "undone"
+        return finish(db, trip, role)
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/undo-day")
+    def undo_planned_day(trip_id: str, message_id: str, data: schemas.Revision, user: Actor, db: DB) -> schemas.TripView:
+        # A day planned side by side with others: put back just the days that answer changed, since the whole-trip
+        # undo would take the sibling days with it.
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        row = db.get(AssistantMessage, message_id)
+        planned = (row.content or {}).get("planned_days") if row and row.trip_id == trip_id else None
+        if not planned or row.base_revision is None or row.applied_revision is None or row.state == "undone":
+            raise HTTPException(404, "This planned day was not found.")
+        itinerary_versions.restore_days(db, trip, row.base_revision, row.applied_revision,
+                                        {date.fromisoformat(day) for day in planned}, data.revision, user.id)
+        row.state = "undone"
+        return finish(db, trip, role)
+
+    class AddFoundPlace(schemas.Revision):
+        day: date
+        message_id: Annotated[str, Field(min_length=1, max_length=80)] | None = None
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/places/{ref}/add")
+    def add_found_place(trip_id: str, ref: str, data: AddFoundPlace, user: Actor, db: DB) -> schemas.TripView:
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        card = assistant.find_card(db, trip_id, ref.upper(), data.message_id)
+        if card is None:
+            raise HTTPException(404, "This place is no longer in the conversation.")
+        if trip.revision != data.revision:
+            raise HTTPException(409, "Trip changed or is archived. The latest version will be loaded.")
+        days = itinerary_edits.trip_days(db, trip)
+        if data.day not in days:
+            raise HTTPException(422, "Choose a day within the trip dates.")
+        operation = {"action": "add", "day": days.index(data.day) + 1, "place_ref": "add", "activity_id": None,
+                     "position": None, "start_time": None, "duration_minutes": None, "notes": None}
+        try:
+            itinerary_edits.apply(db, trip, user.id, [operation], {"add": assistant._ref_from_card(card)})
+        except itinerary_edits.EditError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return finish(db, trip, role)
+
+    class ReplaceFoundPlace(schemas.Revision):
+        message_id: Annotated[str, Field(min_length=1, max_length=80)]
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/places/{ref}/replace")
+    def replace_found_place(trip_id: str, ref: str, data: ReplaceFoundPlace, user: Actor, db: DB):
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        if trip.revision != data.revision:
+            raise HTTPException(409, "Trip changed. Reload before replacing this stop.")
+        answer = db.get(AssistantMessage, data.message_id)
+        if answer is None or answer.trip_id != trip_id or answer.role != "assistant":
+            raise HTTPException(404, "These recommendations were not found.")
+        context = (answer.content or {}).get("stop_context") or {}
+        card = assistant.find_card(db, trip_id, ref.upper(), data.message_id)
+        if context.get("intent") != "alternatives" or card is None:
+            raise HTTPException(422, "Find alternatives for the stop before replacing it.")
+        checks: dict[str, list[str]] = {}
+        before = trip.revision
+        try:
+            changes, warnings = itinerary_edits.apply(
+                db, trip, user.id, [{"action": "replace", "activity_id": context["activity_id"], "place_ref": "selected"}],
+                {"selected": assistant._ref_from_card(card)}, review=checks,
+            )
+        except itinerary_edits.EditError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        updated = assistant.save_answer(db, trip.id, user.id, {
+            "changes": changes, "warnings": warnings, "visit_checks": [issue for day in checks.values() for issue in day],
+        }, before, trip.revision)
+        return {"message": assistant.view(updated), "trip": finish(db, trip, role)}
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/keep")
+    def keep_assistant_edit(trip_id: str, message_id: str, user: Actor, db: DB) -> assistant.MessageView:
+        trips.trip_access(db, trip_id, user.id, write=True, allow_draft=True)
+        row = db.get(AssistantMessage, message_id)
+        if row is None or row.trip_id != trip_id or row.state not in ("applied", "kept"):
+            raise HTTPException(404, "This assistant change was not found.")
+        row.state = "kept"
+        db.commit()
+        return assistant.view(row)
+
+    @app.post("/api/v1/trip-briefs/model-interpret")
+    def interpret_with_model(data: trip_prompt.AssistedPrompt, user: Actor, db: DB) -> trip_prompt.PromptBrief:
+        if user.email is None:
+            raise HTTPException(403, "Sign in with an email account to use model assistance.")
+        provider = prompt_model.configured()
+        local = trip_prompt.interpret(data)
+        # Release the read transaction before acquiring a budget reservation on another connection.
+        email = user.email
+        db.rollback()
+        if provider is None or redis is None or os.getenv("TRIPWEAVE_RATE_LIMITS") != "1":
+            return local.model_copy(update={"interpretation": "local_fallback"})
+        operations.rate_limit(redis, "brief", email)
+        return prompt_model.enrich(engine, provider, data.prompt, local)
