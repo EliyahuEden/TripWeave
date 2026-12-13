@@ -107,6 +107,12 @@ def suggest_timezone(name: str) -> tuple[bool, str | None]:
     return bool(zones), next(iter(zones)) if len(zones) == 1 else None
 
 
+def largest_population(name: str) -> int:
+    """The population of the biggest place called exactly `name`, or 0 when there is none."""
+    _, candidates = matching(name, exact=True)
+    return max((entry.population for entry in candidates), default=0)
+
+
 def search(q: str) -> list[City]:
     city, candidates = matching(q)
     ranked = heapq.nsmallest(16, candidates, key=lambda entry: (entry.key != city, -entry.population, entry.name, entry.id))

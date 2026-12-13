@@ -7,6 +7,8 @@ from pathlib import Path
 from tripweave import trip_prompt
 
 CASES = Path(__file__).with_name("prompt_cases.json")
+# Written before the reader was tuned on CASES, and never used for tuning: they show whether a fix generalizes.
+HOLDOUT = Path(__file__).with_name("prompt_cases_holdout.json")
 FIELDS = ("destinations", "start_date", "end_date", "duration_days", "travelers", "pace", "interests")
 
 
@@ -32,9 +34,9 @@ def _want(expect: dict, field: str):
     return set(value) if field == "interests" else value
 
 
-def score(read) -> dict:
+def score(read, cases_file: Path = CASES) -> dict:
     """Runs every case through `read(prompt) -> PromptBrief` and counts the fields it got right."""
-    cases = json.loads(CASES.read_text(encoding="utf-8"))
+    cases = json.loads(cases_file.read_text(encoding="utf-8"))
     fields = {field: [0, 0] for field in FIELDS}
     rows = []
     for case in cases:

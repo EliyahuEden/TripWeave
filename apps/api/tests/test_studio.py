@@ -1339,7 +1339,8 @@ def test_prompt_model_requires_consent_and_preserves_local_facts(studio, monkeyp
         assert model_calls[0]["input"] == '{"request": "' + prompt + '"}'
         for _ in range(2):
             fallback = client.post(route, json={"prompt": prompt, "consent": True}).json()
-            assert fallback["interpretation"] == "local_fallback" and fallback["travelers"] is None
+            # The local reading stands: "my partner and me" is two travellers, whatever the model last said.
+            assert fallback["interpretation"] == "local_fallback" and fallback["travelers"] == 2
         assert len(model_calls) == 2
         assert rate_calls.count((signal, "brief", "brief@example.com")) == 3
 

@@ -1,12 +1,12 @@
 {
  "mode": "free",
- "ran_at": "2026-12-13T15:24:44+00:00",
+ "ran_at": "2026-12-13T15:46:18+00:00",
  "prompts": {
   "cases": 25,
-  "all_fields_right": 3,
+  "all_fields_right": 24,
   "fields": {
    "destinations": {
-    "right": 6,
+    "right": 24,
     "of": 25
    },
    "start_date": {
@@ -18,19 +18,19 @@
     "of": 13
    },
    "duration_days": {
-    "right": 9,
+    "right": 12,
     "of": 12
    },
    "travelers": {
-    "right": 10,
+    "right": 14,
     "of": 14
    },
    "pace": {
-    "right": 7,
+    "right": 8,
     "of": 8
    },
    "interests": {
-    "right": 14,
+    "right": 25,
     "of": 25
    }
   },
@@ -47,320 +47,83 @@
    },
    {
     "id": "p03",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "tokyo"
-      ],
-      "got": [
-       "october"
-      ]
-     },
-     {
-      "field": "duration_days",
-      "want": 7,
-      "got": null
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p04",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "paris"
-      ],
-      "got": []
-     },
-     {
-      "field": "travelers",
-      "want": 1,
-      "got": null
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Culture",
-       "Food"
-      ],
-      "got": [
-       "Culture"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p05",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "barcelona",
-       "madrid"
-      ],
-      "got": [
-       "barcelona"
-      ]
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Nature",
-       "Sightseeing"
-      ],
-      "got": [
-       "Sightseeing"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p06",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "chengdu"
-      ],
-      "got": [
-       "april 2027, pandas",
-       "sichuan food, slow pace"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p07",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "new york"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p08",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "kyoto",
-       "osaka"
-      ],
-      "got": [
-       "gardens",
-       "kyoto",
-       "osaka, temples"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p09",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "vienna"
-      ],
-      "got": []
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Culture",
-       "Food"
-      ],
-      "got": [
-       "Culture"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p10",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "interests",
-      "want": [
-       "Nature"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p11",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "duration_days",
-      "want": 5,
-      "got": null
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p12",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "istanbul"
-      ],
-      "got": []
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Culture",
-       "Food"
-      ],
-      "got": [
-       "Food"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p13",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "budapest",
-       "prague"
-      ],
-      "got": [
-       "prague"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p14",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "amsterdam"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p15",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "rome"
-      ],
-      "got": []
-     },
-     {
-      "field": "pace",
-      "want": "active",
-      "got": null
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Culture",
-       "Food"
-      ],
-      "got": [
-       "Culture"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p16",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "busan",
-       "seoul"
-      ],
-      "got": [
-       "seoul"
-      ]
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Food",
-       "Nature",
-       "Shopping"
-      ],
-      "got": [
-       "Food",
-       "Shopping"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p17",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "edinburgh"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p18",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "mexico"
-      ],
-      "got": []
-     },
-     {
-      "field": "travelers",
-      "want": 3,
-      "got": null
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Culture",
-       "Food"
-      ],
-      "got": [
-       "Food"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p19",
@@ -369,93 +132,28 @@
    },
    {
     "id": "p20",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "bangkok"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p21",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "singapore"
-      ],
-      "got": [
-       "july 2027"
-      ]
-     },
-     {
-      "field": "travelers",
-      "want": 4,
-      "got": 2
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p22",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "berlin"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p23",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "duration_days",
-      "want": 7,
-      "got": null
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Nature"
-      ],
-      "got": []
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p24",
-    "ok": false,
-    "wrong": [
-     {
-      "field": "destinations",
-      "want": [
-       "dubrovnik",
-       "split"
-      ],
-      "got": [
-       "dubrovnik"
-      ]
-     },
-     {
-      "field": "interests",
-      "want": [
-       "Nature",
-       "Sightseeing"
-      ],
-      "got": [
-       "Sightseeing"
-      ]
-     }
-    ]
+    "ok": true,
+    "wrong": []
    },
    {
     "id": "p25",
@@ -469,22 +167,260 @@
       "got": [
        "me"
       ]
-     },
+     }
+    ]
+   }
+  ]
+ },
+ "prompts_held_out": {
+  "cases": 15,
+  "all_fields_right": 3,
+  "fields": {
+   "destinations": {
+    "right": 13,
+    "of": 15
+   },
+   "start_date": {
+    "right": 6,
+    "of": 6
+   },
+   "end_date": {
+    "right": 6,
+    "of": 6
+   },
+   "duration_days": {
+    "right": 8,
+    "of": 8
+   },
+   "travelers": {
+    "right": 8,
+    "of": 9
+   },
+   "pace": {
+    "right": 2,
+    "of": 4
+   },
+   "interests": {
+    "right": 4,
+    "of": 14
+   }
+  },
+  "rows": [
+   {
+    "id": "h01",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h02",
+    "ok": false,
+    "wrong": [
      {
-      "field": "travelers",
-      "want": 2,
+      "field": "interests",
+      "want": [
+       "Food",
+       "Shopping"
+      ],
+      "got": [
+       "Shopping"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "h03",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "pace",
+      "want": "relaxed",
       "got": null
      },
      {
       "field": "interests",
       "want": [
        "Food",
+       "Sightseeing"
+      ],
+      "got": [
+       "Food"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "h04",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "h05",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h06",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "cusco",
+       "lima"
+      ],
+      "got": [
+       "cusco",
+       "lima",
+       "peru"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "h07",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "pace",
+      "want": "relaxed",
+      "got": null
+     }
+    ]
+   },
+   {
+    "id": "h08",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Food",
        "Nature",
-       "Shopping"
+       "Sightseeing"
       ],
       "got": [
        "Food",
        "Nature"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "h09",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": [
+       "Culture"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "h10",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "travelers",
+      "want": 3,
+      "got": null
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Food",
+       "Sightseeing"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "h11",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "lucerne",
+       "zurich"
+      ],
+      "got": [
+       "zurich"
+      ]
+     },
+     {
+      "field": "interests",
+      "want": [
+       "Nature"
+      ],
+      "got": []
+     }
+    ]
+   },
+   {
+    "id": "h12",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": [
+       "Food"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "h13",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h14",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food"
+      ],
+      "got": [
+       "Culture"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "h15",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Nature"
+      ],
+      "got": [
+       "Culture"
       ]
      }
     ]
@@ -498,7 +434,7 @@
    "fault_cases": 18,
    "grounded": 24,
    "no_conflicts": 24,
-   "median_seconds": 0.04,
+   "median_seconds": 0.06,
    "budget_micros": 2788000
   },
   "rows": [
@@ -513,7 +449,7 @@
     "dinner": true,
     "model_calls": 4,
     "budget_micros": 144000,
-    "seconds": 0.9,
+    "seconds": 0.88,
     "saved": [
      "2027-05-10 09:30 Sightseeing: Top Sights 1",
      "2027-05-10 12:30 Food: Top Sights 2",
@@ -533,7 +469,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.06,
     "saved": [
      "2027-05-10 10:00 Sightseeing: Top Sights 1",
      "2027-05-10 13:00 Food: Top Sights 2",
@@ -551,7 +487,7 @@
     "dinner": true,
     "model_calls": 4,
     "budget_micros": 144000,
-    "seconds": 0.05,
+    "seconds": 0.08,
     "saved": [
      "2027-04-12 09:00 Sightseeing: Top Sights 1",
      "2027-04-12 12:30 Food: Top Sights 2",
@@ -571,7 +507,7 @@
     "dinner": true,
     "model_calls": 5,
     "budget_micros": 164000,
-    "seconds": 0.07,
+    "seconds": 0.1,
     "saved": [
      "2027-04-12 09:00 Sightseeing: Top Sights 1",
      "2027-04-12 12:30 Food: Top Sights 2",
@@ -591,7 +527,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.06,
     "saved": [
      "2027-04-05 09:00 Sightseeing: Top Sights 1",
      "2027-04-05 12:00 Food: Top Sights 2",
@@ -609,7 +545,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.06,
     "saved": [
      "2027-05-10 --:-- Sightseeing: Top Sights 1",
      "2027-05-10 --:-- Food: Top Sights 2",
@@ -627,7 +563,7 @@
     "dinner": false,
     "model_calls": 4,
     "budget_micros": 112000,
-    "seconds": 0.05,
+    "seconds": 0.07,
     "saved": [
      "2027-05-10 10:00 Sightseeing: Top Sights 1",
      "2027-05-10 13:00 Food: Top Sights 2"
@@ -644,7 +580,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.02,
+    "seconds": 0.04,
     "saved": []
    },
    {
@@ -658,7 +594,7 @@
     "dinner": false,
     "model_calls": 4,
     "budget_micros": 112000,
-    "seconds": 0.07,
+    "seconds": 0.09,
     "saved": [
      "2027-05-10 10:00 Sightseeing: Top Sights 1",
      "2027-05-10 16:00 Food: Top Sights 2"
@@ -675,7 +611,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.02,
+    "seconds": 0.03,
     "saved": []
    },
    {
@@ -689,7 +625,7 @@
     "dinner": false,
     "model_calls": 4,
     "budget_micros": 112000,
-    "seconds": 0.04,
+    "seconds": 0.06,
     "saved": [
      "2027-05-10 10:00 Sightseeing: Top Sights 1"
     ]
@@ -705,7 +641,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.02,
+    "seconds": 0.03,
     "saved": []
    },
    {
@@ -719,7 +655,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.06,
     "saved": [
      "2027-05-10 12:00 Sightseeing: Top Sights 1",
      "2027-05-10 13:40 Food: Top Sights 2"
@@ -736,7 +672,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.06,
     "saved": [
      "2027-04-12 09:00 Sightseeing: Top Sights 1",
      "2027-04-12 10:40 Food: Top Sights 2",
@@ -754,7 +690,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.06,
     "saved": [
      "2027-05-10 12:30 Food: Top Sights 2",
      "2027-05-10 19:00 Sightseeing: Top Sights 1"
@@ -771,7 +707,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.04,
+    "seconds": 0.06,
     "saved": [
      "2027-04-12 10:00 Sightseeing: Top Sights 3",
      "2027-04-12 14:00 Food: Top Sights 2",
@@ -789,7 +725,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.02,
+    "seconds": 0.04,
     "saved": []
    },
    {
@@ -803,7 +739,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.02,
+    "seconds": 0.04,
     "saved": []
    },
    {
@@ -817,7 +753,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.02,
+    "seconds": 0.03,
     "saved": []
    },
    {
@@ -831,7 +767,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.02,
+    "seconds": 0.03,
     "saved": []
    },
    {
@@ -845,7 +781,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 60000,
-    "seconds": 0.03,
+    "seconds": 0.05,
     "saved": [
      "2027-05-10 13:00 Food: Family lunch"
     ]
@@ -861,7 +797,7 @@
     "dinner": false,
     "model_calls": 3,
     "budget_micros": 92000,
-    "seconds": 0.01,
+    "seconds": 0.03,
     "saved": []
    },
    {
@@ -875,7 +811,7 @@
     "dinner": false,
     "model_calls": 14,
     "budget_micros": 280000,
-    "seconds": 0.05,
+    "seconds": 0.1,
     "saved": []
    },
    {
@@ -889,7 +825,7 @@
     "dinner": false,
     "model_calls": 14,
     "budget_micros": 280000,
-    "seconds": 0.06,
+    "seconds": 0.1,
     "saved": []
    }
   ]

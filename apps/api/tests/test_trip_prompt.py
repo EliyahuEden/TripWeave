@@ -68,3 +68,36 @@ def test_a_region_name_offers_its_biggest_places():
     from tripweave import city_index
     assert city_index.search("bali")[0].region == "Bali"
     assert city_index.search("paris")[0].country_code == "FR"  # a famous city still beats a region
+
+
+@pytest.mark.parametrize("text, names", [
+    ("Tokyo for a week in October with my family of four", ["Tokyo"]),
+    ("Prague and Budapest in 8 days, beer, old town, castles", ["Prague", "Budapest"]),
+    ("Mexico City for 5 days, tacos and murals", ["Mexico City"]),
+    ("Chengdu for 4 days in April 2027, pandas and Sichuan food", ["Chengdu"]),
+    ("Christmas markets in Vienna, 3 days", ["Vienna"]),  # a small town called Christmas is not read as a place
+    ("Nice weather matters. 3 days in Porto", ["Porto"]),  # an everyday word starting a sentence
+    ("A weekend in Nice, 2 days", ["Nice"]),
+])
+def test_cities_are_found_wherever_they_are_named(text, names):
+    assert [city.name for city in read(text).destinations] == names
+
+
+@pytest.mark.parametrize("text, days", [
+    ("Cape Town for a week", 7), ("Two weeks in Lima and Cusco", 14), ("London, 4 nights", 5), ("Rome for 3 days", 3),
+])
+def test_trip_length_in_weeks_or_nights(text, days):
+    assert read(text).duration_days == days
+
+
+@pytest.mark.parametrize("text, size", [
+    ("Paris, 3 days, just me", 1), ("Lisbon with my partner and me", 2), ("Rome, three of us", 3),
+    ("Singapore with 2 kids and 2 adults", 4), ("Berlin with 3 friends", 3),
+])
+def test_group_size_from_everyday_wording(text, size):
+    assert read(text).travelers == size
+
+
+def test_a_landmark_named_after_a_city_is_not_a_destination():
+    brief = read("Plan three days in Lisbon from 2027-05-10 to 2027-05-12. Keep it relaxed with gardens and Belém Tower.")
+    assert [city.name for city in brief.destinations] == ["Lisbon"]

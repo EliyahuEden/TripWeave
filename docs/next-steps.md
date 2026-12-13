@@ -20,8 +20,10 @@ new computer, and again December 11 (the UI review, one-day AI planning and the 
   The paid run was done on 2026-12-13: 5 real days, 36 stops, all grounded, no conflicts, about $0.60 of budget a
   day. The $3 cap ran out on the last day. Meals were measured on 2 days only (a bug in the harness, now fixed).
 - New README with the pitch, the architecture diagram, the AI design and badges. There is no live link yet.
-- Next: improve the request reader without AI (destinations and interests) and raise the floor in `test_evals.py`.
-  Then cut the cost of a planned day (fewer searches, cached searches across days), and deploy so the README can link
+- The request reader without AI now reads 24 of 25 requests fully right (was 3), and 3 of 15 held-out requests
+  (was 0; destinations 13 of 15). Interests still don't carry over to new wording, and the city index lacks some
+  English names (Lucerne, Seville, Marrakech). See evaluation.md.
+- Next: cut the cost of a planned day (fewer searches, cached searches across days), and deploy so the README can link
   a live demo.
 
 **December 13, second round (committed as a4ce016):** six more additions. Full runs passed: backend 409, main browser 172

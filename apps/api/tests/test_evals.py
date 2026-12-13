@@ -26,8 +26,7 @@ def test_every_scripted_planning_mistake_is_caught_and_saved_days_hold_up(tmp_pa
 
 
 def test_reading_trip_requests_does_not_get_worse():
-    result = prompt_eval.score(prompt_eval.local)
-    # The numbers when the harness was added; raise them as the reader improves.
-    assert result["all_fields_right"] >= 3
-    assert result["fields"]["start_date"]["right"] == result["fields"]["start_date"]["of"]
-    assert result["fields"]["destinations"]["right"] >= 6
+    tuned, held_out = prompt_eval.score(prompt_eval.local), prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT)
+    # The numbers after the reader was last improved; raise them as it gets better. (They started at 3 of 25 and 0 of 15.)
+    assert tuned["all_fields_right"] >= 24
+    assert held_out["all_fields_right"] >= 3 and held_out["fields"]["destinations"]["right"] >= 13

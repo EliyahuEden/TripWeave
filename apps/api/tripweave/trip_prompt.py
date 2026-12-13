@@ -21,11 +21,12 @@ EXPLICIT_DATE = re.compile(rf"\b(?:\d{{4}}-\d{{2}}-\d{{2}}|({MONTH_PATTERN})\.? 
 MONTH_RANGE = re.compile(rf"\b({MONTH_PATTERN})\.? (\d{{1,2}})(?:st|nd|rd|th)?\s*(?:to|until|through|[-–—])\s*"
                          rf"(?:({MONTH_PATTERN})\.? )?(\d{{1,2}})(?:st|nd|rd|th)?,? (\d{{4}})\b")
 INTERESTS: dict[Category, str] = {
-    "Culture": r"culture|cultural|history|historic|heritage|museums?|temples?|monasteries|castles?|palaces?|cathedrals?|churches|galleries",
-    "Nature": r"nature|parks?|gardens?|outdoors|wildlife|pandas?",
-    "Food": r"food|markets?|dining|street food",
+    "Culture": r"culture|cultural|history|historic|heritage|museums?|temples?|monasteries|castles?|palaces?|cathedrals?|churches"
+               r"|mosques?|galleries|murals?|street art",
+    "Nature": r"nature|parks?|gardens?|outdoors|wildlife|pandas?|beach(?:es)?|hik(?:e|es|ing)|waterfalls?|swimming",
+    "Food": r"food|markets?|dining|street food|cafes?|coffee|gelato|cakes?|tacos?",
     "Sightseeing": r"sightseeing|architecture|landmarks?|viewpoints?|old towns?|old city",
-    "Shopping": r"shopping|shops?|boutiques?|souvenirs?",
+    "Shopping": r"shopping|shops?|boutiques?|souvenirs?|souks?|bazaars?",
 }
 # Interests the trip form keeps as "themes" because they are not place categories.
 THEMES = {
@@ -39,7 +40,7 @@ THEMES = {
 PACE_SIGNALS: dict[StarterPace, str] = {
     "relaxed": r"relaxed|slow pace|slow-paced|easygoing|leisurely",
     "balanced": r"balanced|moderate pace",
-    "active": r"active|fast pace|fast-paced|packed|adventurous",
+    "active": r"active|fast pace|fast-paced|packed|adventurous|busy",
 }
 NUMBERS = {name: value for value, name in enumerate(
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(), start=1
@@ -49,8 +50,23 @@ NUMBER_PATTERN = r"\d{1,3}|" + "|".join(NUMBERS)
 GROUP_SIZES = (
     (rf"family of ({NUMBER_PATTERN})", None),
     (r"couple|honeymoon|(?:with|and) (?:my|our) (?:partner|wife|husband|girlfriend|boyfriend|fianc[eé]e?)", 2),
-    (r"solo|on my own|by myself|alone", 1),
+    (r"(?:my|our) partner and (?:me|i)|me and my (?:partner|wife|husband|girlfriend|boyfriend|fianc[eé]e?)", 2),
+    (r"solo|on my own|by myself|alone|just me", 1),
 )
+# "three of us", "the two of us": the whole group, counting the writer.
+GROUP_OF_US = re.compile(rf"\b(?:the\s+)?({NUMBER_PATTERN})\s+of\s+us\b")
+# Capitalised words in the request, up to three in a row ("Mexico City", "Hoi An"), to look up as city names.
+NAME_WORDS = re.compile(r"[^\W\d_][\w'’-]*")
+NOT_PLACES = set(MONTHS) | {name[:3] for name in MONTHS} | {
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "i"}
+# Everyday words that are also cities. At the start of a sentence they are capitalised anyway, so there they don't count.
+COMMON_WORDS = {"nice", "reading", "split", "bath", "mobile", "orange", "deal", "hope", "victoria", "florence"}
+# "Belém Tower" or "Chengdu Panda Base" is a landmark: a city name followed by one of these words is not a destination.
+LANDMARK_WORDS = {"tower", "palace", "castle", "museum", "park", "garden", "gardens", "square", "bridge", "street", "market",
+                  "station", "airport", "beach", "cathedral", "church", "temple", "base", "hotel", "monastery", "zoo"}
+# A name must belong to a city at least this big to count when nothing else marks it as a place. Smaller towns share
+# their names with words people capitalise ("Christmas", "Going", "Old Town").
+NAMED_CITY_POPULATION = 20_000
 
 
 def _quantities(text: str, units: str) -> set[int]:
@@ -163,6 +179,7 @@ def read_destinations(prompt: str, text: str) -> tuple[list[DestinationSuggestio
         start = prompt.index(":") + 1
         raw = re.split(r"\s+by\s+", _DETAILS.split(prompt[start:], maxsplit=1)[0], maxsplit=1)[0]
         suggestions = _suggest(raw, False)
+    suggestions = _with_named_cities(prompt, suggestions)
     if not suggestions:
         for match in re.finditer(r"\b(?:lisbon|lisboa|chengdu)\b", text):
             key = city_key(match.group())
@@ -191,6 +208,77 @@ def _suggest(raw: str, headed: bool) -> dict[str, DestinationSuggestion]:
         if headed or found:
             suggestions.setdefault(city_key(name), DestinationSuggestion(name=known[0] if known else name, timezone=zone, days=days))
     return suggestions
+
+
+def _named_cities(prompt: str) -> list[tuple[int, str]]:
+    """Capitalised names anywhere in the request that are cities, with where they start, longest name first."""
+    words = list(NAME_WORDS.finditer(prompt))
+    found, index = [], 0
+    while index < len(words):
+        for size in (3, 2, 1):
+            group = words[index:index + size]
+            if len(group) < size or not all(word.group()[0].isupper() for word in group):
+                continue
+            if any(prompt[left.end():right.start()].strip() for left, right in zip(group, group[1:])):
+                continue  # "Rome, Florence" is two names, not one
+            name = prompt[group[0].start():group[-1].end()]
+            sentence_start = re.search(r"(?:^|[.!?\n])\W*$", prompt[:group[0].start()])
+            if name.casefold() in NOT_PLACES or (name.casefold() in COMMON_WORDS and sentence_start):
+                continue
+            after = words[index + size] if index + size < len(words) else None
+            if after and not prompt[group[-1].end():after.start()].strip() and after.group().casefold() in LANDMARK_WORDS:
+                continue
+            if city_key(name) in DRAFT_CATALOGS or city_index.largest_population(name) >= NAMED_CITY_POPULATION:
+                found.append((group[0].start(), name))
+                index += size
+                break
+        else:
+            index += 1
+    return found
+
+
+def _with_named_cities(prompt: str, suggestions: dict[str, DestinationSuggestion]) -> dict[str, DestinationSuggestion]:
+    """Adds the cities named anywhere in the request to the ones read after "in" or "to", in the order they are written.
+
+    Once a real city is found, words read after "in" that are not places at all ("October", "april 2027, pandas") are
+    dropped. Smaller places the request led in with ("to Lisbon and Sintra") stay."""
+    named = _named_cities(prompt)
+    if not named:
+        return suggestions
+    folded = prompt.casefold()
+    placed = [(folded.find(city.name.casefold()), key, city) for key, city in suggestions.items()
+              if key in DRAFT_CATALOGS or city_index.suggest_timezone(city.name)[0]]
+    # "Paris, France" or "RÓME, Italy", already read with its country, is not named a second time by "Paris" or "RÓME".
+    read = {city_index.normalize(city.name.split(",")[0]) for _, _, city in placed}
+    for start, name in named:
+        if city_index.normalize(name) in read:
+            continue
+        key = city_key(name)
+        known = DRAFT_CATALOGS.get(key)
+        city = (DestinationSuggestion(name=known[0], timezone=known[1]) if known else
+                DestinationSuggestion(name=name, timezone=city_index.suggest_timezone(name)[1]))
+        placed.append((start, key, city))
+    merged: dict[str, DestinationSuggestion] = {}
+    for _, key, city in sorted(placed, key=lambda item: item[0] if item[0] >= 0 else len(prompt)):
+        merged.setdefault(key, city)
+    return merged
+
+
+def _lengths(text: str) -> set[int]:
+    """Trip lengths in days: "5 days", "2 weeks", "a week", or "4 nights" (five days)."""
+    weeks = _quantities(text, "weeks?") | ({1} if re.search(r"\ba week\b", text) else set())
+    return _quantities(text, "days?") | {7 * count for count in weeks} | {count + 1 for count in _quantities(text, "nights?")}
+
+
+def _group_size(text: str) -> set[int]:
+    counts = _quantities(text, "travelers?|travellers?|people|adults?|friends?")
+    adults, children = _quantities(text, "adults?"), _quantities(text, "kids?|children|child")
+    if len(adults) == 1 and len(children) == 1:  # "2 kids and 2 adults" is a group of four
+        return {next(iter(adults)) + next(iter(children))}
+    of_us = GROUP_OF_US.search(text)
+    if not counts and of_us:
+        return {int(of_us[1]) if of_us[1].isdecimal() else NUMBERS[of_us[1]]}
+    return counts
 
 
 def interpret(data: PromptRequest) -> PromptBrief:
@@ -230,7 +318,7 @@ def interpret(data: PromptRequest) -> PromptBrief:
             invalid_date = True
     elif ranges:
         invalid_date = True
-    durations = _quantities(duration_text, "days?")
+    durations = _lengths(duration_text)
     if not durations and result.destinations and all(city.days for city in result.destinations):
         durations = {sum(city.days or 0 for city in result.destinations)}
     if len(durations) == 1:
@@ -258,7 +346,7 @@ def interpret(data: PromptRequest) -> PromptBrief:
         result.pace = paces[0]
     elif len(paces) > 1:
         result.questions.append("Which pace would you prefer?")
-    counts = _quantities(text, "travelers?|travellers?|people|adults?|friends?")
+    counts = _group_size(text)
     if len(counts) == 1:
         count = next(iter(counts))
         result.travelers = count if 1 <= count <= 20 else None

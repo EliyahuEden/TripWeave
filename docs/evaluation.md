@@ -52,13 +52,7 @@ The free run on 2026-12-13, at the commit that added the harness:
 | Days where every saved stop came from a search | **24 of 24** |
 | Saved days with no schedule conflicts | **24 of 24** |
 | Most model calls in one request (the model that never replies) | 14, the turn limit |
-| Trip requests read fully right, without AI | **3 of 25** |
-| ... destinations | 6 of 25 |
-| ... start and end dates (when written) | 13 of 13 |
-| ... length in days | 9 of 12 |
-| ... group size | 10 of 14 |
-| ... pace | 7 of 8 |
-| ... interests | 14 of 25 |
+| Trip requests read fully right, without AI | 24 of 25 (see below) |
 
 What the free numbers say:
 
@@ -66,15 +60,54 @@ What the free numbers say:
   every time. The caught mistakes never reach the itinerary. Some are refused with a reason, and others are repaired
   on save: overlapping stops are moved after the one before, times are put in clock order, and a repeated sight is
   left out while the rest of the save goes through.
-- **The request reader without AI is weak.** It gets written dates right every time, but it misses most destinations
-  that are not in its short list. It also takes words like "October" or "me" for places. With AI on, the request is
-  read again by the model (`prompt_model.enrich`); only the real run measures that. This reader runs only when AI is off.
+- **The request reader without AI was weak, and is better now.** See the next section.
 - **These numbers say nothing about the AI's taste.** The scripted model's plans are written by hand. Whether real
   plans are good (sensible areas, meals at meal times, real opening hours) needs the real run.
 
 Two expectations were corrected after the first free run, and neither change touched the app. A repeated sight is
 caught by the "same visit" check, which leaves it out and saves the rest. The harness had expected only the "added
 more than once" refusal. The two-hotels case had searched with a kind the API does not use.
+
+## Reading requests without AI
+
+This reader runs when AI is off. With AI on, the model reads the request again (`prompt_model.enrich`).
+
+The first run found it weak: only 3 of 25 requests were read fully right. It found destinations only after words like
+"trip to", and it took "October" or "me" for places. It was then improved using only the misses in those 25 requests:
+
+- it finds cities named anywhere, from the offline city index;
+- it reads trip length in weeks and nights, and group sizes like "three of us" or "2 kids and 2 adults";
+- it knows more words for interests and pace.
+
+Before any change, 15 more requests were written in
+[`prompt_cases_holdout.json`](../apps/api/evals/prompt_cases_holdout.json). They were never used for tuning, so they
+show how much of the gain carries over to requests the reader was not fitted to.
+
+| Field | Tuned set (25), before → after | Held-out set (15), before → after |
+|---|---:|---:|
+| **Every field right** | **3 → 24** | **0 → 3** |
+| Destinations | 6 → 24 | 3 → 13 |
+| Start and end dates (when written) | 13 → 13 | 6 → 6 |
+| Length in days | 9 → 12 | 5 → 8 |
+| Group size | 10 → 14 | 6 → 8 |
+| Pace | 7 → 8 | 1 → 2 |
+| Interests | 14 → 25 | 3 → 4 |
+
+What the held-out set shows:
+
+- **Destinations, length and group size carry over.** Looking cities up in the index works on new requests too.
+- **Interests do not.** The held-out requests say "tapas", "dim sum", "fjords", "harbour views" or "lakes and
+  mountains", and a word list only knows the words it was given. This needs a different approach, such as reading
+  interests with the model or matching against place types, not a longer list.
+- **The city index lacks some English names.** It has "Luzern" but not "Lucerne", "Sevilla" but not "Seville", and no
+  "Marrakech". Adding alternate names when the index is built would fix these; the tuned set's one remaining miss
+  (Marrakech) is this.
+
+Two false positives turned up in the tests and are now guarded:
+- a landmark named after a city ("Belém Tower": Belém is also a city in Brazil);
+- an everyday word that starts a sentence ("Nice weather…").
+
+`tests/test_evals.py` fails if either score drops below these numbers.
 
 ## The real run
 
@@ -121,7 +154,7 @@ These counts are from the same day:
 
 | Suite | Result |
 |---|---:|
-| API tests (pytest, SQLite) | 411 passed |
+| API tests (pytest, SQLite) | 428 passed |
 | Browser tests without AI or Google (Playwright, Chrome) | 172 passed, 4 skipped |
 | AI and Google browser flows against local fakes | 36 passed |
 
