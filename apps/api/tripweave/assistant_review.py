@@ -24,9 +24,12 @@ def _gaps(turn: Turn) -> list[str]:
     for day in plan["days"]:
         timed = sorted((stop for stop in day["stops"] if stop["start_time"] and stop["category"] != "Stay"),
                        key=lambda stop: stop["start_time"])
-        if timed and timed[0]["start_time"] > LATE_FIRST_STOP:
+        wanted = day_checks.rules(day)
+        if timed and timed[0]["start_time"] > max(LATE_FIRST_STOP, wanted["start"]):
             found.append(f"Day {day['day']} ({day['weekday']}): first stop {timed[0]['name']} is not until "
                          f"{timed[0]['start_time']}; add morning sights before it")
+        if not wanted["fill_gaps"]:
+            continue  # free time the traveller asked for is not a gap to fill
         for before, after in zip(timed, timed[1:]):
             hours, minutes = map(int, before["start_time"].split(":"))
             end = hours * 60 + minutes + (before["duration_minutes"] or 0)
@@ -114,11 +117,13 @@ def _meal_checks(turn: Turn, operations: list, edited: set[int] = frozenset()) -
         label = f"Day {day['day']}"
         if len(food) > MAX_FOOD_STOPS:
             found.append(f"{label} has {len(food)} food stops; keep one lunch, one dinner and at most one café or snack")
+        planned = day_checks.rules(day)["meals"]
         for name, plural, (first, last) in (("lunch", "lunches", LUNCH), ("dinner", "dinners", DINNER)):
             within = [stop["name"] for stop in meals if first <= stop["start_time"] <= last]
+            required = planned == "lunch_and_dinner" or (planned == "lunch" and name == "lunch")
             if len(within) > 1:
                 found.append(f"{label} has two {plural}: {' and '.join(within[:2])}; keep one")
-            elif not within and len(day["stops"]) >= 4:
+            elif not within and required and len(day["stops"]) >= 4:
                 found.append(f"{label} has no {name} between {first} and {last}")
     return (found + _repeated_dishes(days, touched))[:10]
 
@@ -379,7 +384,8 @@ def _open_issues(turn: Turn) -> list[str]:
     days = [day for day in plan["days"] if day["day"] in turn.touched_days]
     relaxed = (plan["trip"]["preferences"] or {}).get("pace") == "relaxed"
     found = (day_checks.early_finish(days, relaxed) + day_checks.deck_checks(plan["days"], turn.touched_days)
-             + day_checks.holes(days) + day_checks.late_finish(days) + _closed_at_time(days, _open_hours(turn, days)))
+             + day_checks.holes(days) + day_checks.late_finish(days) + _closed_at_time(days, _open_hours(turn, days))
+             + day_checks.wish_checks(days, turn.touched_days))
     return list(dict.fromkeys(found))[:8]
 
 
@@ -437,6 +443,9 @@ def _timing_checks(turn: Turn, operations: list, edited: set[int] = frozenset())
     wrong_time = day_checks.time_checks(days, touched) + day_checks.hotel_last(days, touched)
     if wrong_time:
         result["time_checks"] = wrong_time[:8]
+    wishes = day_checks.wish_checks(days, touched)
+    if wishes:
+        result["wish_checks"] = wishes[:6]
     balance = day_checks.balance_checks(days, touched)
     if balance:
         result["balance_checks"] = balance[:4]

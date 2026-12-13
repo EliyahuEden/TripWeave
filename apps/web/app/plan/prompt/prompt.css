@@ -52,6 +52,10 @@
 .prompt-confirm input[type="date"] { min-inline-size: 0; }
 .prompt-travelers { max-width: 130px; }
 .prompt-questions { padding: 10px 12px 10px 30px; background: #f4e6d8; color: var(--ink); border-radius: 9px; margin: 0; font-size: 14px; }
+.prompt-wishes { padding: 12px 14px; border: 1px solid var(--tp-line, #d6e2ee); border-radius: 9px; background: var(--tp-surface, #f5f9fc); }
+.prompt-wishes h3 { margin: 0 0 6px; font-size: 15px; }
+.prompt-wishes ul { margin: 0; padding-left: 18px; font-size: 14px; }
+.prompt-wishes p { margin: 6px 0 0; font-size: 13px; color: var(--tp-muted, #52606d); }
 .prompt-checks {
   display: flex;
   flex-wrap: wrap;

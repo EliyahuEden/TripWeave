@@ -36,6 +36,8 @@ type Brief = {
   themes?: string[];
   must_visit: string[];
   protect_arrival: boolean;
+  /** How the traveller wants their days, read from their words ("Friday: mostly shopping, no museums"). */
+  wishes?: string[];
   questions: string[];
   interpretation: "local" | "model" | "local_fallback";
 };
@@ -445,6 +447,8 @@ export function PromptPlanner({ structured = false, initialDestination, signedOu
       brief: {
         pace: brief.pace ?? "balanced", travelers: brief.travelers ?? 1, protect_arrival: brief.protect_arrival,
         interests: brief.interests, must_visit: brief.must_visit.filter(id => cityPlaces.some(place => place.id === id)),
+        // The request itself, so the planner keeps to day wishes the form has no field for ("leave Friday evening free").
+        notes: prompt.trim().slice(0, 400),
         places: places.filter(place => names.includes(place.destination)),
       },
       preferences,
@@ -834,6 +838,11 @@ export function PromptPlanner({ structured = false, initialDestination, signedOu
         {!structured && <h2 ref={heading} tabIndex={-1}>Confirm your trip brief</h2>}
         {brief.interpretation === "local_fallback" && <p role="status">Model assistance was unavailable. Review the details interpreted locally.</p>}
         {brief.questions.length > 0 && <ul className="prompt-questions">{brief.questions.map(question => <li key={question}>{question}</li>)}</ul>}
+        {(brief.wishes?.length ?? 0) > 0 && <section className="prompt-wishes" aria-labelledby="prompt-wishes-title">
+          <h3 id="prompt-wishes-title">How you want your days</h3>
+          <ul>{brief.wishes!.map(wish => <li key={wish}>{wish}</li>)}</ul>
+          <p>The planner keeps to these. Ask the assistant to change them at any time.</p>
+        </section>}
         <fieldset className="prompt-route"><legend>Destinations in travel order</legend>
           {route.map((stop, index) => <div key={stop.id} className="prompt-stop">
             <div className="form-pair atlas-fields">

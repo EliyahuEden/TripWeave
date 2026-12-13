@@ -971,3 +971,42 @@ def test_the_fallback_day_trip_goes_to_the_middle_of_a_stay_long_enough_for_it()
     cities = {1: "Rome", 2: "Rome", 3: "Rome", 4: "Rome", 5: "Rome", 6: "Florence", 7: "Florence"}
     assert trip_outline.force_day_trip(plan, pool, areas, day_cities=cities, area_cities=homes) == 3
     assert plan["days"][2]["place_refs"] == ["r1"]
+
+
+def test_an_evening_the_traveller_keeps_free_gets_no_stop_from_the_server(app, monkeypatch):
+    class Night(FakeProvider):
+        def search(self, query, kind, center, radius, limit, timeout):
+            if query.startswith("night views"):
+                return [place_search.parse_place(raw("n", "Riverside Night View", EAST, 4.6, 6_000, offset=1), None)]
+            return [place_search.parse_place(raw(f"p{n}", f"Garden {n}", EAST, 4.5, 5_000, offset=n), None) for n in range(4)]
+
+    plan = [add("P1", start="09:00"), add("P2", start="11:00"), add("P3", start="13:30"), add("P4", start="16:00")]
+    model = FakeModel([call("get_itinerary", {})], [call("search_places", {"query": "gardens", "kind": None, "destination": None})],
+                      [call("update_itinerary", {"operations": plan})], [reply()], [reply()])
+    use(monkeypatch, model, Night())
+    with app_client(app) as client:
+        trip = start_trip(client)
+        events = ask(client, trip["id"], "Plan day 1 and leave the evening free")
+        saved = client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]
+        assert "Riverside Night View" not in [row["place"]["name"] for row in saved]
+        assert not any("evening stop" in line for line in events[-1]["message"]["content"].get("changes", []))
+        itinerary = json.loads(next(item["output"] for item in model.seen[1] if item.get("type") == "function_call_output"))
+        assert itinerary["days"][0]["plan_rules"]["evening"] == "free"
+        assert itinerary["trip"]["traveller_wishes"] == ["Day 1: evening kept free"]
+
+
+def test_free_afternoons_asked_for_are_not_filled_by_the_server(app, monkeypatch):
+    class Gardens(FakeProvider):
+        def search(self, query, kind, center, radius, limit, timeout):
+            return [place_search.parse_place(raw(f"g{n}", f"Garden {n}", EAST, 4.5, 5_000, offset=n), None) for n in range(6)]
+
+    plan = [add("P1", start="09:00"), add("P2", start="10:30"), add("P3", start="17:00"), add("P4", start="18:30")]
+    model = FakeModel([call("search_places", {"query": "gardens", "kind": None, "destination": None})],
+                      [call("update_itinerary", {"operations": plan})], [reply()], [reply()])
+    use(monkeypatch, model, Gardens())
+    with app_client(app) as client:
+        trip = start_trip(client)
+        events = ask(client, trip["id"], "Plan day 1, we want free afternoons")
+        saved = client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]
+        assert not [row for row in saved if "13:30" <= row["start_time"] < "17:00"], events[-1]["message"]["content"]["changes"]
+        assert not any("fill a long gap" in line for line in events[-1]["message"]["content"].get("changes", []))

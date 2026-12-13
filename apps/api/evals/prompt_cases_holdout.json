@@ -8,7 +8,7 @@
   {"id": "h04", "prompt": "Athens for a long weekend in May 2027, ruins and seafood, 2 of us",
    "expect": {"destinations": ["Athens"], "travelers": 2, "interests": ["Culture", "Food"]}},
   {"id": "h05", "prompt": "Munich 2027-09-25 to 2027-09-28 for Oktoberfest with five friends",
-   "expect": {"destinations": ["Munich"], "start_date": "2027-09-25", "end_date": "2027-09-28", "travelers": 5}},
+   "expect": {"destinations": ["Munich"], "start_date": "2027-09-25", "end_date": "2027-09-28", "travelers": 6}},
   {"id": "h06", "prompt": "Two weeks in Peru: Lima and Cusco, hiking and markets",
    "expect": {"destinations": ["Lima", "Cusco"], "duration_days": 14, "interests": ["Food", "Nature"]}},
   {"id": "h07", "prompt": "Quebec City, Dec 20-23, 2027, Christmas markets, family of 3, gentle pace",

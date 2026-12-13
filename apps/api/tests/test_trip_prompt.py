@@ -92,7 +92,7 @@ def test_trip_length_in_weeks_or_nights(text, days):
 
 @pytest.mark.parametrize("text, size", [
     ("Paris, 3 days, just me", 1), ("Lisbon with my partner and me", 2), ("Rome, three of us", 3),
-    ("Singapore with 2 kids and 2 adults", 4), ("Berlin with 3 friends", 3),
+    ("Singapore with 2 kids and 2 adults", 4), ("Berlin with 3 friends", 4), ("Five friends in Berlin", 5),
 ])
 def test_group_size_from_everyday_wording(text, size):
     assert read(text).travelers == size

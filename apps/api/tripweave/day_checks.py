@@ -10,6 +10,8 @@ import re
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from . import planning_style
+
 NIGHT_PLACE = re.compile(
     r"\b(kabukich[oō]|golden gai|yokoch[oō]|night market|nightlife|izakaya (alley|street|lane)|jazz|live music|karaoke|"
     r"cocktail|speakeasy|rooftop bar|illumination|light-?up|night view)\b", re.IGNORECASE)
@@ -150,25 +152,30 @@ def balance_checks(days: list[dict], touched: set) -> list[str]:
             continue
         shops = [stop for stop in day["stops"] if stop["category"] == "Shopping"]
         sights = [stop for stop in day["stops"] if stop["category"] in ("Sightseeing", "Culture", "Nature")]
-        if len(shops) > 2:
+        wanted = rules(day)
+        if wanted["max_shops"] is not None and len(shops) > wanted["max_shops"]:
             found.append(f"Day {day['day']} has {len(shops)} shopping stops ({', '.join(s['name'] for s in shops[:3])}); keep two "
                          f"and use the time for a sight from the trip outline")
-        elif len(day["stops"]) >= 5 and len(sights) < 3:
+        elif len(day["stops"]) >= 5 and len(sights) < wanted["min_sights"]:
             found.append(f"Day {day['day']} has only {len(sights)} sights besides food and shops; add the sights planned for it")
     return found
 
 
 def early_finish(days: list[dict], relaxed: bool) -> list[str]:
     """Full days that stop before the evening has begun."""
-    limit = RELAXED_DAY_ENDS_BY if relaxed else DAY_ENDS_BY
     found = []
     for day in days:
+        evening = rules(day, relaxed)["evening"]
+        if evening == "free":
+            continue  # the traveller wants this evening to themselves
+        limit = DAY_ENDS_BY if evening == "after_dinner" else RELAXED_DAY_ENDS_BY
         visits = [stop for stop in day["stops"] if stop["category"] != "Stay"]
         end = day_end(day)
         if len(visits) >= 4 and end is not None and end < limit:
             found.append(f"Day {day['day']} ends at {clock(end)}, before the evening has started: add a stop after dinner "
                          f"(a night view, an illuminated sight, an izakaya street, a show or a night market) until about "
-                         f"{clock(limit + 60)}")
+                         f"{clock(limit + 60)}" if evening == "after_dinner" else
+                         f"Day {day['day']} ends at {clock(end)}: end it with dinner (about 18:30-19:30)")
     return found
 
 
@@ -179,6 +186,41 @@ BIG_GAP = 120
 def _timed(day: dict) -> list[dict]:
     return sorted((stop for stop in day["stops"] if stop["start_time"] and stop["category"] != "Stay"),
                   key=lambda stop: stop["start_time"])
+
+
+def rules(day: dict, relaxed: bool = False) -> dict:
+    """The day's soft rules after the traveller's wishes (`planning_style.day_rules`), or the defaults when none were given."""
+    return day.get("plan_rules") or planning_style.day_rules(planning_style.Style(), weekday=day.get("weekday", ""),
+                                                             number=day.get("day", 1), count=day.get("day", 1),
+                                                             pace="relaxed" if relaxed else "")
+
+
+PART_HOURS = {"morning": (0, 12 * 60), "afternoon": (13 * 60 + 30, 18 * 60), "evening": (18 * 60, 24 * 60)}
+
+
+def wish_checks(days: list[dict], touched: set) -> list[str]:
+    """Stops that go against what the traveller asked of that day: a kind they said no to, or a part they keep free."""
+    found = []
+    for day in days:
+        if day["day"] not in touched:
+            continue
+        wanted = rules(day)
+        for stop in day["stops"]:
+            if stop.get("locked") or stop["category"] == "Stay":
+                continue
+            kind = planning_style.avoided(stop, wanted["avoid"])
+            if kind:
+                found.append(f"Day {day['day']}: the traveller asked for no {kind} that day, but {stop['name']} is planned; "
+                             f"replace it with something that fits {' and '.join(wanted['focus']) or 'the day'} or remove it")
+                continue
+            start = minutes(stop["start_time"])
+            for part in wanted["keep_free"]:
+                low, high = PART_HOURS[part]
+                if start is not None and low <= start < high:
+                    found.append(f"Day {day['day']}: the traveller keeps the {part} free, but {stop['name']} starts at "
+                                 f"{stop['start_time']}; move it out of the {part} or remove it")
+                    break
+    return found
 
 
 def gaps(day: dict, longer_than: int = BIG_GAP) -> list[dict]:
@@ -196,7 +238,12 @@ def gaps(day: dict, longer_than: int = BIG_GAP) -> list[dict]:
 def late_start(day: dict) -> dict | None:
     """The first stop of a full day that starts after the morning is over, or None."""
     timed = _timed(day)
-    return timed[0] if len(timed) >= 4 and minutes(timed[0]["start_time"]) > LATE_START else None
+    return timed[0] if len(timed) >= 4 and minutes(timed[0]["start_time"]) > first_stop_by(day) else None
+
+
+def first_stop_by(day: dict) -> int:
+    """The latest a full day's first stop should start: later for late mornings, a slow day or a morning kept free."""
+    return max(LATE_START, minutes(rules(day)["start"]) + 60)
 
 
 LATE_ENDS = 22 * 60 + 15
@@ -220,9 +267,11 @@ def holes(days: list[dict]) -> list[str]:
         timed = _timed(day)
         if len(timed) < 4:
             continue
-        if minutes(timed[0]["start_time"]) > LATE_START:
+        if late_start(day):
             found.append(f"Day {day['day']} starts with {timed[0]['name']} at {timed[0]['start_time']}; add a sight in the morning "
                          f"before it")
+        if not rules(day)["fill_gaps"]:
+            continue  # the traveller asked for free time or a slow day: a long break is the plan, not a hole
         found += [f"Day {day['day']} has {gap['length'] // 60} h {gap['length'] % 60:02d} min with nothing between "
                   f"{gap['before']['name']} and {gap['after']['name']}; add a sight or a stroll nearby" for gap in gaps(day)]
     return found
@@ -411,14 +460,15 @@ def repairs(day: dict, relaxed: bool = False) -> list[dict]:
     busy = [(minutes(stop["start_time"]), minutes(stop["start_time"]) + (stop["duration_minutes"] or 0))
             for stop in timed if stop["activity_id"] not in moving and stop["category"] != "Stay"]
     moves = []
+    blocked = [PART_HOURS[part] for part in rules(day, relaxed)["keep_free"]]  # a move never lands in a part kept free
     for activity_id, (stop, desired, low, high) in sorted(moving.items(), key=lambda item: item[1][1]):
         length = stop["duration_minutes"] or 60
-        slot = _free_slot(busy, length, desired, low, high)
+        slot = _free_slot(busy + blocked, length, desired, low, high)
         shortened = None
         if slot is None and low == 10 * 60 and _daytime_place(stop):
             # A night park that fits nowhere at full length is kept shorter, down to an hour, rather than left in the dark.
             for shorter in (90, 60):
-                if shorter < length and (slot := _free_slot(busy, shorter, desired, low, high)) is not None:
+                if shorter < length and (slot := _free_slot(busy + blocked, shorter, desired, low, high)) is not None:
                     shortened, length = shorter, shorter
                     break
         if slot is None or slot == minutes(stop["start_time"]):

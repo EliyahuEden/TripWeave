@@ -121,11 +121,14 @@ def _fill_holes(turn: Turn) -> list[str]:
     shorts = [day for day in plan["days"] if relaxed and day["day"] in turn.touched_days
               and 2 <= len([stop for stop in day["stops"] if stop["category"] != "Stay"]) <= 3
               and (day_checks.day_end(day) or 24 * 60) < SHORT_DAY_ENDS_BY]
-    wanted = [(day, gap) for day in plan["days"] if day["day"] in turn.touched_days
+    # The server fills only what the traveller's own wishes leave open: never a free afternoon, a free evening or a slow day.
+    wanted = [(day, gap) for day in plan["days"] if day["day"] in turn.touched_days and day_checks.rules(day)["fill_gaps"]
               and len([stop for stop in day["stops"] if stop["category"] != "Stay"]) >= 4
               for gap in sorted(day_checks.gaps(day), key=lambda gap: -gap["length"])[:2]][:FILL_PER_TURN]
-    evenings = [day for day in plan["days"] if day["day"] in turn.touched_days and day_checks.early_finish([day], False)]
-    mornings = [(day, first) for day in plan["days"] if day["day"] in turn.touched_days and (first := day_checks.late_start(day))]
+    evenings = [day for day in plan["days"] if day["day"] in turn.touched_days and day_checks.rules(day)["evening"] == "after_dinner"
+                and "nightlife" not in day_checks.rules(day)["avoid"] and day_checks.early_finish([day], False)]
+    mornings = [(day, first) for day in plan["days"] if day["day"] in turn.touched_days
+                and "morning" not in day_checks.rules(day)["keep_free"] and (first := day_checks.late_start(day))]
     if relaxed:
         wanted, evenings, mornings = [], [], []
     if not wanted and not evenings and not mornings and not shorts:

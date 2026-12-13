@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import day_checks, day_weather, city_index, commitments, day_routes, itinerary_edits, place_search, provider_budget, trips
+from . import day_checks, day_weather, planning_style, city_index, commitments, day_routes, itinerary_edits, place_search, provider_budget, trips
 from .catalog import CATALOG
 from .feasibility import unique_instant
 from .models import Activity, AssistantMessage, Place, Trip
@@ -103,18 +103,19 @@ def _get_itinerary(turn: Turn) -> dict:
         focused = next((dict(stop, day=days.index(day) + 1, intent=turn.context.intent)
                         for day, stops in by_day.items() for stop in stops
                         if turn.context and stop["activity_id"] == turn.context.activity_id and day in days), None)
+        style = traveller_style(db, trip, turn.request_text)
         return {
             "trip": {"name": trip.name, "destinations": summary.destinations, "timezone": trip.timezone,
                      "start_date": str(trip.start_date) if trip.start_date else None,
                      "end_date": str(trip.end_date) if trip.end_date else None, "days": len(days),
                      "preferences": trip.preferences or {}, "brief": {k: v for k, v in brief.items() if k in (
                          "pace", "interests", "themes", "companions", "budget", "notes", "travelers")},
-                     "stages": trip.stages or []},
-            "days": _with_outline(turn, db, trip.preferences or {}, [
+                     "stages": trip.stages or [], **({"traveller_wishes": wishes} if (wishes := planning_style.summary(style)) else {})},
+            "days": _with_outline(turn, db, trip.preferences or {}, _with_rules(style, trip.preferences or {}, brief, [
                 {"day": index + 1, "date": str(day), "weekday": day.strftime("%A"), "city": city,
                  **({"sunset": dusk} if (dusk := _sunset(city, day, trip.timezone)) else {}),
                  **({"weather": sky} if (sky := _weather(city, day, trip.timezone)) else {}), "stops": by_day.get(day, [])}
-                for index, (day, city) in enumerate(zip(days, _day_cities(summary.destinations, trip.stages, days)))]),
+                for index, (day, city) in enumerate(zip(days, _day_cities(summary.destinations, trip.stages, days)))])),
             "fixed_commitments": [
                 {"title": row.title, "from": row.start_zone and f"{row.starts_at.replace(tzinfo=UTC).astimezone(ZoneInfo(row.start_zone)):%Y-%m-%d %H:%M}",
                  "to": f"{row.ends_at.replace(tzinfo=UTC).astimezone(ZoneInfo(row.end_zone)):%Y-%m-%d %H:%M}"}
@@ -122,6 +123,30 @@ def _get_itinerary(turn: Turn) -> dict:
             "live_place_search": not turn.sample_only,
             **({"focused_stop": focused} if focused else {}),
         }
+
+
+RECENT_REQUESTS = 12  # the traveller's latest chat requests that still shape the plan ("keep the mornings free")
+
+
+def traveller_style(db: Session, trip: Trip, request_text: str = "") -> planning_style.Style:
+    """What the traveller asked of their days: the trip request, their notes, then their recent chat requests in order."""
+    brief, preferences = trip.starter_brief or {}, trip.preferences or {}
+    asked = db.scalars(select(AssistantMessage.content).where(AssistantMessage.trip_id == trip.id, AssistantMessage.role == "user")
+                       .order_by(AssistantMessage.created_at.desc()).limit(RECENT_REQUESTS)).all()
+    texts = [str(brief.get("notes") or ""), str(preferences.get("instructions") or "")]
+    texts += [str((content or {}).get("text") or "") for content in reversed(asked)]
+    if request_text and (not texts or texts[-1] != request_text):
+        texts.append(request_text)
+    return planning_style.for_texts(texts)
+
+
+def _with_rules(style: planning_style.Style, preferences: dict, brief: dict, days: list[dict]) -> list[dict]:
+    """Each day's soft rules after the traveller's wishes: the checks and the model read the same ones."""
+    pace = preferences.get("pace") or brief.get("pace") or ""
+    for day in days:
+        day["plan_rules"] = planning_style.day_rules(style, weekday=day["weekday"], number=day["day"], count=len(days),
+                                                     pace=pace, rhythm=preferences.get("rhythm") or "")
+    return days
 
 
 def trip_weather(db: Session, trip: Trip, role: str) -> list[dict]:
@@ -216,10 +241,16 @@ def _outline_place(turn: Turn, place_id: str) -> str | None:
 
 def _pacing(day: dict, preferences: dict) -> dict:
     """When this day's parts should fall, so the first save is already right: sunset, dinner, an evening stop."""
+    rules = day.get("plan_rules") or {}
     late = str(preferences.get("rhythm") or "").casefold().startswith("late")
-    pacing = {"start": "10:30" if late else "08:30-09:00", "lunch": "12:00-13:30", "dinner": "18:30-19:30"}
-    if preferences.get("pace") != "relaxed":
+    start = rules.get("start", planning_style.DEFAULT_START)
+    pacing = {"start": "10:30" if late else start if start != planning_style.DEFAULT_START else "08:30-09:00", "lunch": "12:00-13:30"}
+    if rules.get("meals", "lunch_and_dinner") == "lunch_and_dinner":
+        pacing["dinner"] = "18:30-19:30"
+    if rules.get("evening", "after_dinner" if preferences.get("pace") != "relaxed" else "optional") == "after_dinner":
         pacing["after_dinner_stop"] = "20:00-21:45 (a night view, illuminated sight, izakaya or night street, show or night market)"
+    elif rules.get("evening") == "free":
+        pacing["free_from"] = "18:00"
     if day.get("sunset"):
         pacing["sunset"] = day["sunset"]
         pacing["viewpoint"] = f"start about {day_checks.clock(max(0, day_checks.minutes(day['sunset']) - 75))} so the view covers sunset"

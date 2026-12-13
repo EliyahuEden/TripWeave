@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
-from . import city_index
+from . import city_index, planning_style
 from .schemas import Category, Name, Payload, TripInput, TripPreferences, TripStage
 from .starter import DRAFT_CATALOGS, city_key
 from .starter_contracts import StarterBrief, StarterPace
@@ -74,6 +74,7 @@ COMPANIONS = {"parents": 2, "partner": 1, "wife": 1, "husband": 1, "girlfriend":
 # Children with no number ("with my wife and kids"): the group size is unknown, so no rule guesses it.
 UNCOUNTED_KIDS = re.compile(r"\b(?:my|our|the|with|and) (?:kids|children)\b")
 GROUP_OF = re.compile(rf"\b(?:group|party) of ({NUMBER_PATTERN})\b|\bwe are ({NUMBER_PATTERN})\b")
+WITH_FRIENDS = re.compile(rf"\b(?:with|and) (?:my |our )?({NUMBER_PATTERN}) (?:other )?(?:friends|colleagues|cousins|buddies)\b")
 # "three of us", "the two of us": the whole group, counting the writer.
 GROUP_OF_US = re.compile(rf"\b(?:the\s+)?({NUMBER_PATTERN})\s+of\s+us\b")
 # Capitalised words in the request, up to three in a row ("Mexico City", "Hoi An"), to look up as city names.
@@ -122,6 +123,8 @@ class PromptBrief(Payload):
     themes: list[str] = Field(default_factory=list)
     must_visit: list[str] = Field(default_factory=list)
     protect_arrival: bool = False
+    # How the traveller wants their days, in plain words ("Friday: mostly shopping, no museums, evening kept free").
+    wishes: list[str] = Field(default_factory=list)
     questions: list[str] = Field(default_factory=list)
     interpretation: Literal["local", "model", "local_fallback"] = "local"
 
@@ -301,6 +304,11 @@ def _lengths(text: str) -> set[int]:
 
 
 def _group_size(text: str) -> set[int]:
+    with_friends = WITH_FRIENDS.findall(text)
+    if len(with_friends) == 1 and not _quantities(text, "travelers?|travellers?|people|adults?"):
+        # "with three friends" is the writer and three more
+        value = with_friends[0]
+        return {1 + (int(value) if value.isdecimal() else NUMBERS[value])}
     counts = _quantities(text, "travelers?|travellers?|people|adults?|friends?")
     adults, children = _quantities(text, "adults?"), _quantities(text, "kids?|children|child")
     if len(adults) == 1 and len(children) == 1:  # "2 kids and 2 adults" is a group of four
@@ -402,7 +410,13 @@ def interpret(data: PromptRequest) -> PromptBrief:
                 break
     if counts and result.travelers is None:
         result.questions.append("Confirm a group size from 1 to 20 travelers.")
-    result.interests = [item for item, words in INTERESTS.items() if re.search(rf"\b(?:{words})\b", text)]
-    result.themes = [item for item, words in THEMES.items() if re.search(rf"\b(?:{words})\b", text)]
+    # "We don't want museums on Friday" names museums, but not as something wanted.
+    wanted = text
+    for words in [*INTERESTS.values(), *THEMES.values()]:
+        for start, end in planning_style.negated_spans(wanted, words):
+            wanted = wanted[:start] + " " * (end - start) + wanted[end:]
+    result.interests = [item for item, words in INTERESTS.items() if re.search(rf"\b(?:{words})\b", wanted)]
+    result.themes = [item for item, words in THEMES.items() if re.search(rf"\b(?:{words})\b", wanted)]
+    result.wishes = planning_style.summary(planning_style.read(data.prompt))
     result.protect_arrival = bool(re.search(r"\b(?:leave|keep) (?:the )?arrival day (?:open|free)\b", text))
     return result
