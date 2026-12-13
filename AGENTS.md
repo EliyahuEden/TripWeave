@@ -1,7 +1,7 @@
 # TripWeave: notes for coding agents
 
-TripWeave is a trip planner: a Next.js web app (`apps/web`) and a FastAPI API (`apps/api`). The goal is to match
-Trip.com's Trip.Planner in UI and AI while keeping TripWeave's own brand. **The current task list is in
+TripWeave is a trip planner: a Next.js web app (`apps/web`) and a FastAPI API (`apps/api`), with an AI assistant that
+plans and edits itineraries from real place, route and weather data. **The current task list is in
 [docs/next-steps.md](docs/next-steps.md). Read it before starting.**
 
 ## Layout
@@ -48,7 +48,7 @@ just the failures with `--last-failed` before treating one as real.
   - Google route data must not be drawn as lines on our OpenStreetMap map. Show times as text with "Google Maps" credit, and link out to Google Maps directions.
   - Keep the map and photo credits visible.
 - **Never print, log or commit API keys.** Local keys live in `apps/api/.env.local`, which is git-ignored. It is loaded only when `TRIPWEAVE_ENV_FILE` points at it.
-- **Brand:** TripWeave blue/white/aqua with DM Sans. Don't copy Trip.com's logos, images, wording or code. Use the existing `--tp-*` CSS tokens.
+- **Brand:** TripWeave blue/white/aqua with DM Sans. Don't copy other products' logos, images, wording or code. Use the existing `--tp-*` CSS tokens.
 - **Writing style for any UI text:** short, plain words. Use real data only and never invent facts about places (opening days, prices).
 - Keep functions small and match the style of the file you're editing. Comments say *why*, not *what*.
 - Don't commit unless asked. One task = one focused change with its tests.

@@ -7,9 +7,9 @@ name: Tests
 on:
   push:
     branches: [main]
-    paths-ignore: ["docs/**", "**/README.md", "*.md", "TripPlanner_References/**"]
+    paths-ignore: ["docs/**", "**/README.md", "*.md"]
   pull_request:
-    paths-ignore: ["docs/**", "**/README.md", "*.md", "TripPlanner_References/**"]
+    paths-ignore: ["docs/**", "**/README.md", "*.md"]
   workflow_dispatch: {}
 
 concurrency:

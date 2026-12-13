@@ -14,3 +14,6 @@ __pycache__/
 *.log
 
 *.pilot-receipt.json
+
+# Private notes and reference material, kept on this machine only
+.private/
