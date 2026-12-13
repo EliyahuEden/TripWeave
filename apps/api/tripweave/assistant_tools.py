@@ -68,7 +68,7 @@ def _far_places(turn: Turn, operations: list) -> list[str]:
     with Session(turn.engine) as db:
         trip = db.get(Trip, turn.trip_id)
         days = itinerary_edits.trip_days(db, trip)
-        cities = _day_cities(trips.summary(db, trip, "owner").destinations, trip.stages, days)
+        cities = _day_cities(trips.destination_names(db, trip), trip.stages, days)
         # A traveller who likes waterfalls or national parks gets days a drive away; others keep to the city.
         limit = DAY_TRIP_METERS if "Day trips" in ((trip.preferences or {}).get("themes") or []) else FAR_FROM_CITY_METERS
     found = []
@@ -87,7 +87,7 @@ def _far_places(turn: Turn, operations: list) -> list[str]:
 def _get_itinerary(turn: Turn) -> dict:
     with Session(turn.engine) as db:
         trip = db.get(Trip, turn.trip_id)
-        summary = trips.summary(db, trip, "owner")
+        destinations = trips.destination_names(db, trip)
         days = itinerary_edits.trip_days(db, trip)
         rows = db.execute(select(Activity, Place).join(Place, Place.id == Activity.place_id)
                           .where(Activity.trip_id == trip.id).order_by(Activity.day, Activity.position)).all()
@@ -105,7 +105,7 @@ def _get_itinerary(turn: Turn) -> dict:
                         if turn.context and stop["activity_id"] == turn.context.activity_id and day in days), None)
         style = traveller_style(db, trip, turn.request_text, turn.home_id)
         return {
-            "trip": {"name": trip.name, "destinations": summary.destinations, "timezone": trip.timezone,
+            "trip": {"name": trip.name, "destinations": destinations, "timezone": trip.timezone,
                      "start_date": str(trip.start_date) if trip.start_date else None,
                      "end_date": str(trip.end_date) if trip.end_date else None, "days": len(days),
                      "preferences": trip.preferences or {}, "brief": {k: v for k, v in brief.items() if k in (
@@ -118,12 +118,14 @@ def _get_itinerary(turn: Turn) -> dict:
                 {"day": index + 1, "date": str(day), "weekday": day.strftime("%A") if trip.start_date else None, "city": city,
                  **({"sunset": dusk} if (dusk := _sunset(city, day, trip.timezone)) else {}),
                  **({"weather": sky} if (sky := _weather(city, day, trip.timezone)) else {}), "stops": by_day.get(day, [])}
-                for index, (day, city) in enumerate(zip(days, _day_cities(summary.destinations, trip.stages, days)))])),
+                for index, (day, city) in enumerate(zip(days, _day_cities(destinations, trip.stages, days)))])),
             "fixed_commitments": [
                 {"title": row.title, "from": row.start_zone and f"{row.starts_at.replace(tzinfo=UTC).astimezone(ZoneInfo(row.start_zone)):%Y-%m-%d %H:%M}",
                  "to": f"{row.ends_at.replace(tzinfo=UTC).astimezone(ZoneInfo(row.end_zone)):%Y-%m-%d %H:%M}"}
                 for row in commitments.rows(db, trip.id)][:30],
             "live_place_search": not turn.sample_only,
+            # A draft has no days until it has dates: nothing can be planned on one, so the model asks for them.
+            **({"dates_needed": True} if trip.start_date is None else {}),
             **({"focused_stop": focused} if focused else {}),
         }
 
@@ -158,20 +160,20 @@ def _with_rules(style: planning_style.Style, preferences: dict, brief: dict, day
 
 def trip_weather(db: Session, trip: Trip, role: str) -> list[dict]:
     """The forecast for each trip day MET covers, in the city the day is in: the same figures the AI plans with."""
-    summary = trips.summary(db, trip, role)
+    destinations = trips.destination_names(db, trip)
     days = itinerary_edits.trip_days(db, trip)
     return [{"date": str(day), "city": city, **sky}
-            for day, city in zip(days, _day_cities(summary.destinations, trip.stages, days))
+            for day, city in zip(days, _day_cities(destinations, trip.stages, days))
             if (sky := _weather(city, day, trip.timezone))]
 
 
 def trip_daylight(db: Session, trip: Trip, role: str) -> list[dict]:
     """Sunrise and sunset for every trip day, in the city the day is in and its local time. Worked out, not fetched."""
-    summary = trips.summary(db, trip, role)
+    destinations = trips.destination_names(db, trip)
     days = itinerary_edits.trip_days(db, trip)
     zones = trips.stage_zones(trip.stages)
     found = []
-    for day, city in zip(days, _day_cities(summary.destinations, trip.stages, days)):
+    for day, city in zip(days, _day_cities(destinations, trip.stages, days)):
         point = _city_point(city)
         zone = zones.get(day, trip.timezone)
         if point:
@@ -360,7 +362,7 @@ def _get_intercity_options(turn: Turn, args: dict) -> dict:
     """Public transport and driving between two of the trip's cities, from the route provider; flights are not covered."""
     with Session(turn.engine) as db:
         trip = db.get(Trip, turn.trip_id)
-        names = trips.summary(db, trip, "owner").destinations
+        names = trips.destination_names(db, trip)
         zone = ZoneInfo(trip.timezone)
         day = trip.start_date
     origin = next((n for n in names if n.casefold() == str(args.get("origin") or "").casefold()), None)
@@ -394,7 +396,7 @@ def _charge(turn: Turn) -> bool:
 
 
 def _destination_center(db: Session, trip: Trip, name: str | None) -> tuple[str | None, place_search.Point | None]:
-    destinations = trips.summary(db, trip, "owner").destinations
+    destinations = trips.destination_names(db, trip)
     chosen = next((d for d in destinations if name and d.casefold() == name.casefold()), destinations[0] if destinations else None)
     city = next(iter(city_index.search(chosen)), None) if chosen else None
     return chosen, place_search.Point(latitude=city.latitude, longitude=city.longitude) if city else None

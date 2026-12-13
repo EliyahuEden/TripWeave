@@ -387,7 +387,7 @@ def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:
     with Session(engine, expire_on_commit=False) as db:
         turn.load_history(db)
         trip_row = db.get(Trip, trip_id)
-        cities = ", ".join(trips.summary(db, trip_row, "owner").destinations)
+        cities = ", ".join(trips.destination_names(db, trip_row))
         day_count = len(itinerary_edits.trip_days(db, trip_row))
         question = AssistantMessage(trip_id=trip_id, actor_id=actor_id, role="user", created_at=trips.now(),
                                     content={"text": f"Outline my {day_count}-day trip to {cities}: one area and theme per day."})

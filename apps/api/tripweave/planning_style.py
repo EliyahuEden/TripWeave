@@ -79,7 +79,9 @@ SKIP_PLACE = re.compile(r"(?i:\b(?:skip|avoid|not interested in|no need to see|d
 MUST_SEE_ANY = re.compile(MUST_SEE.pattern.split("(?P<names>")[0] + r"(?P<names>[^.;:!?\n]+)")
 SKIP_ANY = re.compile(SKIP_PLACE.pattern.split("(?P<names>")[0] + r"(?P<names>[^.;:!?\n]+)")
 NAME_ENDS = {"and", "but", "on", "in", "at", "because", "with", "then", "before", "after", "too", "please", "while", "for",
-             "during", "today", "tomorrow", "if", "so", "since", "as", "we", "i", "it", "when", "or", "this", "that", "is", "are"}
+             "during", "today", "tomorrow", "if", "so", "since", "as", "we", "i", "it", "when", "or", "this", "that", "is", "are",
+             "morning", "afternoon", "evening", "night", "first", "again", "there", "also", "early", "late", "maybe",
+             "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "day", "though"}
 NOT_A_NAME = re.compile(r"^(?:some|a|an|any|more|lots|many|all|every|local|good|great|nice|other|our|my|your|their|those|these|"
                         r"it|them|that|this|everything|anything|something|nothing|crowds?|queues?|lines?|traffic|places?|things?|"
                         r"tourist|tourists|stuff|much|too)\b|\w+ing\b|\b(?:museums|churches|shops|sights|markets|restaurants|bars|"
@@ -233,7 +235,7 @@ def _lower_names(text: str, pattern: re.Pattern) -> list[str]:
         for part in re.split(r"\s*,\s*|\s+and\s+", match["names"].strip()):
             words, rest = [], re.sub(r"^the\s+", "", part.strip(" .'’"), flags=re.IGNORECASE).split()
             for word in rest:
-                if word.lower() in NAME_ENDS or len(words) == 4:
+                if word.lower() in NAME_ENDS or len(words) == 7:
                     break
                 words.append(word)
             name = " ".join(words)

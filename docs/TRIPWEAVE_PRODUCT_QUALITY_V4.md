@@ -317,12 +317,13 @@ Done after the first V4 report, at the owner's request:
 | Completed, partly verified | The live model with `plan_rules`: 3 of 3 Bucharest Fridays across two paid runs kept every wish. Whether the server's meal fix fired in the paid run is not recorded |
 | Built, not verified | The embedded Google route map: no browser key exists yet, so it has not been seen working. The self-hosted OSRM steps have not been run here |
 | Done since | Stops a held change would add show as pins on the map; leftover copies are removed when the next turn on that trip starts; lower-case place names ("must see the louvre") are read; each answer records the meals the server placed, and the evaluation counts them (`server_meals`); the schedule check moved to `studio-schedule.tsx` (`studio.tsx` now 1,009 lines) |
-| Not done | A route line for a held change's proposed order (pins only); further splitting of `studio.tsx` |
+| Done since | The map draws a held change's proposed order as a dashed line, in place of the day's current line; the AI answers on a trip without dates and asks for dates instead of planning (it used to fail there); lower-case names are read up to seven words; the trip dialogs moved to `studio-dialogs.tsx` (`studio.tsx` now 997 lines) |
+| Not checked by eye | The dashed proposed line on a map with real tiles: the browser tests cannot reach the tile server, so they check the note under the map, not the line |
 | Waiting for approval or setup | A Maps Embed browser key; an OSRM server; more paid runs for real rates; a usability test with real travellers |
 
 Most important open risks, by severity:
 1. **Medium: a held change can go stale.** If someone edits the trip while a change waits for review, applying it is
    refused and the traveller has to ask again. That is safe, but it can be annoying on a busy shared trip.
 2. **Medium: unmeasured rates.** The live model is right in the examples measured, but those are a handful of days.
-3. **Low: names in requests.** Lower-case names are read up to four words and stop at words like "on" or "because",
-   so a long lower-case name can be cut short. Capitalised names are read whole.
+3. **Low: names in requests.** Lower-case names are read up to seven words and stop at words like "on", "tomorrow" or
+   "because". A name that contains one of those words is cut short. Capitalised names are read whole.

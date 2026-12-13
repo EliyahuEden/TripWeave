@@ -21,7 +21,7 @@ def snapshot(db: Session, trip_id: str) -> dict[str, dict]:
     rows = db.execute(select(Activity, Place).join(Place, Place.id == Activity.place_id).where(Activity.trip_id == trip_id)).all()
     return {activity.id: {"name": place.name, "category": place.category, "day": activity.day.isoformat(),
                           "start": activity.start_time.strftime("%H:%M") if activity.start_time else None,
-                          "locked": activity.locked, "lat": place.latitude, "lon": place.longitude}
+                          "locked": activity.locked, "lat": place.latitude, "lon": place.longitude, "position": activity.position}
             for activity, place in rows}
 
 
@@ -46,6 +46,11 @@ def review(before: dict[str, dict], after: dict[str, dict], dates: list[date]) -
             entry(after[key]["day"])["moved"].append(moved)
     if not days:
         return None
+    # The day as it would be, in order, so the page can draw the proposed route before the change is applied.
+    for day, item in days.items():
+        item["proposed"] = [{"name": stop["name"], "start": stop["start"], "lat": stop["lat"], "lon": stop["lon"]}
+                            for stop in sorted((stop for stop in after.values() if stop["day"] == day),
+                                               key=lambda stop: (stop.get("position", 0), stop["start"] or ""))]
     for key, stop in before.items():
         if stop["locked"] and stop["day"] in days and key in after and after[key]["start"] == stop["start"]:
             days[stop["day"]]["kept_locked"].append(stop["name"])

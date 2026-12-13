@@ -41,3 +41,11 @@ def test_removing_the_hotel_is_major():
     before = {"h": stop("Hotel Avenida", start="22:00", category="Stay"), "a": stop("Castle")}
     found = change_review.review(before, {"a": before["a"]}, DATES)
     assert found["size"] == "major" and "the place to stay changed" in found["reasons"]
+
+
+def test_each_changed_day_carries_its_proposed_order():
+    before = {"a": stop("Castle") | {"position": 0}, "b": stop("Park", start="14:00") | {"position": 1}}
+    after = {"b": before["b"] | {"position": 0, "start": "09:00"}, "c": stop("Garden", start="12:00") | {"position": 1},
+             "a": before["a"] | {"position": 2, "start": "15:00"}}
+    day = change_review.review(before, after, DATES)["days"][0]
+    assert [(item["name"], item["start"]) for item in day["proposed"]] == [("Park", "09:00"), ("Garden", "12:00"), ("Castle", "15:00")]

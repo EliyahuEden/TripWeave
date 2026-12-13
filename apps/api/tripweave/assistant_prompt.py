@@ -23,6 +23,8 @@ Hard rules and defaults:
     entrances and set check_step_free. skip_places = places the traveller named to leave out: never add them.
   weekday_wishes_waiting: the trip has no dates yet, so wishes for those weekdays apply to no day. Plan the days by
   number and say in the reply that those wishes apply once dates are chosen.
+  dates_needed: the trip is a draft with no dates, so it has no days and nothing can be saved to it. Answer questions
+  and search places as usual, but do not call update_itinerary: say the traveller should choose dates to plan the days.
   trip.must_see_not_planned lists places the traveller named that no day has yet: put each on the day whose area it is in,
   or say in the reply why it could not be planned.
   wish_checks from update_itinerary tells you when a saved day goes against them: fix those first.

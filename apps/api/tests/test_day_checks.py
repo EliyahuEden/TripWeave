@@ -1197,3 +1197,25 @@ def test_a_copy_left_by_a_cut_off_turn_is_removed_when_the_next_turn_starts(app,
         ask(client, trip["id"], "Thanks")
         with Session(engine) as db:
             assert db.scalars(select(Trip.id).where(Trip.preview_of == trip["id"])).all() == []
+
+
+def test_the_assistant_answers_on_a_trip_without_dates_and_asks_for_dates_before_planning_days(app, monkeypatch):
+    from uuid import uuid4
+    from fastapi.testclient import TestClient
+
+    # Even when the model tries to save, a draft is left as it is and the turn still ends with an answer.
+    model = FakeModel([call("get_itinerary", {})], [call("update_itinerary", {"operations": [add("P1", start="10:00")]})],
+                      [reply("Add your dates first, then I can plan each day.")])
+    use(monkeypatch, model, FakeProvider())
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        draft = client.post("/api/v1/journey-drafts", json={"name": "Bucharest some time", "request_key": str(uuid4()),
+                            "destinations": [{"name": "Bucharest", "timezone": "Europe/Bucharest", "days": 3}]})
+        assert draft.status_code == 201, draft.text
+        events = ask(client, draft.json()["id"], "Plan day 1 with museums")
+    assert events[-1]["type"] == "message", events
+    outputs = [json.loads(item["output"]) for item in model.seen[-1] if item.get("type") == "function_call_output"]
+    seen, saved = outputs[0], outputs[-1]
+    assert saved.get("applied") is not True, saved
+    assert seen["trip"]["destinations"] == ["Bucharest"] and seen["days"] == []
+    assert seen["dates_needed"] is True

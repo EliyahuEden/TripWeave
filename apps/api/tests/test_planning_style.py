@@ -148,3 +148,10 @@ def test_place_names_written_in_lower_case_are_read_but_kinds_and_habits_are_not
                  "we want to see lots of churches"):
         style = planning_style.read(text)
         assert style.must_see == () and style.skip_places == (), text
+
+
+def test_long_lower_case_names_are_read_whole_and_end_at_time_words():
+    assert planning_style.read("we must see the church of the holy sepulchre").must_see == ("Church of the Holy Sepulchre",)
+    assert planning_style.read("i want to see the museum of modern art on friday").must_see == ("Museum of Modern Art",)
+    assert planning_style.read("we must see the sagrada familia tomorrow morning").must_see == ("Sagrada Familia",)
+    assert planning_style.read("skip the cathedral of saint john the divine this time").skip_places == ("Cathedral of Saint John the Divine",)

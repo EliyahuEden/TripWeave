@@ -139,7 +139,7 @@ def _area_checks(turn: Turn, operations: list, edited: set[int] = frozenset()) -
     with Session(turn.engine) as db:
         trip = db.get(Trip, turn.trip_id)
         days = itinerary_edits.trip_days(db, trip)
-        cities = _day_cities(trips.summary(db, trip, "owner").destinations, trip.stages, days)
+        cities = _day_cities(trips.destination_names(db, trip), trip.stages, days)
         for number in sorted(day for day in touched if isinstance(day, int) and 1 <= day <= len(days)):
             pairs = db.execute(select(Place, Activity).join(Activity, Activity.place_id == Place.id)
                                .where(Activity.trip_id == trip.id, Activity.day == days[number - 1])).all()

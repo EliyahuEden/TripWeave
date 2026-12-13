@@ -31,8 +31,13 @@ def trip_access(db: Session, trip_id: str, user_id: str, *, write: bool = False,
     return trip, role
 
 
+def destination_names(db: Session, trip: Trip) -> list[str]:
+    """The trip's places in order. Unlike `summary`, this also works on a draft that has no dates yet."""
+    return list(db.scalars(select(Destination.name).where(Destination.trip_id == trip.id).order_by(Destination.position)))
+
+
 def summary(db: Session, trip: Trip, role: str) -> TripSummary:
-    names = db.scalars(select(Destination.name).where(Destination.trip_id == trip.id).order_by(Destination.position))
+    names = destination_names(db, trip)
     return TripSummary(
         id=trip.id, name=trip.name, destinations=list(names), start_date=trip.start_date,
         end_date=trip.end_date, timezone=trip.timezone, revision=trip.revision,

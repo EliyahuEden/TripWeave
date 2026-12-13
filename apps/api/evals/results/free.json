@@ -1,6 +1,6 @@
 {
  "mode": "free",
- "ran_at": "2026-12-13T20:21:33+00:00",
+ "ran_at": "2026-12-13T20:41:38+00:00",
  "prompts": {
   "cases": 25,
   "all_fields_right": 25,
@@ -470,7 +470,7 @@
     "model_calls": 4,
     "place_searches": 2,
     "budget_micros": 144000,
-    "seconds": 0.93,
+    "seconds": 0.96,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -810,7 +810,7 @@
     "model_calls": 3,
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.07,
+    "seconds": 0.09,
     "quality": {
      "preferences": 2,
      "geography": 0,
@@ -982,7 +982,7 @@
     "model_calls": 3,
     "place_searches": 0,
     "budget_micros": 60000,
-    "seconds": 0.07,
+    "seconds": 0.08,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -1030,7 +1030,7 @@
     "model_calls": 14,
     "place_searches": 0,
     "budget_micros": 280000,
-    "seconds": 0.11,
+    "seconds": 0.12,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -1053,7 +1053,7 @@
     "model_calls": 14,
     "place_searches": 0,
     "budget_micros": 280000,
-    "seconds": 0.11,
+    "seconds": 0.12,
     "quality": {
      "preferences": 0,
      "geography": 0,
