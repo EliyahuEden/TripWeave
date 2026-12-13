@@ -295,3 +295,57 @@ test("trip mode shows the forecast for whichever city the trip is in, not only L
   await expect(forecast).toContainText("Dry between 8 am and 8 pm.");
   await expect(forecast.getByRole("link", { name: "MET Norway" })).toBeVisible();
 });
+
+test("offers to swap a rainy day full of outdoor stops with a dry day, in one undoable edit", async ({ page }) => {
+  expect((await page.request.post("/api/v1/auth/guest")).status()).toBe(201);
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const created = await page.request.post("/api/v1/trips", { data: {
+    name: "Lisbon rain test", destinations: ["Lisbon"], start_date: day(2), end_date: day(4), timezone: "Europe/Lisbon" } });
+  let trip = await created.json() as Trip;
+  for (const [date, name, category, start] of [[day(3), "Estrela Garden", "Nature", "10:00"], [day(3), "Monsanto Park", "Nature", "14:00"],
+    [day(2), "Tile Museum", "Culture", "11:00"]] as const) {
+    const added = await page.request.post(`/api/v1/trips/${trip.id}/activities`, { data: { day: date, duration_minutes: 90,
+      start_time: start, notes: "", locked: false, revision: trip.revision, place: { name, category } } });
+    expect(added.status()).toBe(201);
+    trip = await added.json() as Trip;
+  }
+  await page.goto(`/trips/${trip.id}/studio?day=${day(3)}`);
+  const note = page.locator(".tp-day-rain");
+  await expect(note).toContainText("Rain is likely and 2 stops are outdoors.");
+  await note.getByRole("button", { name: /^Swap with .* \(dry\)$/ }).click();
+  await expect(note).toHaveCount(0);
+  const after = await (await page.request.get(`/api/v1/trips/${trip.id}`)).json() as Trip;
+  const days = Object.fromEntries(after.activities.map(stop => [stop.place.name, stop.day]));
+  expect(days).toEqual({ "Estrela Garden": day(2), "Monsanto Park": day(2), "Tile Museum": day(3) });
+  await page.getByRole("button", { name: "Undo edit" }).click();
+  await expect.poll(async () => ((await (await page.request.get(`/api/v1/trips/${trip.id}`)).json()) as Trip).activities
+    .filter(stop => stop.day === day(3)).map(stop => stop.place.name).sort()).toEqual(["Estrela Garden", "Monsanto Park"]);
+  // The forecast also gives a short packing list, in the overview and in trip mode.
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  const packing = page.getByRole("region", { name: "Packing from the forecast" });
+  await expect(packing).toContainText("Rain on 1 of 3 forecast days: pack an umbrella or a rain jacket.");
+  await page.goto(`/trips/${trip.id}/today?day=${day(2)}`);
+  await expect(page.getByRole("region", { name: "Packing from the forecast" })).toContainText("Rain on 1 of 3 forecast days");
+});
+
+test("trip mode says when to leave for the next stop, with Google's travel time and a directions link", async ({ page }) => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon", year: "numeric", month: "2-digit",
+    day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date()).map(part => [part.type, part.value]));
+  const hour = Number(parts.hour);
+  test.skip(hour < 3 || hour >= 21, "Needs a stop earlier today and one later today in Lisbon.");
+  const today = `${parts.year}-${parts.month}-${parts.day}`;
+  const at = (offset: number) => `${String(hour + offset).padStart(2, "0")}:00`;
+  expect((await page.request.post("/api/v1/auth/guest")).status()).toBe(201);
+  let trip = await (await page.request.post("/api/v1/trips", { data: {
+    name: "Lisbon today", destinations: ["Lisbon"], start_date: today, end_date: today, timezone: "Europe/Lisbon" } })).json() as Trip;
+  for (const [name, start, latitude, longitude] of [["Tile Museum", at(-2), 38.7247, -9.1135], ["Alfama Lookout", at(2), 38.7116, -9.1302]] as const) {
+    const added = await page.request.post(`/api/v1/trips/${trip.id}/activities`, { data: { day: today, duration_minutes: 60,
+      start_time: start, notes: "", locked: false, revision: trip.revision, place: { name, category: "Sightseeing", latitude, longitude } } });
+    expect(added.status()).toBe(201);
+    trip = await added.json() as Trip;
+  }
+  await page.goto(`/trips/${trip.id}/today`);
+  const leave = page.locator(".leave-by");
+  await expect(leave).toContainText(/^Leave Tile Museum by \d\d:\d\d · \d+ min (walk|by transit|drive) · Google Maps$/);
+  await expect(leave.getByRole("link", { name: "Google Maps" })).toHaveAttribute("href", /google\.com\/maps/);
+});

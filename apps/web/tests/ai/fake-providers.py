@@ -131,12 +131,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True})
         if self.path.startswith("/places/places/"):  # Place Details for a saved place's photo: none here
             return self.send(200, {"id": self.path.rsplit("/", 1)[-1].split("?")[0]})
-        if self.path.startswith("/met/locationforecast/2.0/compact"):  # MET Norway: a dry 18 C day every hour, ten days on
+        if self.path.startswith("/met/locationforecast/2.0/compact"):
+            # MET Norway: 18 C every hour for ten days, dry except three days from now, which rains 2 mm an hour.
             start = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+            wet = (start + timedelta(days=3)).date()
             return self.send(200, {"properties": {"timeseries": [
                 {"time": (start + timedelta(hours=step)).isoformat().replace("+00:00", "Z"),
                  "data": {"instant": {"details": {"air_temperature": 18.0}},
-                          "next_1_hours": {"details": {"precipitation_amount": 0.0}}}} for step in range(240)]}})
+                          "next_1_hours": {"details": {"precipitation_amount": 2.0 if (start + timedelta(hours=step)).date() == wet else 0.0}}}}
+                 for step in range(240)]}})
         self.send(404, {"error": {"message": "not found"}})
 
     def do_POST(self):

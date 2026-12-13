@@ -266,3 +266,33 @@ export function signedIn(): Promise<boolean> {
 
 /** One day's forecast from MET Norway (high, low, rain between 08:00 and 20:00). */
 export type DayWeather = { date: string; city: string; high_c: number; low_c: number; rain_mm: number; source: "MET Norway" };
+
+const OUTDOOR = /\b(park|gardens?|viewpoint|lookout|miradouro|beach|hike|trail|zoo|botanical|promenade|waterfront)\b/i;
+/** A stop that is worse in the rain: nature, or a park, garden, viewpoint or beach by name. */
+export function isOutdoor(stop: Activity) {
+  return stop.place.category === "Nature" || OUTDOOR.test(stop.place.name);
+}
+
+/** On a rainy day (3 mm or more) with two or more outdoor stops, the dry day in the same city with the fewest. */
+export function drySwap(day: string, activities: Activity[], weather: DayWeather[]) {
+  const sky = weather.find(item => item.date === day);
+  const outdoor = activities.filter(stop => stop.day === day && isOutdoor(stop)).length;
+  if (!sky || sky.rain_mm < 3 || outdoor < 2) return null;
+  const count = (date: string) => activities.filter(stop => stop.day === date && isOutdoor(stop)).length;
+  const dry = weather.filter(item => item.date !== day && item.city === sky.city && item.rain_mm < 1)
+    .sort((a, b) => count(a.date) - count(b.date) || a.date.localeCompare(b.date))[0];
+  return { outdoor, rain: sky.rain_mm, dry: dry && count(dry.date) < outdoor ? dry : undefined };
+}
+
+/** What to pack, from the forecast alone (never from guesses about places). Empty without a forecast. */
+export function packingHints(days: DayWeather[]): string[] {
+  if (!days.length) return [];
+  const hints: string[] = [];
+  const wet = days.filter(day => day.rain_mm >= 1).length;
+  const low = Math.min(...days.map(day => day.low_c));
+  const high = Math.max(...days.map(day => day.high_c));
+  if (wet) hints.push(`Rain on ${wet} of ${days.length} forecast ${days.length === 1 ? "day" : "days"}: pack an umbrella or a rain jacket.`);
+  if (low <= 8) hints.push(`Lows of ${low} °C: bring a warm layer.`);
+  if (high >= 28) hints.push(`Highs of ${high} °C: bring sun cream, a hat and water.`);
+  return hints;
+}

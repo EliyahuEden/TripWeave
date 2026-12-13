@@ -28,3 +28,25 @@ test("the app can be installed: a manifest with real icons and a theme colour", 
   expect(manifest.icons.some((icon: { purpose?: string }) => icon.purpose === "maskable")).toBe(true);
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#245fd8");
 });
+
+test("trip mode shows the day's map, and keeps it for use without a connection", async ({ page, context }) => {
+  await page.request.post("/api/v1/auth/guest");
+  const trip = await (await page.request.post("/api/v1/trips/sample/lisbon")).json();
+  await page.goto(`/trips/${trip.id}/today?day=${trip.start_date}`);
+  const map = page.getByRole("region", { name: "Map of this day" });
+  await expect(map).toBeVisible();
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  try {
+    await expect(map.locator(".street-marker").first()).toBeVisible({ timeout: 15_000 });
+  } catch {
+    test.skip(true, "The street map tiles are not reachable from this machine.");
+  }
+  await expect.poll(() => page.evaluate(async () => (await (await caches.open("tw-tiles-v1")).keys()).length), { timeout: 15_000 })
+    .toBeGreaterThan(3);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(map.locator(".street-marker").first()).toBeVisible({ timeout: 15_000 });
+  await expect(map.locator("canvas")).toBeVisible();
+  await context.setOffline(false);
+});

@@ -195,6 +195,10 @@ def save_checkpoint(db: Session, trip: Trip, revision: int):
                                                   ItineraryVersion.revision < cutoff))
 
 
+# Whole-itinerary edits that version history (and the studio's Undo) must be able to step back over.
+CHECKPOINTED = ("itinerary.version_restored", "itinerary.day_restored", "itinerary.days_swapped")
+
+
 def bump(
     db: Session, trip: Trip, revision: int, user_id: str, action: str, *,
     allow_archived: bool = False, owner_only: bool = False,
@@ -210,7 +214,7 @@ def bump(
     if result.rowcount != 1:
         raise HTTPException(409, "Trip changed or is archived. The latest version will be loaded.")
     db.refresh(trip)
-    if action.startswith(("activity.", "proposal.")) or action == "itinerary.version_restored":
+    if action.startswith(("activity.", "proposal.")) or action in CHECKPOINTED:
         save_checkpoint(db, trip, revision)
     record(db, trip, user_id, action)
 

@@ -2164,3 +2164,32 @@ def test_trip_weather_gives_each_covered_day_its_city_forecast(studio, monkeypat
         assert client.get(f"/api/v1/trips/{trip['id']}/weather").json() == []
         client.cookies.clear()
         assert client.get(f"/api/v1/trips/{trip['id']}/weather").status_code in (401, 403, 404)
+
+
+def test_two_days_swap_their_plans_but_keep_hotels_and_refuse_other_cities(studio):
+    app, _ = studio
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        first, second, other_city = "2027-04-12", "2027-04-13", "2027-04-15"
+        trip = add(client, trip).json()
+        trip = add(client, trip, sample=False, day=second, start_time="14:00").json()
+        trip = add(client, trip, sample=False, day=first, start_time="21:00",
+                   place={"name": "River Hotel", "category": "Stay"}).json()
+        swap = lambda a, b, rev: client.post(f"/api/v1/trips/{trip['id']}/days/swap",
+                                             json={"first": a, "second": b, "revision": rev})
+        response = swap(first, second, trip["revision"])
+        assert response.status_code == 200, response.text
+        where = {item["place"]["name"]: (item["day"], item["start_time"][:5]) for item in response.json()["activities"]}
+        assert where == {"Wenshu Monastery": (second, "10:15"), "Tea stop": (first, "14:00"), "River Hotel": (first, "21:00")}
+        # The day before the swap is kept in version history, so Undo can go back to it.
+        assert trip["revision"] in client.get(f"/api/v1/trips/{trip['id']}/versions").json()
+        # Day 4 is in the second city: its plan would land in the wrong place.
+        refused = swap(first, other_city, response.json()["revision"])
+        assert refused.status_code == 409 and "different cities" in refused.json()["detail"]
+        assert swap(first, first, response.json()["revision"]).status_code == 422
+        stop = next(item for item in response.json()["activities"] if item["place"]["name"] == "Tea stop")
+        locked = client.put(f"/api/v1/trips/{trip['id']}/activities/{stop['id']}", json={
+            "start_time": "14:00", "duration_minutes": 75, "notes": "", "locked": True, "revision": response.json()["revision"]})
+        assert locked.status_code == 200, locked.text
+        assert swap(first, second, locked.json()["revision"]).status_code == 409

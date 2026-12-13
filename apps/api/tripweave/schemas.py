@@ -117,6 +117,11 @@ class MoveActivity(Revision):
     position: int = Field(ge=0)
 
 
+class SwapDays(Revision):
+    first: date
+    second: date
+
+
 class Identity(BaseModel):
     email: str | None
     verification_required: bool = False

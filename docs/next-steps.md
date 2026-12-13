@@ -6,6 +6,24 @@ new computer, and again December 11 (the UI review, one-day AI planning and the 
 
 ## Where things stand (December 12, 2026)
 
+**December 13, not committed yet:** six additions. Full runs passed: backend 405, main browser 163 (3 skipped), AI
+browser 36, `tsc` and the build clean.
+- **Rainy-day swap.** `POST /trips/{id}/days/swap` swaps two days' stops in one save. Hotels stay on their nights,
+  locked stops block it (409), and days in different cities can't be swapped (409). The studio offers it on a day
+  with 3 mm of rain or more and two or more outdoor stops (`drySwap`, `isOutdoor` in `types.ts`). It can be undone
+  with the studio's Undo. `trips.CHECKPOINTED` now also saves a version before a swap and before "Undo day N",
+  which had none before. The fake MET forecast now rains on today + 3 only.
+- **"Leave by" in Trip mode** (`leave-by.tsx`), today only. It uses Google's time with a credit and a directions link
+  when routing is on, and otherwise a walking estimate for hops up to 25 minutes.
+- **Packing hints** (`packing-hints.tsx`, `packingHints` in `types.ts`): umbrella, warm layer or sun, taken from the
+  forecast only. They show in the studio overview and in Trip mode.
+- **Stop cards:** one Tab stop each. Up and Down go between stops, Left and Right reach the directions and photo
+  credit links, and Alt with Up or Down moves a stop (`stopKeys` in `studio.tsx`, `tests/studio-keyboard.spec.ts`).
+- **Trip mode map, offline.** Trip mode shows the day's street map. The service worker saves map files while Trip
+  mode is open (cache `tw-tiles-v1`, at most 800 files) and serves them when offline.
+- **CI:** `.github/workflows/tests.yml` runs pytest, `tsc`, the build and both browser suites, with no secrets. It
+  runs only once pushed and uses Actions minutes; superseded runs are cancelled and docs-only changes are skipped.
+
 Everything described below is committed. The last full runs passed: backend 384, main browser 114, AI browser 28, with
 `tsc` and the build clean. The most recent work is in the "Eighth round" section near the end and its sub-bullets
 (day trips, the undated prompt, landmark groups, meal-time and night-park repairs, region search).

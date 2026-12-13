@@ -4,7 +4,7 @@ import logging
 import os
 import secrets
 from contextlib import asynccontextmanager
-from datetime import UTC, date, timedelta
+from datetime import UTC, date, time, timedelta
 from threading import Event, Thread
 from time import perf_counter
 from typing import Annotated
@@ -1327,6 +1327,35 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         target.insert(data.position, activity)
         for index, row in enumerate(target):
             row.position = index
+        return finish(db, trip, role)
+
+    @app.post("/api/v1/trips/{trip_id}/days/swap")
+    def swap_days(trip_id: str, data: schemas.SwapDays, user: Actor, db: DB) -> schemas.TripView:
+        # Trades two days' plans, as for a rainy day: each stop keeps its time and order. The hotel stays, since it
+        # belongs to the night, not the plan; days in different cities would put each plan in the wrong city.
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        if data.first == data.second:
+            raise HTTPException(422, "Choose two different days.")
+        trips.require_day(db, trip_id, data.first)
+        trips.require_day(db, trip_id, data.second)
+        days = itinerary_edits.trip_days(db, trip)
+        cities = dict(zip(days, assistant._day_cities(trips.summary(db, trip, role).destinations, trip.stages, days)))
+        if cities.get(data.first) != cities.get(data.second):
+            raise HTTPException(409, "These days are in different cities, so their plans can't be swapped.")
+        stays = {row.id for row in db.scalars(select(Place).where(Place.trip_id == trip_id, Place.category == "Stay"))}
+        plans = {day: [row for row in trips.activity_rows(db, trip_id, day) if row.place_id not in stays]
+                 for day in (data.first, data.second)}
+        if any(row.locked for rows in plans.values() for row in rows):
+            raise HTTPException(409, "Unlock the locked stops on these days before swapping them.")
+        trips.bump(db, trip, data.revision, user.id, "itinerary.days_swapped")
+        for day, other in ((data.first, data.second), (data.second, data.first)):
+            for row in plans[day]:
+                row.day = other
+        db.flush()
+        for day in (data.first, data.second):
+            for index, row in enumerate(sorted(trips.activity_rows(db, trip_id, day),
+                                               key=lambda row: (row.start_time is None, row.start_time or time(), row.position))):
+                row.position = index
         return finish(db, trip, role)
 
     @app.delete("/api/v1/trips/{trip_id}/activities/{activity_id}")

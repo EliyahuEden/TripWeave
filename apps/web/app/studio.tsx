@@ -12,7 +12,7 @@ import { atlasCity } from "./atlas-shell";
 import { StudioMenu } from "./studio-menu";
 import { PhotoCredit } from "./public-shell";
 import { sampleHref, studioHref, studioTarget, tripReturn } from "./journey-routes";
-import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { ActivityForm, Dialog, TripForm, type NewActivity } from "./forms";
 import { DraftPlanner } from "./draft-planner";
 import { StudioLayout, type StudioView } from "./studio-layout";
@@ -33,10 +33,11 @@ import { PlanningWorkspace } from "./planning-workspace";
 import { ItineraryChat } from "./itinerary-chat";
 import { matchesPlaceCard, TripAssistant, type PlaceCard, type StopContext } from "./trip-assistant";
 import { StopPhoto, StopPhotoCredit } from "./stop-photo";
+import { PackingHints } from "./packing-hints";
 import { StudioNotes } from "./studio-notes";
 import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
 import { categoryIcons, dayColor } from "./planner-theme";
-import { ApiError, costLevel, dateLabel, dateRange, placePriceLevels, request, timezoneForDay, tripDays, type Activity, type DayWeather, type ActivityDetails,
+import { ApiError, costLevel, dateLabel, dateRange, placePriceLevels, request, timezoneForDay, tripDays, drySwap, type Activity, type DayWeather, type ActivityDetails,
   type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type DayRoutes, type PlanningEvidence, type RouteLeg, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
 type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "history" | null;
@@ -479,6 +480,36 @@ export default function Studio() {
     }, true);
   }
 
+  /** One Tab stop per stop card. Up and Down go between stops, Left and Right reach the card's directions and photo
+   * credit links, and Alt with Up or Down moves the stop earlier or later in the day. */
+  function stopKeys(event: KeyboardEvent<HTMLOListElement>) {
+    const list = event.currentTarget;
+    const item = (event.target as HTMLElement).closest<HTMLLIElement>("li[data-stop]");
+    if (!item || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    if ((event.target as HTMLElement).closest(".activity-detail")) return; // the open card's own buttons keep their keys
+    const stops = [...list.querySelectorAll<HTMLLIElement>("li[data-stop]")];
+    const index = stops.indexOf(item);
+    const vertical = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    event.preventDefault();
+    if (vertical && event.altKey) {
+      const stop = activities.find(entry => entry.id === item.dataset.stop);
+      const target = index + vertical;
+      if (!stop || !canEdit || target < 0 || target >= activities.length) return;
+      moveTo(stop.id, day, target);
+      // The list re-renders in its new order; keep the focus on the stop that moved.
+      window.setTimeout(() => list.querySelector<HTMLElement>(`li[data-stop="${stop.id}"] .activity-select`)?.focus(), 400);
+      return;
+    }
+    if (vertical) {
+      stops[index + vertical]?.querySelector<HTMLElement>(".activity-select")?.focus();
+      return;
+    }
+    const parts = [item.querySelector<HTMLElement>(".activity-select"), ...item.querySelectorAll<HTMLElement>("[data-card-link]")]
+      .filter((node): node is HTMLElement => Boolean(node));
+    const at = parts.indexOf(document.activeElement as HTMLElement);
+    parts[(at + (event.key === "ArrowRight" ? 1 : -1) + parts.length) % parts.length]?.focus();
+  }
+
   function moveTo(id: string, date: string, position: number) {
     updateActivity("POST", "/" + id + "/move", { day: date, position }, "Activity moved", () => {
       selectStop(id, date);
@@ -906,6 +937,7 @@ export default function Studio() {
           {index > 0 && <ArrowRight size={13} aria-label="then" />}<span>{name}</span></Fragment>) : "No activities planned"}</span>
       </button></li>;
     })}</ol>
+    {weather?.key === weatherKey && <PackingHints days={weather.days} />}
     <section className="tp-overview-section" aria-labelledby="unplanned-title">
       <h3 id="unplanned-title">To be planned</h3>
       {trip.activities.some(item => !item.start_time) ? <ul className="tp-unplanned">
@@ -925,6 +957,7 @@ export default function Studio() {
 
   const dayCost = costLevel(activities);
   const sky = weather?.key === weatherKey ? weather.days.find(item => item.date === day) : undefined;
+  const rainy = weather?.key === weatherKey && day ? drySwap(day, trip.activities, weather.days) : null;
   const dayView = <section className="timeline-panel tp-day" aria-labelledby="day-title" style={{ "--day": dayColors[day] } as CSSProperties}>
     <div className="panel-heading tp-day-head">
       <div><h2 id="day-title">{day && dateLabel(day, dayLong)}{dayNames.length > 0 && <span className="tp-day-names"> · {dayNames.slice(0, 2).join(" · ")}{dayNames.length > 2 && ` + ${dayNames.length - 2} more`}</span>}</h2>
@@ -936,7 +969,16 @@ export default function Studio() {
         {sky && <p className="tp-day-weather" title={`Forecast for ${sky.city}, updated hourly`}>
           {sky.rain_mm >= 3 ? <CloudRain size={13} aria-hidden="true" /> : <CloudSun size={13} aria-hidden="true" />}
           <span>{sky.low_c === sky.high_c ? sky.high_c : `${sky.low_c}–${sky.high_c}`} °C · {sky.rain_mm >= 0.5 ? `${sky.rain_mm} mm rain, 8 am to 8 pm` : "Dry, 8 am to 8 pm"} ·{" "}
-            <a href="https://www.met.no/en" target="_blank" rel="noreferrer">MET Norway</a></span></p>}</div>
+            <a href="https://www.met.no/en" target="_blank" rel="noreferrer">MET Norway</a></span></p>}
+        {rainy && <div className="tp-day-rain" role="note">
+          <p>Rain is likely and {rainy.outdoor} stops are outdoors.{!rainy.dry && " No dry day in this city to swap with."}</p>
+          {rainy.dry && timelineEditable && <button type="button" className="button quiet" disabled={busy} onClick={() => run(async () => {
+            const value = await request<Trip>(`/trips/${trip.id}/days/swap`, "POST", { first: day, second: rainy.dry!.date, revision: trip.revision });
+            sync(value);
+            setHistory(previous => ({ revision: value.revision, past: [...(previous?.revision === trip.revision ? previous.past.slice(-19) : []), trip.revision], future: [] }));
+            setNotice(`Swapped with ${dateLabel(rainy.dry!.date, { weekday: "long", month: "short", day: "numeric" })}`);
+          })}>Swap with {dateLabel(rainy.dry.date, { weekday: "short", month: "short", day: "numeric" })} (dry)</button>}
+        </div>}</div>
     </div>
     <div className="tp-day-tools">
       {timelineEditable && activities.length > 1 && <button className="tp-link-button optimize-day" type="button" disabled={busy}
@@ -956,7 +998,9 @@ export default function Studio() {
           item.start.time.slice(0, 5) + " · " + item.start.timezone : "Continues today"} · {item.category ?? item.kind}</small></span></div>)}
     </section>}
     {currentRoutes === "daily-limit" && <p className="tp-travel-notice" role="status">Live travel times paused until tomorrow. Showing estimates.</p>}
-    {activities.length ? <ol className="timeline tp-timeline">
+    {activities.length > 0 && <p id="stop-keys" className="sr-only">Up and Down arrows go between stops. Left and Right reach
+      the directions and photo credit links.{timelineEditable && " Alt with Up or Down moves the stop earlier or later."}</p>}
+    {activities.length ? <ol className="timeline tp-timeline" onKeyDown={stopKeys}>
       {activities.map((activity, index) => {
         const Icon = icons[activity.place.category];
         const active = selected === activity.id;
@@ -964,7 +1008,7 @@ export default function Studio() {
         const real = legs[index - 1]?.routed;
         const rough = index > 0 && !transit ? walkEstimate(activities[index - 1].place, activity.place) : null;
         const hours = facts?.hours.find(item => item.activity_id === activity.id);
-        return <li key={activity.id} data-active={active}
+        return <li key={activity.id} data-active={active} data-stop={activity.id}
           onDragOver={event => { if (canEdit && dragId.current) event.preventDefault(); }}
           onDrop={event => { if (canEdit) drop(event, day, activity.position); }}>
           {index > 0 && (real ? <RoutedLeg leg={real} source={routed?.source ?? "Google Maps"} /> :
@@ -975,7 +1019,7 @@ export default function Studio() {
           <div className="activity-row tp-stop">
             <span className="activity-number tp-stop-index" aria-hidden="true">{activity.position + 1}</span>
             <div className="tp-stop-card">
-              <button type="button" className="activity-select" aria-expanded={active}
+              <button type="button" className="activity-select" aria-expanded={active} aria-describedby="stop-keys"
                 onClick={() => selectStop(active ? null : activity.id)}>
                 <StopPhoto activity={activity} icon={<Icon size={22} />} />
                 <span className="activity-label"><strong>{activity.place.name}</strong>
@@ -1151,6 +1195,6 @@ function RoutedLeg({ leg, source }: { leg: RouteLeg; source: string }) {
       {leg.lines.length > 0 && <span className="tp-leg-lines">{leg.lines.join(", ")}</span>}
       <small title={leg.typical ? "Timetables for this date are not published yet, so this uses the same weekday and time in a week with timetables." : undefined}>
         {source}{leg.typical ? " · typical timetable" : ""}</small></span>
-    <a className="tp-leg-directions" href={leg.directions_url} target="_blank" rel="noreferrer">Directions</a>
+    <a className="tp-leg-directions" href={leg.directions_url} target="_blank" rel="noreferrer" tabIndex={-1} data-card-link>Directions</a>
   </div>;
 }

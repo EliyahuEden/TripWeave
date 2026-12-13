@@ -6,6 +6,8 @@ import Link from "next/link";
 import { CalendarDays, Clock3, Download, LockKeyhole, Navigation } from "lucide-react";
 import { useEffect, useState } from "react";
 import { TripForecast } from "./trip-forecast";
+import { LeaveBy } from "./leave-by";
+import { StreetMap } from "./street-map";
 import { commitmentLabel } from "./journey-details";
 import { dateLabel, request, timezoneForDay, tripDays, type Commitment, type Trip } from "./types";
 
@@ -92,6 +94,8 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay }: 
     return () => { active = false; };
   }, [trip.id, trip.revision]);
   const [now, setNow] = useState(() => new Date());
+  // Offline, the map shows only the tiles saved on an earlier visit; with none it says so and the list below remains.
+  const [mapOff, setMapOff] = useState(false);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 60000);
     return () => window.clearInterval(timer);
@@ -112,7 +116,10 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay }: 
     const instant = trip.activity_starts[row.id];
     return instant && (!today || Date.parse(instant) >= nowMinute);
   }).sort((a, b) => trip.activity_starts[a.id].localeCompare(trip.activity_starts[b.id]))[0];
+  const ordered = [...rows].sort((a, b) => a.position - b.position);
+  const before = next ? ordered[ordered.findIndex(row => row.id === next.id) - 1] : undefined;
   const fixed = commitments.filter(item => item.active_days.includes(day));
+  const mapped = ordered.filter(row => row.place.latitude !== null && row.place.longitude !== null);
   const place = next?.place;
   const stage = trip.stages.find(entry => entry.start_date <= day && day <= entry.end_date);
   const photo = place?.source === "sample" && placePhoto(place.name);
@@ -133,11 +140,16 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay }: 
         <h3>{today ? "Next scheduled stop" : "First scheduled stop"}</h3>
         {standalone && photo && <Image className="next-stop-image" src={photo.src} alt="" width={640} height={150} />}
         <div className="next-stop-heading"><time>{next.start_time?.slice(0, 5)}</time><div><strong>{next.place.name}</strong><small>{next.duration_minutes} min{next.locked ? " · Locked" : ""}</small></div></div>
+        {today && <LeaveBy tripId={trip.id} day={day} revision={trip.revision} from={before} to={next} />}
         {next.notes && <p className="trip-note">{next.notes}</p>}
         {place && place.latitude !== null && place.longitude !== null && <a className="button quiet"
           href={`https://www.openstreetmap.org/?mlat=${place.latitude}&mlon=${place.longitude}#map=17/${place.latitude}/${place.longitude}`}
           target="_blank" rel="noreferrer"><Navigation size={15} /> Open location</a>}
       </div> : <p>{rows.length ? "There are no upcoming scheduled stops." : "There are no activities planned for this day."}</p>}
+      {mapped.length > 0 && !mapOff && <section className="trip-day-map" aria-label="Map of this day">
+        <StreetMap key={day} activities={mapped} selected={next?.id ?? null} previewIds={[]} routes={[]}
+          onSelect={() => {}} onUnavailable={() => setMapOff(true)} />
+      </section>}
       {!!rows.length && <ul className="access-list">{rows.map(row => <li key={row.id}>
         <span>{row.start_time?.slice(0, 5) ?? "Any time"} · {row.place.name}
           {row.start_time && !trip.activity_starts[row.id] && <small>Check local start time</small>}
