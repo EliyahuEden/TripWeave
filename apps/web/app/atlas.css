@@ -101,6 +101,8 @@
 .library-controls { justify-content: space-between; margin-top: 20px; }
 .library-filters { display: flex; flex-wrap: wrap; gap: 6px; }
 .library-filters button { border-radius: 50px; }
+.library-tidy { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-top: 16px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.library-tidy p { margin: 0; color: var(--muted); }
 .library-filters button[aria-pressed="true"] { background: var(--green); color: white; }
 .library-list { margin-block: 15px; }
 .library-list > li { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--surface); }
@@ -304,6 +306,7 @@
 .today-view .trip-day-panel h2 { font: 590 1.45rem/1.1 var(--title); }
 .today-view .trip-day-panel h3 { font: 590 1.2rem/1.15 var(--title); }
 .today-view .created-link { background: var(--wash); }
+.today-offline { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--line); border-inline-start: 3px solid var(--green); border-radius: 8px; background: var(--wash); color: var(--ink); font-size: .95rem; }
 @media (max-width: 720px) { .place-page-layout { grid-template-columns: minmax(0, 1fr); } }
 .version-panel { margin-bottom: 14px; }
 .version-layout { display: grid; grid-template-columns: minmax(190px, .8fr) minmax(0, 1.6fr); gap: 14px; margin-top: 12px; }

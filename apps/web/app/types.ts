@@ -4,6 +4,13 @@ export const categories = ["Sightseeing", "Food", "Nature", "Culture", "Stay", "
 export type Category = typeof categories[number];
 export const placePriceLevels = ["Free", "Inexpensive", "Moderate", "Expensive", "Very expensive"] as const;
 
+/** A day's cost level from Google's price levels (0-4) of its stops: their rounded average, or null under two levels. */
+export function costLevel(activities: { place: { price_level?: number | null } }[]): { level: number; count: number } | null {
+  const levels = activities.flatMap(activity => typeof activity.place.price_level === "number" ? [activity.place.price_level] : []);
+  if (levels.length < 2) return null;
+  return { level: Math.round(levels.reduce((sum, level) => sum + level, 0) / levels.length), count: levels.length };
+}
+
 export type TripPreferences = {
   origin: string;
   companions: "" | "Solo" | "Couple" | "Family" | "Friends";
@@ -251,3 +258,8 @@ export type StarterVariant = {
     place?: DraftPlace | null;
   }[];
 };
+
+/** True when this browser has a session. Pages use it to skip account requests that would only fail for visitors. */
+export function signedIn(): Promise<boolean> {
+  return request<{ signed_in: boolean }>("/auth/session").then(value => value.signed_in, () => false);
+}

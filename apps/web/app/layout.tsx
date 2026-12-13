@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/newsreader";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -14,6 +14,8 @@ export const metadata: Metadata = {
   title: "TripWeave | Trip planning studio",
   description: "Organize the places, dates, and details of your next trip.",
 };
+
+export const viewport: Viewport = { themeColor: "#245fd8" };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   // suppressHydrationWarning: the home page marks <html> with a class before paint (see page.tsx).

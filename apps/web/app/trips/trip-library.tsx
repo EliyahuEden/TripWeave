@@ -2,14 +2,14 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, CalendarDays, Grid2X2, List, Plus } from "lucide-react";
+import { Archive, ArrowRight, CalendarDays, Grid2X2, List, Plus } from "lucide-react";
 import { AtlasLoading } from "../atlas-feedback";
 import { DestinationMap } from "../destination-map";
 import { DestinationTripCard } from "../destination-picture";
 import { destinationPresets, type WorldPoint } from "../destination-presets";
 import { sampleHref, studioHref } from "../journey-routes";
 import { PlannerShell } from "../planner-shell";
-import { ApiError, dateRange, request, type JourneyDraft, type TripSummary } from "../types";
+import { ApiError, dateRange, request, signedIn, type JourneyDraft, type TripSummary } from "../types";
 
 type CollectionState = "loading" | "ready" | "sign-in" | "error";
 
@@ -21,7 +21,7 @@ function useTripCollection() {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
-    request<TripSummary[]>("/trips").then(rows => {
+    signedIn().then(known => known ? request<TripSummary[]>("/trips") : Promise.reject(new ApiError(401, "Sign in."))).then(rows => {
       if (active) {
         setTrips(rows);
         setState("ready");
@@ -97,7 +97,8 @@ function EmptyState({ state, onRetry }: { state: CollectionState; onRetry: () =>
 /** The most recent trips, shown under the planning form. */
 export function TripShelf() {
   const { state, trips, drafts, retry } = useTripCollection();
-  const active = trips.filter(trip => !trip.archived);
+  // Trips with stops come first, so trips started and never filled do not push the real ones off the shelf.
+  const active = trips.filter(trip => !trip.archived).sort((a, b) => Number(a.place_count === 0) - Number(b.place_count === 0));
   const shown = [...drafts.map(draft => ({ draft })), ...active.map(trip => ({ trip }))].slice(0, 6);
   return <section className="tp-shelf" aria-labelledby="shelf-title">
     <div className="tp-shelf-head">
@@ -125,6 +126,19 @@ export function TripLibrary() {
   if (sort === "date") filtered.sort((a, b) => a.start_date.localeCompare(b.start_date));
   if (sort === "name") filtered.sort((a, b) => a.name.localeCompare(b.name));
   const empty = state !== "ready" || (!trips.length && !drafts.length);
+  const unused = trips.filter(trip => !trip.archived && trip.role === "owner" && trip.place_count === 0);
+  const [tidy, setTidy] = useState<"idle" | "busy" | "done" | "failed">("idle");
+  const [tidied, setTidied] = useState(0);
+
+  async function archiveUnused() {
+    setTidy("busy");
+    const results = await Promise.allSettled(unused.map(trip =>
+      request("/trips/" + trip.id + "/archive", "POST", { revision: trip.revision })));
+    const archived = results.filter(result => result.status === "fulfilled").length;
+    setTidied(archived);
+    setTidy(archived === unused.length ? "done" : "failed");
+    retry();
+  }
 
   return <PlannerShell active="trips" map={<DestinationMap points={points} label="Saved trip destinations" />}>
     <header className="tp-library-head">
@@ -147,6 +161,13 @@ export function TripLibrary() {
           </div>
         </div>
       </div>
+      {unused.length >= 2 && <div className="library-tidy">
+        <p>{unused.length} of your trips have no stops yet.</p>
+        <button type="button" className="button secondary" disabled={tidy === "busy"} onClick={archiveUnused}>
+          <Archive size={16} aria-hidden="true" /> Archive empty trips</button>
+      </div>}
+      {(tidy === "done" || tidy === "failed") && <p role="status" className="tp-empty-line">
+        {tidied === 1 ? "Archived 1 empty trip." : `Archived ${tidied} empty trips.`} {tidy === "failed" ? "Some could not be archived; try again. " : ""}They are under Archived, where you can restore them.</p>}
       {!filtered.length && !visibleDrafts.length && <p role="status" className="tp-empty-line">No trips match this filter.</p>}
       <ul className="library-list" data-layout={layout}>
         {visibleDrafts.map(draft => <li key={draft.id}><DraftCard draft={draft} /></li>)}

@@ -16,7 +16,7 @@ import { PlannerShell } from "../../planner-shell";
 import { TripShelf } from "../../trips/trip-library";
 import { blankTripPreferences, TripDateFields, TripPreferenceFields } from "../../trip-preferences";
 import { researchTerms, travelThemes, type TravelTheme } from "../../travel-interests";
-import { ApiError, dateLabel, request, type DraftPlace, type JourneyDraft, type SamplePlace, type StarterBrief, type Trip } from "../../types";
+import { ApiError, dateLabel, request, signedIn, type DraftPlace, type JourneyDraft, type SamplePlace, type StarterBrief, type Trip } from "../../types";
 
 type City = "lisbon" | "chengdu";
 type Destination = { name: string; timezone: string | null; days?: number | null };
@@ -286,15 +286,19 @@ export function PromptPlanner({ structured = false, initialDestination }: {
     request<SamplePlace[]>("/sample/places").then(data => { if (live) setCatalog(data); }, () => {});
     request<{ available: boolean }>("/assistant/capabilities").then(data => { if (live) setAiPlanning(data.available); }, () => {})
       .finally(() => { if (live) setAiKnown(true); });
-    request<{ pace: StarterBrief["pace"]; reuse_pace: boolean }>("/settings").then(data => {
-      if (live && data.reuse_pace) {
-        preferredPace.current = data.pace;
-        if (structured) setBrief(current => current && !current.pace ? { ...current, pace: data.pace } : current);
-      }
-    }, () => {});
-    request<{ model_assistance: boolean }>("/trip-briefs/capabilities").then(data => {
-      if (live) setCanUseModel(data.model_assistance);
-    }, () => {});
+    // Saved pace and model help belong to an account; a visitor has neither, so they are not asked for.
+    void signedIn().then(known => {
+      if (!known || !live) return;
+      request<{ pace: StarterBrief["pace"]; reuse_pace: boolean }>("/settings").then(data => {
+        if (live && data.reuse_pace) {
+          preferredPace.current = data.pace;
+          if (structured) setBrief(current => current && !current.pace ? { ...current, pace: data.pace } : current);
+        }
+      }, () => {});
+      request<{ model_assistance: boolean }>("/trip-briefs/capabilities").then(data => {
+        if (live) setCanUseModel(data.model_assistance);
+      }, () => {});
+    });
     return () => { live = false; };
   }, [resumeKey, structured]);
 

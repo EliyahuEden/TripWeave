@@ -24,6 +24,12 @@ const LINE_KINDS = {
 } as const;
 
 /** Keeps fitted stops clear of the floating chips at the top and the caption and attribution at the bottom. */
+/** The base map's own shops, cafés and sights crowd and hide the trip's numbered stops, so only transit stays. */
+function hideBasePlaces(instance: StreetCanvas) {
+  for (const layer of instance.getStyle().layers ?? [])
+    if (layer.id.startsWith("poi") && layer.id !== "poi_transit") instance.setLayoutProperty(layer.id, "visibility", "none");
+}
+
 function fitOptions(box: HTMLElement): FitBoundsOptions {
   const frame = box.getBoundingClientRect();
   const pane = box.closest(".signature-map");
@@ -78,6 +84,7 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
       instance.on("error", () => { if (!styled && active) { window.clearTimeout(timeout); handlers.current.onUnavailable(); } });
       instance.once("load", () => {
         window.clearTimeout(timeout);
+        hideBasePlaces(instance);
         if (active) setReady(true);
       });
       // On phones the map is built inside a hidden tab. Fit the stops again once it first gets a real size.
@@ -192,21 +199,26 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
       });
     });
     // In a dense cluster the labels sit on top of each other and of the pins: keep the first of any that would overlap,
-    // and show the rest again as the map zooms in.
+    // and show the rest again as the map zooms in. Boxes use each label's own size, since transit labels run long.
+    const PIN = 16; // half a pin plus a little air
     const declutter = () => {
-      const kept: { x: number; y: number }[] = [];
+      const kept: { x: number; y: number; w: number; h: number }[] = [];
       const pins = days.flatMap(day => day.points.flatMap(point => point ? [instance.project(point)] : []));
       for (const label of labels) {
+        const element = label.getElement();
         const spot = instance.project(label.getLngLat());
-        const clash = kept.some(other => Math.abs(other.x - spot.x) < 84 && Math.abs(other.y - spot.y) < 24) ||
-          pins.some(pin => Math.abs(pin.x - spot.x) < 54 && Math.abs(pin.y - spot.y) < 20);
-        label.getElement().style.visibility = clash ? "hidden" : "";
-        if (!clash) kept.push(spot);
+        const offset = label.getOffset();
+        const box = { x: spot.x + offset.x, y: spot.y + offset.y, w: (element.offsetWidth || 84) / 2, h: (element.offsetHeight || 22) / 2 };
+        const clash = kept.some(other => Math.abs(other.x - box.x) < other.w + box.w + 4 && Math.abs(other.y - box.y) < other.h + box.h + 2) ||
+          pins.some(pin => Math.abs(pin.x - box.x) < box.w + PIN && Math.abs(pin.y - box.y) < box.h + PIN);
+        element.style.visibility = clash ? "hidden" : "";
+        if (!clash) kept.push(box);
       }
     };
     declutter();
     instance.on("zoomend", declutter);
-    return () => { instance.off("zoomend", declutter); for (const label of labels) label.remove(); };
+    instance.on("resize", declutter);
+    return () => { instance.off("zoomend", declutter); instance.off("resize", declutter); for (const label of labels) label.remove(); };
   }, [ready, routeKey, legLabels]);
 
   return <div className="street-map map-canvas" ref={element} aria-label="Interactive street map">

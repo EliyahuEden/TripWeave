@@ -13,6 +13,18 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
   const [trip, setTrip] = useState<Trip>();
   const [failure, setFailure] = useState<"auth" | "access" | "offline">();
   const [retry, setRetry] = useState(0);
+  const [online, setOnline] = useState(true);
+
+  useEffect(() => {
+    // Production only: in development the app's files change on every edit, so a kept copy would go stale.
+    if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator)
+      navigator.serviceWorker.register("/trip-mode-sw.js").catch(() => { /* trip mode still works online */ });
+    const update = () => setOnline(navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -33,7 +45,7 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
     {failure === "auth" && <Link className="button primary" href={"/studio?auth=sign-in&next=" + encodeURIComponent(returnPath ?? "/trips")}>Sign in to open trip mode</Link>}
     {failure === "access" && <p role="alert">This trip is unavailable. Check your access under My trips.</p>}
     {failure === "offline" && <div className="journey-actions">
-      <p role="alert">Could not load the live trip. If you downloaded an itinerary, open the saved file.</p>
+      <p role="alert">Could not load the trip. Trip mode works offline after you open it once with a connection; you can also open a downloaded itinerary file.</p>
       <button className="button secondary" onClick={() => { setFailure(undefined); setRetry(value => value + 1); }}>Retry</button>
     </div>}
     {!failure && <p role="status">Loading your itinerary…</p>}
@@ -45,6 +57,7 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
   return <AtlasPage active="today" tripId={trip.id} canManage={trip.role !== "viewer"}>
     <div className="today-view">
     <AtlasBreadcrumb tripName={trip.name}>Trip mode</AtlasBreadcrumb>
+    {!online && <p className="today-offline" role="status">You are offline. This is the copy saved on this device the last time trip mode was opened, so recent changes may be missing.</p>}
     <div className={"atlas-trip-header today-view-header" + (city ? " with-photo" : "")}>
       {city && <Image src={city === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg"} alt="" fill sizes="(max-width: 720px) 100vw, 760px" />}
       <div><h1>{trip.name}</h1><p>Trip mode · {trip.destinations.join(" · ")}</p></div>

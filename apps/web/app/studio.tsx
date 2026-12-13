@@ -2,7 +2,7 @@
 
 import {
   ArrowDown, ArrowDownUp, ArrowLeftRight, ArrowRight, ArrowUp, BedDouble, CalendarDays, Car, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Footprints, GripVertical,
-  Copy, History, Lightbulb, ListChecks, ListPlus, LockKeyhole, LogOut, MapPin, MoreHorizontal, Pencil, Plus, Redo2, Route, Share2,
+  CalendarPlus, Copy, History, Lightbulb, ListChecks, ListPlus, LockKeyhole, LogOut, MapPin, MoreHorizontal, Pencil, Plus, Redo2, Route, Share2,
   Ticket, TrainFront, Trash2, Undo2, UserRound, Utensils,
 } from "lucide-react";
 import Link from "next/link";
@@ -36,7 +36,7 @@ import { StopPhoto, StopPhotoCredit } from "./stop-photo";
 import { StudioNotes } from "./studio-notes";
 import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
 import { categoryIcons, dayColor } from "./planner-theme";
-import { ApiError, dateLabel, dateRange, placePriceLevels, request, timezoneForDay, tripDays, type Activity, type ActivityDetails,
+import { ApiError, costLevel, dateLabel, dateRange, placePriceLevels, request, timezoneForDay, tripDays, type Activity, type ActivityDetails,
   type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type DayRoutes, type PlanningEvidence, type RouteLeg, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
 type Modal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "history" | null;
@@ -672,6 +672,8 @@ export default function Studio() {
   const dayColors = Object.fromEntries(dates.map((date, index) => [date, dayColor(index)]));
   const accountButton = identity?.email ? <button className="tp-icon-button" type="button" aria-label="Sign out" onClick={() => void run(async () => {
     await request("/auth/logout", "POST");
+    // Trip mode keeps trips for offline use; they belong to this account, so they go when it signs out.
+    if ("caches" in window) await caches.delete("tw-trips-v1").catch(() => false);
     await boot();
   })} disabled={busy} title={"Sign out " + identity.email}><LogOut size={17} aria-hidden="true" /></button> :
     <button className="tp-icon-button" type="button" aria-label={identity ? "Save account" : "Sign in"} title={identity ? "Save account" : "Sign in"}
@@ -689,6 +691,9 @@ export default function Studio() {
       {editable && menuAction("trip", "Trip details", Pencil)}
       {editable && menuAction("history", "Trip history", History)}
       {editable && trip.role === "owner" && menuAction("access", "People & sharing", Share2)}
+      {trip.activities.length > 0 && <a href={`/api/v1/trips/${trip.id}/calendar`} download
+        onClick={event => (event.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open")}>
+        <CalendarPlus size={16} aria-hidden="true" /><span>Add to calendar</span></a>}
     </nav>}
     <nav aria-label="Switch trip">
       <p>Open a trip</p>
@@ -756,6 +761,8 @@ export default function Studio() {
     {editable && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("trip")} aria-label="Trip details" title="Trip details"><Pencil size={16} aria-hidden="true" /></button>}
     {editable && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("history")} aria-label="Trip history" title="Trip history"><History size={17} aria-hidden="true" /></button>}
     {editable && trip.role === "owner" && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("access")} aria-label="People & sharing" title="People & sharing"><Share2 size={17} aria-hidden="true" /></button>}
+    {!preview && trip.activities.length > 0 && <a className="tp-icon-button" href={`/api/v1/trips/${trip.id}/calendar`} download
+      aria-label="Add to calendar" title="Add to calendar"><CalendarPlus size={17} aria-hidden="true" /></a>}
     {trip.archived && trip.role === "owner" && <button className="button secondary" disabled={busy}
       onClick={() => void run(async () => {
         sync(await request<Trip>("/trips/" + trip.id + "/archive?archived=false", "POST", { revision: trip.revision }));
@@ -905,11 +912,15 @@ export default function Studio() {
     }, true)} />
   </section>;
 
+  const dayCost = costLevel(activities);
   const dayView = <section className="timeline-panel tp-day" aria-labelledby="day-title" style={{ "--day": dayColors[day] } as CSSProperties}>
     <div className="panel-heading tp-day-head">
       <div><h2 id="day-title">{day && dateLabel(day, dayLong)}{dayNames.length > 0 && <span className="tp-day-names"> · {dayNames.slice(0, 2).join(" · ")}{dayNames.length > 2 && ` + ${dayNames.length - 2} more`}</span>}</h2>
         <p>{activities.length} {activities.length === 1 ? "activity" : "activities"}{stage && " / " + stage.destination}{stage?.kind === "travel" ? " / Travel day" : stage?.kind === "rest" ? " / Rest day" : ""}</p>
-        <p className="tp-day-zone"><Clock3 size={13} aria-hidden="true" /><span>Times shown in {timezoneForDay(trip, day)}</span></p></div>
+        <p className="tp-day-zone"><Clock3 size={13} aria-hidden="true" /><span>Times shown in {timezoneForDay(trip, day)}</span></p>
+        {dayCost && <p className="tp-day-cost" title={`Average of the price levels of ${dayCost.count} stops, from Google Maps`}>
+          Cost level: <b aria-hidden="true">{dayCost.level === 0 ? "Free" : "$".repeat(dayCost.level)}</b>
+          <span className="sr-only">{placePriceLevels[dayCost.level]}</span> · {dayCost.count} stops · Google Maps</p>}</div>
     </div>
     <div className="tp-day-tools">
       {timelineEditable && activities.length > 1 && <button className="tp-link-button optimize-day" type="button" disabled={busy}

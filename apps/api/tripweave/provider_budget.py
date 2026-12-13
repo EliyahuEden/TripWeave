@@ -5,7 +5,7 @@ from threading import Lock
 from contextlib import nullcontext
 from datetime import UTC, datetime
 
-from sqlalchemy import Connection, Engine, update
+from sqlalchemy import Connection, Engine, case, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -48,3 +48,18 @@ def reserve(engine: Engine | Connection, cost_key: str, units: int = 1):
         spent[cost_key] += cost
         total = spent[cost_key]
     LOG.info("Budget: %s x%d = %d micros (%d since start)", cost_key, units, cost, total)
+
+
+def refund(engine: Engine | Connection, cost_key: str, micros: int):
+    """Give back the part of a reservation a call did not use, once its real cost is known (never more than one unit)."""
+    micros = min(micros, configured_micros(cost_key))
+    if micros <= 0:
+        return
+    table = ProviderDailyBudget.__table__
+    with (nullcontext(engine) if isinstance(engine, Connection) else engine.begin()) as connection:
+        connection.execute(update(table).where(table.c.date == datetime.now(UTC).date()).values(
+            reserved_micros=case((table.c.reserved_micros > micros, table.c.reserved_micros - micros), else_=0)))
+    with _spent_lock:
+        spent[cost_key] -= micros
+        total = spent[cost_key]
+    LOG.info("Budget: %s refund %d micros (%d since start)", cost_key, micros, total)

@@ -7,11 +7,16 @@ traveller can keep the new version or return to the previous one.
 """
 
 import json
+import logging
 import math
 import os
+import queue
 import re
+import threading
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from time import monotonic
 from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
@@ -21,13 +26,14 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from . import day_checks, city_index, commitments, day_routes, intercity, itinerary_edits, place_search, provider_budget, trips
+from . import day_checks, day_weather, city_index, commitments, day_routes, intercity, itinerary_edits, place_search, provider_budget, trips
 from .catalog import CATALOG
 from .model_intent import _estimate_cost
 from .feasibility import unique_instant
 from .models import Activity, AssistantMessage, Place, Trip, TripMember
 from .provider_http import ProviderUnavailable, base_url, post_json
 
+LOG = logging.getLogger(__name__)
 CALL_COST = "TRIPWEAVE_ASSISTANT_CALL_MAX_MICROS"
 MAX_ROUNDS = 14  # one search round and one save round per day, plus reading and replying
 # A save that went through earns a few more rounds, up to this cap: a two-day request that retimes stops used to run
@@ -65,7 +71,9 @@ How to work:
     nightlife street, a night market, a show or live music. Relaxed days may end after dinner. Night streets and
     nightlife areas (a district such as Kabukicho, an alley such as Omoide Yokocho) belong after dark, never in the afternoon.
     get_itinerary gives each day's sunset: put observation decks and viewpoints in the hour or two around it, not at opening
-    time. If a day has an outline, follow its pacing (start, lunch, sunset viewpoint, dinner, after-dinner stop) when you first
+    time. A day within about ten days may carry a weather forecast (high_c, low_c, rain_mm from MET Norway): on a day with
+    rain_mm of 3 or more, lead with indoor sights (museums, galleries, covered markets, churches) and keep parks, viewpoints
+    and long walks short or for a drier day; mention the forecast only as given. If a day has an outline, follow its pacing (start, lunch, sunset viewpoint, dinner, after-dinner stop) when you first
     save it. time_checks, variety_checks, balance_checks, outline_checks and free_time_over_an_hour tell you when a saved
     day breaks this. Each is shown once: fix what you can in one update_itinerary call for that day, then move on.
   * If get_itinerary gives a day an outline (an area, a theme and planned_places), that day was planned with the whole
@@ -260,6 +268,19 @@ class StopContext(BaseModel):
     intent: Literal["nearby_food", "alternatives"]
 
 
+class RefCounter:
+    """Place refs (P1, P2, ...) shared by turns that run at the same time, so two days never give one ref two places."""
+
+    def __init__(self, start: int):
+        self._next = start
+        self._lock = threading.Lock()
+
+    def take(self) -> int:
+        with self._lock:
+            value, self._next = self._next, self._next + 1
+            return value
+
+
 class Turn:
     def __init__(self, engine: Engine, trip_id: str, actor_id: str, places: place_search.PlacesProvider | None,
                  routes: day_routes.RoutesProvider | None = None):
@@ -286,20 +307,26 @@ class Turn:
         self.reply_gate = 0  # how many times a reply was sent back to fix open problems
         self.reported: set[str] = set()  # check messages already shown this turn, so each is raised once, not every round
         self.use_outline = True  # the outline run itself plans from scratch and must not resolve old outline places
+        self.counter: RefCounter | None = None
 
     def remember(self, card: dict, ref_value: itinerary_edits.PlaceRef) -> str:
         for ref, existing in self.cards.items():
             if existing.get("provider_id") and existing.get("provider_id") == card.get("provider_id"):
                 return ref
-        ref = f"P{self.next_ref}"
-        self.next_ref += 1
+        if self.counter:
+            ref = f"P{self.counter.take()}"
+        else:
+            ref = f"P{self.next_ref}"
+            self.next_ref += 1
         self.cards[ref] = card | {"ref": ref}
         self.refs[ref] = ref_value
         return ref
 
-    def load_history(self, db: Session) -> list[dict]:
-        rows = list(db.scalars(select(AssistantMessage).where(AssistantMessage.trip_id == self.trip_id)
-                               .order_by(AssistantMessage.created_at.desc()).limit(HISTORY)))[::-1]
+    def load_history(self, db: Session, before: datetime | None = None) -> list[dict]:
+        query = select(AssistantMessage).where(AssistantMessage.trip_id == self.trip_id)
+        if before is not None:
+            query = query.where(AssistantMessage.created_at < before)
+        rows = list(db.scalars(query.order_by(AssistantMessage.created_at.desc()).limit(HISTORY)))[::-1]
         items = []
         for row in rows:
             content = row.content or {}
@@ -450,7 +477,8 @@ def _get_itinerary(turn: Turn) -> dict:
                      "stages": trip.stages or []},
             "days": _with_outline(turn, db, trip.preferences or {}, [
                 {"day": index + 1, "date": str(day), "weekday": day.strftime("%A"), "city": city,
-                 **({"sunset": dusk} if (dusk := _sunset(city, day, trip.timezone)) else {}), "stops": by_day.get(day, [])}
+                 **({"sunset": dusk} if (dusk := _sunset(city, day, trip.timezone)) else {}),
+                 **({"weather": sky} if (sky := _weather(city, day, trip.timezone)) else {}), "stops": by_day.get(day, [])}
                 for index, (day, city) in enumerate(zip(days, _day_cities(summary.destinations, trip.stages, days)))]),
             "fixed_commitments": [
                 {"title": row.title, "from": row.start_zone and f"{row.starts_at.replace(tzinfo=UTC).astimezone(ZoneInfo(row.start_zone)):%Y-%m-%d %H:%M}",
@@ -464,6 +492,13 @@ def _get_itinerary(turn: Turn) -> dict:
 def _sunset(city: str | None, day: date, zone: str | None) -> str | None:
     point = _city_point(city)
     return day_checks.sunset(point.latitude, point.longitude, day, zone) if point else None
+
+
+def _weather(city: str | None, day: date, zone: str | None) -> dict | None:
+    if day_weather.configured() is None or not zone:
+        return None
+    point = _city_point(city)
+    return day_weather.day_forecast(point.latitude, point.longitude, ZoneInfo(zone), day) if point else None
 
 
 OUTLINE_LOOKBACK = 80  # messages searched for the trip's latest outline
@@ -598,7 +633,7 @@ def _get_day_routes(turn: Turn, args: dict) -> dict:
         try:
             for a, b in list(zip(stops, stops[1:]))[:MAX_COMPARED_LEGS]:
                 options = day_routes.leg_options(turn.routes_provider, a, b, day, zone,
-                                                 lambda key: provider_budget.reserve(turn.engine, key))
+                                                 lambda key: provider_budget.reserve(turn.engine, key), stop_at_short_walk=True)
                 picked = day_routes.recommend(options)
                 if picked:
                     best, why = picked
@@ -1067,6 +1102,9 @@ def _repair_times(turn: Turn, operations: list, edited: set[int]) -> list[str]:
     plan = _get_itinerary(turn)
     relaxed = (plan["trip"]["preferences"] or {}).get("pace") == "relaxed"
     moves = [move for day in plan["days"] if day["day"] in touched for move in day_checks.repairs(day, relaxed)]
+    hours = _open_hours(turn, [day for day in plan["days"] if day["day"] in touched])
+    moved = {move["activity_id"] for move in moves}
+    moves += [move for day in plan["days"] if day["day"] in touched for move in day_checks.hours_moves(day, hours, moved)]
     if not moves:
         return []
     with Session(turn.engine, expire_on_commit=False) as db:
@@ -1083,6 +1121,29 @@ def _repair_times(turn: Turn, operations: list, edited: set[int]) -> list[str]:
     return [move["why"] for move in moves]
 
 
+def _open_hours(turn: Turn, days: list[dict]) -> dict[str, list[tuple[int, int]]]:
+    """Open spans per stop on its own date, from the weekly hours of places this server has looked up recently."""
+    dates = {stop["activity_id"]: date.fromisoformat(day["date"]) for day in days for stop in day["stops"]}
+    if not dates:
+        return {}
+    with Session(turn.engine) as db:
+        rows = db.execute(select(Activity.id, Place.provider_place_id).join(Place, Place.id == Activity.place_id)
+                          .where(Activity.id.in_(dates))).all()
+    found = {}
+    for activity_id, place_id in rows:
+        card = place_search.cached_place(place_id)
+        if card is not None and card.weekly_windows is not None:
+            found[activity_id] = day_checks.day_windows(card.weekly_windows, dates[activity_id])
+    return found
+
+
+def _closed_at_time(days: list[dict], hours: dict[str, list[tuple[int, int]]]) -> list[str]:
+    def spans(stop: dict) -> str:
+        return ", ".join(f"{day_checks.clock(a)}-{day_checks.clock(b)}" for a, b in hours[stop["activity_id"]]) or "closed all day"
+    return [f"Day {day['day']}: {stop['name']} is closed at {stop['start_time']} (open {spans(stop)} that day); move it into "
+            f"its hours or swap it for a place that is open" for day in days for stop in day_checks.outside_hours(day, hours)]
+
+
 def _open_issues(turn: Turn) -> list[str]:
     """What is still wrong on the days this turn saved, for the one chance to fix it before the model replies."""
     if not turn.touched_days:
@@ -1091,7 +1152,7 @@ def _open_issues(turn: Turn) -> list[str]:
     days = [day for day in plan["days"] if day["day"] in turn.touched_days]
     relaxed = (plan["trip"]["preferences"] or {}).get("pace") == "relaxed"
     found = (day_checks.early_finish(days, relaxed) + day_checks.deck_checks(plan["days"], turn.touched_days)
-             + day_checks.holes(days) + day_checks.late_finish(days))
+             + day_checks.holes(days) + day_checks.late_finish(days) + _closed_at_time(days, _open_hours(turn, days)))
     return list(dict.fromkeys(found))[:8]
 
 
@@ -1634,6 +1695,23 @@ def _clean_reply(turn: Turn, args: dict) -> dict:
 # ---------------------------------------------------------------- the loop
 
 _active_trips: set[str] = set()
+_save_locks: dict[str, threading.RLock] = {}
+_save_locks_guard = threading.Lock()
+
+
+def _save_lock(trip_id: str) -> threading.RLock:
+    """Saves to one trip, one at a time. Days planned side by side only overlap in their model calls and searches, so each
+    save still sees every stop already saved (repeats, hotels, meals and areas are checked against the whole trip)."""
+    with _save_locks_guard:
+        return _save_locks.setdefault(trip_id, threading.RLock())
+
+
+def parallel_days() -> int:
+    """How many days "Plan with AI" plans at once. More is faster but sends more requests to OpenAI and Google together."""
+    try:
+        return max(1, min(6, int(os.getenv("TRIPWEAVE_ASSISTANT_PARALLEL_DAYS", "3"))))
+    except ValueError:
+        return 3
 
 
 def run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: ChatModel,
@@ -1648,6 +1726,81 @@ def run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Chat
         yield from _run_turn(engine, trip_id, actor_id, text, model, places, charge=charge, routes=routes, context=context)
     finally:
         _active_trips.discard(trip_id)
+
+
+def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[int, str]], model: ChatModel,
+              places: place_search.PlacesProvider | None, *, charge: Callable[[], None] | None = None,
+              routes: day_routes.RoutesProvider | None = None, workers: int | None = None) -> Iterator[dict]:
+    """Plan several days side by side, each as its own turn, and stream their events tagged with the day.
+
+    A trip that has an outline already knows each day's area and places, so its days no longer depend on each other and
+    need not wait in line. Every turn reads the conversation as it was before the batch, so a day does not see its
+    siblings' half-finished requests. Their answers cannot be undone one by one, because their saves interleave; version
+    history still can. Ends with {"type": "done", "days": {day: ok}}."""
+    if trip_id in _active_trips:
+        yield {"type": "error", "message": "The assistant is still working on this trip. Wait for it to finish, then ask again."}
+        return
+    _active_trips.add(trip_id)
+    events: queue.Queue = queue.Queue()
+    stop = threading.Event()
+    # One count per running day, plus one held by this generator until every day is handed out, so the trip cannot
+    # unlock between two hand-outs.
+    remaining = 1
+    remaining_lock = threading.Lock()
+
+    def finished() -> None:
+        nonlocal remaining
+        with remaining_lock:
+            remaining -= 1
+            last = remaining == 0
+        if last:
+            _active_trips.discard(trip_id)
+
+    try:
+        before = trips.now()
+        with Session(engine) as db:
+            probe = Turn(engine, trip_id, actor_id, places, routes)
+            probe.load_history(db, before)
+        counter = RefCounter(probe.next_ref)
+
+        def work(day: int, text: str) -> None:
+            ok = False
+            try:
+                if stop.is_set():
+                    return
+                turn = _run_turn(engine, trip_id, actor_id, text, model, places, charge=charge, routes=routes,
+                                 history_before=before, counter=counter, undoable=False)
+                for event in turn:
+                    events.put(event | {"day": day})
+                    ok = event["type"] == "message"
+                    if stop.is_set():
+                        turn.close()
+                        break
+            except Exception:  # one day failing must not take the others down
+                LOG.exception("Planning day %s of trip %s failed", day, trip_id)
+                events.put({"type": "error", "day": day, "message": f"Day {day} could not be planned. Try it again on its own."})
+            finally:
+                events.put({"type": "day_done", "day": day, "ok": ok})
+                finished()
+
+        pool = ThreadPoolExecutor(max_workers=min(workers or parallel_days(), len(requests)), thread_name_prefix="plan-day")
+        for day, text in requests:
+            with remaining_lock:
+                remaining += 1
+            pool.submit(work, day, text)
+        pool.shutdown(wait=False)
+        results: dict[int, bool] = {}
+        while len(results) < len(requests):
+            event = events.get()
+            if event["type"] == "day_done":
+                results[event["day"]] = event["ok"]
+            else:
+                yield event
+        yield {"type": "done", "days": results}
+    finally:
+        # A visitor who leaves stops the days not yet started; the trip unlocks when the running ones have stopped.
+        stop.set()
+        finished()
 
 
 KEEP_RECENT_ITEMS = 8      # the latest rounds stay whole; older tool results are shrunk
@@ -1685,14 +1838,19 @@ def _shrink_items(items: list[dict]) -> None:
 
 def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: ChatModel,
               places: place_search.PlacesProvider | None, *, charge: Callable[[], None] | None = None,
-              routes: day_routes.RoutesProvider | None = None, context: StopContext | None = None) -> Iterator[dict]:
+              routes: day_routes.RoutesProvider | None = None, context: StopContext | None = None,
+              history_before: datetime | None = None, counter: RefCounter | None = None,
+              undoable: bool = True) -> Iterator[dict]:
     """Yield progress events ({\"type\": \"step\"}) and finally {\"type\": \"message\"} or {\"type\": \"error\"}."""
     turn = Turn(engine, trip_id, actor_id, places, routes)
     turn.context = context
     turn.request_text = text
+    turn.counter = counter
+    saving = _save_lock(trip_id)
+    settles = charge is None  # a caller's own charge (tests, a parent run) settles its own way
     charge = charge or (lambda: provider_budget.reserve(engine, CALL_COST))
     with Session(engine, expire_on_commit=False) as db:
-        history = turn.load_history(db)
+        history = turn.load_history(db, history_before)
         question = AssistantMessage(trip_id=trip_id, actor_id=actor_id, role="user", content={"text": text},
                                     created_at=trips.now())
         db.add(question)
@@ -1715,6 +1873,8 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
                                          min(CALL_SECONDS, remaining))
             usage.input_tokens += used.input_tokens
             usage.output_tokens += used.output_tokens
+            if settles:
+                _settle_call(engine, used)
             items.extend(output)
             calls = [item for item in output if item.get("type") == "function_call"]
             if not calls:
@@ -1747,7 +1907,7 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
                         result = {"get_itinerary": lambda _a: _get_itinerary(turn), "search_places": lambda a: _search_places(turn, a),
                                   "get_day_routes": lambda a: _get_day_routes(turn, a),
                                   "get_intercity_options": lambda a: _get_intercity_options(turn, a),
-                                  "update_itinerary": lambda a: _update_itinerary(turn, a)}.get(name, lambda _a: {"error": "Unknown tool."})(args)
+                                  "update_itinerary": lambda a: _saving(saving, _update_itinerary, turn, a)}.get(name, lambda _a: {"error": "Unknown tool."})(args)
                     except ProviderUnavailable:
                         result = {"error": "Place search is temporarily unavailable or its budget is used up."}
                     if name == "update_itinerary" and result.get("applied"):
@@ -1765,11 +1925,12 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
         if turn.applied_revision is None:
             yield {"type": "error", "message": "The assistant is unavailable right now. Try again in a moment."}
             return
-    try:
-        filled = _fill_holes(turn) + _add_hotel(turn)
-    except ProviderUnavailable:
-        filled = []
-    _clean_notes(turn)
+    with saving:
+        try:
+            filled = _fill_holes(turn) + _add_hotel(turn)
+        except ProviderUnavailable:
+            filled = []
+        _clean_notes(turn)
     if filled:
         turn.changes.extend(filled)
         yield {"type": "itinerary", "revision": turn.applied_revision, "changes": filled}
@@ -1786,7 +1947,7 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
     if context:
         content["stop_context"] = context.model_dump()
     with Session(engine, expire_on_commit=False) as db:
-        answer = save_answer(db, trip_id, actor_id, content, turn.base_revision, turn.applied_revision)
+        answer = save_answer(db, trip_id, actor_id, content, turn.base_revision, turn.applied_revision, undoable=undoable)
         db.commit()
     yield {"type": "message", "message": view(answer)}
 
@@ -1807,15 +1968,32 @@ def view(row: AssistantMessage) -> MessageView:
                        applied_revision=row.applied_revision, created_at=row.created_at.replace(tzinfo=UTC).isoformat())
 
 
+def _settle_call(engine, used: "Usage") -> None:
+    """Return what a model call's reservation did not cost. The reservation is a ceiling for the longest turn; a typical
+    call costs a quarter of it, so without this the daily cap runs out about four times too early."""
+    estimate = _estimate_cost(used.input_tokens, used.output_tokens)
+    if estimate is None:
+        return
+    try:
+        provider_budget.refund(engine, CALL_COST, provider_budget.configured_micros(CALL_COST) - math.ceil(Decimal(estimate) * 1_000_000))
+    except Exception:  # a failed refund only leaves the budget stricter than it needs to be
+        LOG.warning("Could not settle a model call's budget", exc_info=True)
+
+
+def _saving(lock: threading.RLock, tool: Callable[[Turn, dict], dict], turn: Turn, args: dict) -> dict:
+    with lock:
+        return tool(turn, args)
+
+
 def save_answer(db: Session, trip_id: str, actor_id: str, content: dict,
-                before: int | None, after: int | None) -> AssistantMessage:
+                before: int | None, after: int | None, *, undoable: bool = True) -> AssistantMessage:
     if after is not None:
         for row in db.scalars(select(AssistantMessage).where(AssistantMessage.trip_id == trip_id,
                                                              AssistantMessage.state == "applied")):
             row.state = "kept"
     answer = AssistantMessage(trip_id=trip_id, actor_id=actor_id, role="assistant", content=content,
                               base_revision=before, applied_revision=after,
-                              state="applied" if after is not None else None, created_at=trips.now())
+                              state=None if after is None else "applied" if undoable else "kept", created_at=trips.now())
     db.add(answer)
     db.flush()
     return answer

@@ -386,8 +386,11 @@ TRANSIT_SLOWER_THAN_DRIVE = 1.5
 
 
 def leg_options(provider: RoutesProvider, a: Stop, b: Stop, day: date, zone: ZoneInfo, charge,
-                now: datetime | None = None) -> list[RouteLeg]:
-    """Every sensible way between two stops (walk, transit, drive), each from the route provider and cached like `day_routes`."""
+                now: datetime | None = None, *, stop_at_short_walk: bool = False) -> list[RouteLeg]:
+    """Every sensible way between two stops (walk, transit, drive), each from the route provider and cached like `day_routes`.
+
+    With `stop_at_short_walk`, a walk `recommend` would pick anyway ends the search: transit and driving times for a
+    10-minute walk cost two paid requests and change nothing."""
     now = now or datetime.now(UTC)
     distance = meters_between(a, b)
     modes: list[Mode] = [mode for mode, wanted in (("walk", distance <= OPTION_WALK_MAX), ("transit", distance >= OPTION_TRANSIT_MIN),
@@ -409,6 +412,8 @@ def leg_options(provider: RoutesProvider, a: Stop, b: Stop, day: date, zone: Zon
         options.append(RouteLeg(from_id=a.id, to_id=b.id, mode=mode, minutes=found.minutes, meters=found.meters,
                                 lines=found.lines if mode == "transit" else [], typical=typical and mode == "transit",
                                 directions_url=directions_url(a, b, mode, _leaves_at(a, day, leaves))))
+        if stop_at_short_walk and mode == "walk" and found.minutes <= RECOMMEND_WALK_MINUTES:
+            break
     return options
 
 

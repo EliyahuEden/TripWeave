@@ -30,7 +30,7 @@ from .models import Activity, AssistantMessage, AuditEvent, HoursEstimate, Login
 from .planning_contracts import PlanningRequest, PlanningRunView, StarterRunRequest
 from .starter_contracts import ApproveDraftVisit, ApprovedVisit, StarterBrief, StarterBriefUpdate, StarterBriefView
 from . import account_export, assistant, commitments, itinerary_edits, group_planning, intercity, itinerary_import, itinerary_versions
-from . import city_index, day_routes, journey_drafts, local_env, place_reference, place_search, provider_budget, prompt_model, starter, travel_management, trip_outline, trip_prompt, walking_routes, weather
+from . import city_index, day_routes, trip_calendar, journey_drafts, local_env, place_reference, place_search, provider_budget, prompt_model, starter, travel_management, trip_outline, trip_prompt, walking_routes, weather
 from .provider_http import ProviderUnavailable
 
 log = logging.getLogger("uvicorn.error")
@@ -172,6 +172,15 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
             raise HTTPException(404, "Metrics are unavailable.")
         return PlainTextResponse(operations.metrics(db), media_type="text/plain; version=0.0.4",
                                  headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/v1/auth/session")
+    def session_state(request: Request, db: DB) -> dict[str, bool]:
+        """Whether this browser is signed in, answered without a 401 so pages can skip account requests for visitors."""
+        try:
+            current_user(request, db)
+        except HTTPException:
+            return {"signed_in": False}
+        return {"signed_in": True}
 
     @app.get("/api/v1/auth/me")
     def identity(user: Actor) -> schemas.Identity:
@@ -548,6 +557,35 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         return StreamingResponse(lines(), media_type="application/x-ndjson",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
+    class DayAsk(schemas.Payload):
+        day: Annotated[int, Field(ge=1, le=366)]
+        text: Annotated[str, Field(min_length=1, max_length=2000)]
+
+    class PlanDays(schemas.Payload):
+        days: Annotated[list[DayAsk], Field(min_length=1, max_length=31)]
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/plan-days")
+    def plan_days(trip_id: str, data: PlanDays, user: Actor, db: DB):
+        """Plan several days at once, one assistant turn each, side by side. Events carry their day."""
+        trips.trip_access(db, trip_id, user.id, write=True, allow_draft=True)
+        if len({ask.day for ask in data.days}) != len(data.days):
+            raise HTTPException(422, "Each day can be asked for once.")
+        actor = user.id
+        db.rollback()
+        model = assistant.configured()
+        if model is None:
+            raise HTTPException(503, "The AI assistant is not set up on this server yet.")
+        operations.rate_limit(redis, "assistant", actor)
+        events = assistant.plan_days(engine, trip_id, actor, [(ask.day, ask.text.strip()) for ask in data.days], model,
+                                     place_search.configured(), routes=day_routes.configured())
+
+        def lines():
+            for event in events:
+                yield json.dumps(event, default=lambda value: value.model_dump(mode="json")) + "\n"
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
     @app.post("/api/v1/trips/{trip_id}/assistant/outline")
     def outline_trip(trip_id: str, user: Actor, db: DB):
         """Lay the trip out before its days are filled: one area and theme per day, from real popular places."""
@@ -729,6 +767,12 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         commitments.require_covered(db, trip.id, commitments.calendar(trip.start_date, trip.end_date, trip.timezone, zones))
         trip.stages = stages
         return finish(db, trip, role)
+
+    @app.get("/api/v1/trips/{trip_id}/calendar")
+    def trip_calendar_file(trip_id: str, user: Actor, db: DB) -> Response:
+        trip, _ = trips.trip_access(db, trip_id, user.id)
+        return Response(trip_calendar.build(db, trip, trips.now().replace(tzinfo=UTC)), media_type="text/calendar; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{trip_calendar.filename(trip)}"'})
 
     @app.get("/api/v1/trips/{trip_id}/forecast")
     def trip_forecast(trip_id: str, day: date, user: Actor, db: DB) -> weather.Forecast | None:

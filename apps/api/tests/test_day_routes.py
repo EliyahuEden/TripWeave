@@ -336,3 +336,25 @@ def test_directions_links_leave_at_the_planned_time_on_the_trip_date():
     # 2027-12-14 09:00 local, as wall-clock seconds, departing at, by transit.
     assert leg.directions_url.endswith("/data=!4m6!4m5!2m3!6e0!7e2!8j1828774800!3e3")
     assert leg.directions_url.startswith("https://www.google.com/maps/dir/38.710000,-9.140000/38.750000,-9.190000/")
+
+
+def test_a_short_walk_ends_the_option_search_when_asked():
+    a, b = stop("a", 38.7100, -9.1400), stop("b", 38.7160, -9.1400)  # about 670 m: walk and transit are both asked for
+    day, zone = date(2027, 5, 10), ZoneInfo("Europe/Lisbon")
+    charged = []
+    routes = FakeRoutes({"walk": day_routes.Found(minutes=9, meters=700),
+                         "transit": day_routes.Found(minutes=7, meters=800, lines=["28"])})
+    short = day_routes.leg_options(routes, a, b, day, zone, charged.append, stop_at_short_walk=True)
+    assert [option.mode for option in short] == ["walk"] and [call[2] for call in routes.calls] == ["walk"]
+    full = day_routes.leg_options(routes, a, b, day, zone, charged.append)
+    assert [option.mode for option in full] == ["walk", "transit"]
+    assert day_routes.recommend(short)[0].mode == day_routes.recommend(full)[0].mode == "walk"
+    assert len(charged) == 2  # the walk was paid once and then served from the cache
+
+
+def test_a_long_walk_still_compares_transit():
+    a, b = stop("a", 38.7100, -9.1400), stop("b", 38.7250, -9.1400)  # about 1.7 km
+    routes = FakeRoutes({"walk": day_routes.Found(minutes=22, meters=1700)})
+    options = day_routes.leg_options(routes, a, b, date(2027, 5, 10), ZoneInfo("Europe/Lisbon"), lambda key: None,
+                                     stop_at_short_walk=True)
+    assert [call[2] for call in routes.calls] == ["walk", "transit", "drive"] and len(options) >= 2

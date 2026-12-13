@@ -10,6 +10,9 @@ test("shows the day scene and the city strip with every photograph credited and 
   // A photograph never appears without its credit, and a credit is never hidden.
   await page.getByRole("group", { name: "Choose a destination" }).getByRole("button", { name: "Tokyo" }).click();
   await expect(page.getByRole("region", { name: "Chosen destination" }).locator(".destination-photo-credit a").first()).toBeVisible();
+  // The card names the Explore guide's trip length and its first stops, from the real guide.
+  await expect(page.getByRole("region", { name: "Chosen destination" })).toContainText("3 days in Tokyo");
+  await expect(page.getByRole("region", { name: "Chosen destination" })).toContainText("Sensō-ji · Meiji Shrine · Hamarikyu Gardens");
   const photos = page.locator(".place-card figure, .day-photo");
   await expect(photos).toHaveCount(2);
   expect(await photos.evaluateAll(nodes => nodes.every(node => node.querySelector(".destination-photo-credit a")))).toBe(true);

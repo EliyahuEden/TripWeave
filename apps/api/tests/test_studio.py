@@ -2109,3 +2109,33 @@ def test_intercity_transfer_blocks_keep_saved_dates_and_ask_before_new_ones(stud
         assert not again["changes_dates"] and all(t["reserved"] for t in again["transfers"])
         client.post(base + "/apply-transfers", json={"revision": saved.json()["revision"]})
         assert len(client.get(f"/api/v1/trips/{trip['id']}/commitments").json()["items"]) == 2
+
+
+def test_trip_calendar_lists_timed_and_untimed_stops(studio):
+    app, _ = studio
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        first = add(client, trip, start_time="09:30", duration_minutes=75, notes="Go early; quiet, then busy")
+        assert first.status_code == 201, first.text
+        trip = client.get(f"/api/v1/trips/{trip['id']}").json()
+        assert add(client, trip, sample=False, start_time=None).status_code == 201
+        response = client.get(f"/api/v1/trips/{trip['id']}/calendar")
+        assert response.status_code == 200 and response.headers["content-type"].startswith("text/calendar")
+        assert response.headers["content-disposition"].endswith('.ics"')
+        body = response.text
+        assert body.startswith("BEGIN:VCALENDAR\r\n") and body.endswith("END:VCALENDAR\r\n")
+        assert body.count("BEGIN:VEVENT") == 2 and "SUMMARY:Wenshu Monastery" in body
+        assert "DESCRIPTION:Go early\; quiet\\, then busy" in body
+        assert "SUMMARY:Tea stop" in body and f"DTSTART;VALUE=DATE:{trip['start_date'].replace('-', '')}" in body
+        assert all(len(line.encode()) <= 75 for line in body.split("\r\n"))
+        client.cookies.clear()
+        assert client.get(f"/api/v1/trips/{trip['id']}/calendar").status_code in (401, 403, 404)
+
+
+def test_session_check_answers_visitors_without_an_error(studio):
+    app, _ = studio
+    with TestClient(app) as client:
+        assert client.get("/api/v1/auth/session").json() == {"signed_in": False}
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        assert client.get("/api/v1/auth/session").json() == {"signed_in": True}

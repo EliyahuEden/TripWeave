@@ -1,5 +1,6 @@
 "use client";
 
+import { journeyGuides } from "./journey-guides";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
@@ -35,6 +36,7 @@ export function LandingHero() {
   const frame = useRef<HTMLDivElement>(null);
   const hoverLabel = useRef<HTMLSpanElement>(null);
   const placeLabel = useRef<HTMLSpanElement>(null);
+  const nearLabels = useRef<HTMLDivElement>(null);
   const planLink = useRef<HTMLAnchorElement>(null);
   const exploreButton = useRef<HTMLButtonElement>(null);
   const skipButton = useRef<HTMLButtonElement>(null);
@@ -70,12 +72,35 @@ export function LandingHero() {
       element.style.transform = `translate(${point.x.toFixed(1)}px, ${point.y.toFixed(1)}px)`;
       element.style.opacity = point.visible && !flight.current ? "1" : "0";
     };
+    // The few landmarks facing the viewer get a quiet name, so the globe can be read before anything is chosen.
+    // Two names closer than a label's width would collide, so the farther one waits its turn.
+    const nameNearest = (scene: NonNullable<typeof globe.current>) => {
+      const holder = nearLabels.current;
+      if (!holder) return;
+      const taken = new Set([chosen.current, hoverLabel.current?.dataset.city].filter(Boolean));
+      const placed: { x: number; y: number }[] = [];
+      const slugs = flight.current ? [] : scene.facing(5).filter(slug => !taken.has(slug));
+      for (const [index, element] of [...holder.children].entries()) {
+        const span = element as HTMLElement, slug = slugs[index];
+        const point = slug ? scene.project(slug) : null;
+        const clear = point?.visible && placed.length < 3 && !placed.some(other => Math.abs(other.x - point.x) < 110 && Math.abs(other.y - point.y) < 26);
+        span.style.opacity = clear ? "1" : "0";
+        if (!clear || !point) continue;
+        placed.push(point);
+        if (span.dataset.city !== slug) {
+          span.dataset.city = slug;
+          span.firstElementChild!.textContent = destinationPresets.find(city => city.slug === slug)?.name ?? "";
+        }
+        span.style.transform = `translate(${point.x.toFixed(1)}px, ${point.y.toFixed(1)}px)`;
+      }
+    };
     const tick = (_: number, elapsed: number) => {
       const scene = globe.current;
       if (!scene || document.hidden) return;
       scene.render(elapsed / 1000);
       label(hoverLabel.current, hoverLabel.current?.dataset.city);
       label(placeLabel.current, placeLabel.current?.dataset.city);
+      nameNearest(scene);
       if (settledFor !== chosen.current && scene.settled) {
         settledFor = chosen.current;
         host.dataset.facing = settledFor ?? "";
@@ -220,6 +245,8 @@ export function LandingHero() {
   }, [flying]);
 
   const photo = selected && photoOf(selected);
+  // The Explore guide for this city, when there is one, so the card says what a short trip there looks like.
+  const selectedGuide = selected ? journeyGuides.find(guide => guide.slug === selected.slug) : undefined;
   const shownHover = hovered && hovered.slug !== selected?.slug ? hovered : null;
   return <section ref={root} className="landing-hero" aria-labelledby="journey-title" data-globe={status} data-flying={flying ? "" : undefined}>
     <div ref={frame} className="globe-frame" aria-hidden="true">
@@ -228,6 +255,9 @@ export function LandingHero() {
     </div>
     <div ref={stage} className="globe-stage">
       <span ref={placeLabel} className="globe-label" data-city={selected?.slug} hidden={!selected || status !== "ready"} aria-hidden="true"><b>{selected?.landmark}</b></span>
+      <div ref={nearLabels} hidden={status !== "ready" || Boolean(selected)}>
+        {[0, 1, 2, 3, 4].map(index => <span key={index} className="globe-label near" aria-hidden="true"><b /></span>)}
+      </div>
       <span ref={hoverLabel} className="globe-label" data-city={shownHover?.slug} hidden={!shownHover} aria-hidden="true"><b>{shownHover?.name}</b></span>
     </div>
 
@@ -251,6 +281,8 @@ export function LandingHero() {
               </figure>
               <div className="place-text">
                 <strong>{selected.name}</strong><span>{selected.country}</span>
+                {selectedGuide && <p className="place-guide"><b>{selectedGuide.days.length} days in {selected.name}</b>
+                  {selectedGuide.days.map(day => day.visits[0]).join(" · ")}</p>}
                 <Link ref={planLink} className="button primary" href={planHref(selected)} onClick={takeOff}>Plan this trip <ArrowUpRight size={18} aria-hidden="true" /></Link>
               </div>
               <button type="button" className="place-close" aria-label={`Close ${selected.name}`} onClick={close}><X size={18} aria-hidden="true" /></button>

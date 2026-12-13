@@ -31,12 +31,14 @@ type Status = { available: boolean; live_places: boolean; messages: AssistantMes
 /** A candidate place the trip outline found, shown while the AI lays the trip out. */
 type PoolCard = PlaceCard & { area: string; popularity: number };
 type Pool = { places: PoolCard[]; count: number; areas: number };
-type StreamEvent = { type: "user" | "message"; message: AssistantMessage } | { type: "step"; label: string } |
+// Days planned side by side tag their events with the day; `day_done` and `done` only come from that batch.
+type StreamEvent = ({ type: "user" | "message"; message: AssistantMessage } | { type: "step"; label: string } |
   { type: "itinerary"; revision: number; changes: string[] } | { type: "error"; message: string } |
-  ({ type: "pool" } & Pool);
+  ({ type: "pool" } & Pool) | { type: "day_done"; ok: boolean } | { type: "done"; days: Record<string, boolean> }) & { day?: number };
 type OutlineDay = { day: number; title: string; area: string; theme: string };
 /** Where "Plan with AI" is: which day it is filling, of how many, and that day's outline title. */
-type PlanProgress = { day: number; total: number; title?: string };
+/** `ready` is set while several days are planned at once: then `day` counts the days that are done. */
+type PlanProgress = { day: number; total: number; title?: string; ready?: boolean };
 
 const KIND_LABEL: Record<string, string> = {
   attraction: "Sight", museum: "Museum", park: "Park", restaurant: "Restaurant", cafe: "Café",
@@ -188,14 +190,15 @@ function Answer({ message, days, visits, editable, busy, onAdd, onMap, onReplace
 
 /** "Laying out your trip" or "Day 3 of 7 · Asakusa & Ueno", with a bar that fills as days are planned. */
 function progressLabel(progress: PlanProgress) {
-  const label = progress.day === 0 ? "Laying out your trip" : `Day ${progress.day} of ${progress.total}`;
+  const label = progress.ready ? `${progress.day} of ${progress.total} days ready`
+    : progress.day === 0 ? "Laying out your trip" : `Day ${progress.day} of ${progress.total}`;
   return progress.title ? `${label}, ${progress.title}` : label;
 }
 
 function PlanMeter({ progress }: { progress: PlanProgress }) {
   const label = progressLabel(progress);
   return <div className="ta-meter">
-    <p><strong>{progress.day === 0 ? label : `Day ${progress.day} of ${progress.total}`}</strong>{progress.title && <span> · {progress.title}</span>}</p>
+    <p><strong>{progress.ready || progress.day === 0 ? label : `Day ${progress.day} of ${progress.total}`}</strong>{progress.title && <span> · {progress.title}</span>}</p>
     {/* The bar has one more step than there are days (the layout), so it needs words: 3 of 8 would read as 38%. */}
     <progress max={progress.total + 1} value={progress.day} aria-label="Trip planning progress" aria-valuetext={label} />
   </div>;
@@ -301,7 +304,8 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
   }
 
   /** Runs one assistant stream (a chat request or the trip outline) and shows its progress. */
-  async function stream(path: string, body: object | null, stopContext?: StopContext, onAnswer?: (message: AssistantMessage) => void): Promise<boolean> {
+  async function stream(path: string, body: object | null, stopContext?: StopContext, onAnswer?: (message: AssistantMessage) => void,
+    onEvent?: (event: StreamEvent) => void): Promise<boolean> {
     if (!editable || !available) return false;
     if (busyRef.current || saving || busy) {
       if (stopContext) setProblem("Wait for the current change to finish, then try again.");
@@ -324,8 +328,9 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
         throw new ApiError(response.status, typeof body.detail === "string" ? body.detail : "The assistant couldn’t answer. Try again.");
       }
       for await (const event of readEvents(response)) {
+        onEvent?.(event);
         if (event.type === "user") setMessages(current => [...current, event.message]);
-        else if (event.type === "step") setSteps(current => [...current, event.label]);
+        else if (event.type === "step") setSteps(current => [...current, event.day ? `Day ${event.day}: ${event.label}` : event.label]);
         else if (event.type === "itinerary") {
           changed = true;
           void refresh().catch(() => {});
@@ -364,14 +369,28 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
         setProgress({ day: 0, total: days.length });
         await stream(`/api/v1/trips/${tripId}/assistant/outline`, null, undefined, message => { outline = message.content.outline?.days ?? []; });
       }
-      for (const { text, numbers } of planRequests(trip, days.length)) {
-        setProgress({ day: numbers[0], total: days.length, title: outline.find(day => day.day === numbers[0])?.title });
-        if (!await send(text)) break;
-        // The model can run out of rounds before the last day of a request; ask once more for each day still empty.
+      const requests = planRequests(trip, days.length);
+      // The model can run out of rounds before a day is full; ask once more for each day still empty.
+      const fillEmpty = async (numbers: number[]) => {
         const saved = await request<Trip>(`/trips/${tripId}`).catch(() => null);
         const filled = new Set(saved?.activities.map(item => item.day) ?? []);
         for (const number of numbers.filter(number => saved && !filled.has(days[number - 1]))) {
-          if (!await send(emptyDayRequest(trip, number, days.length))) { setProgress(null); return; }
+          setProgress({ day: number, total: days.length, title: outline.find(day => day.day === number)?.title });
+          if (!await send(emptyDayRequest(trip, number, days.length))) return false;
+        }
+        return true;
+      };
+      if (outline.length && requests.length > 1) {
+        // With an outline every day already has its area and places, so the days are planned side by side.
+        let ready = 0;
+        setProgress({ day: 0, total: days.length, ready: true });
+        await stream(`/api/v1/trips/${tripId}/assistant/plan-days`, { days: requests.map(item => ({ day: item.numbers[0], text: item.text })) },
+          undefined, undefined, event => { if (event.type === "day_done") setProgress({ day: ++ready, total: days.length, ready: true }); });
+        await fillEmpty(requests.map(item => item.numbers[0]));
+      } else {
+        for (const { text, numbers } of requests) {
+          setProgress({ day: numbers[0], total: days.length, title: outline.find(day => day.day === numbers[0])?.title });
+          if (!await send(text) || !await fillEmpty(numbers)) break;
         }
       }
       setProgress(null);

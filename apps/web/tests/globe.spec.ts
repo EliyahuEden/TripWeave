@@ -38,7 +38,7 @@ async function arrived(page: Page, slug: string, name: string) {
   await expect(page.locator(".flight-curtain")).toHaveCount(0);
 }
 async function placeLabel(page: Page) {
-  return page.locator(".globe-label").first().evaluate(node => { const { left, top } = node.getBoundingClientRect(); return { x: left, y: top, shown: node.style.opacity === "1" }; });
+  return page.locator(".globe-label:not(.near)").first().evaluate(node => { const { left, top } = node.getBoundingClientRect(); return { x: left, y: top, shown: node.style.opacity === "1" }; });
 }
 
 test("starts the globe in one WebGL context and shows every city by name", async ({ page }) => {
@@ -50,6 +50,18 @@ test("starts the globe in one WebGL context and shows every city by name", async
   expect(await live(page)).toBe(1);
   await expect(cities(page).getByRole("button")).toHaveCount(19);
   expect(problems).toEqual([]);
+});
+
+test("names the few landmarks facing the viewer, and hides those names once a city is chosen", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile", "Phones show the globe without landmark names.");
+  await open(page);
+  const near = page.locator(".globe-label.near");
+  await expect.poll(() => near.evaluateAll(nodes => nodes.filter(node => (node as HTMLElement).style.opacity === "1"
+    && node.textContent).length)).toBeGreaterThan(0);
+  const names = await near.evaluateAll(nodes => nodes.filter(node => (node as HTMLElement).style.opacity === "1").map(node => node.textContent));
+  expect(names.length).toBeLessThanOrEqual(3);
+  await city(page, "Tokyo").click();
+  await expect(page.locator(".globe-label.near").first().locator("..")).toBeHidden();
 });
 
 test("keeps the still picture and every choice when WebGL is missing", async ({ page }) => {
@@ -105,7 +117,7 @@ test("turns the Earth to the chosen city and shows its landmark and photo", asyn
   await expect(place(page)).toContainText("Japan");
   await expect(place(page).getByRole("img", { name: "Tokyo, Japan" })).toBeVisible();
   await expect(page.locator(".globe-stage")).toHaveAttribute("data-facing", "tokyo", { timeout: 15_000 });
-  await expect(page.locator(".globe-label").first()).toHaveText("Tokyo Tower");
+  await expect(page.locator(".globe-label:not(.near)").first()).toHaveText("Tokyo Tower");
   // Facing the visitor means the landmark stands near the middle of the disc from left to right, above its centre.
   const label = await placeLabel(page), disc = (await page.locator(".globe-frame").boundingBox())!;
   expect(label.shown).toBe(true);

@@ -366,6 +366,12 @@ export async function mountGlobe(host: HTMLElement, frame: HTMLElement, options:
     },
     /** Where a landmark is on the canvas, in CSS pixels, for the page's own labels. */
     project,
+    /** The visible landmarks turned most toward the viewer, nearest first, for quiet name labels. */
+    facing(count: number): Slug[] {
+      sight.copy(camera.position).normalize();
+      return landmarks.map(({ slug }) => ({ slug, toward: foot.copy(find(slug).normal).applyQuaternion(globe.quaternion).dot(sight) }))
+        .filter(item => item.toward > .35).sort((a, b) => b.toward - a.toward).slice(0, count).map(item => item.slug);
+    },
     get settled() { return !lat.moving && !lon.moving; },
     focusDestination(slug: Slug | null) {
       selected = slug; dirty = true; fling = 0;

@@ -984,3 +984,115 @@ def test_a_late_first_stop_is_reported_and_a_second_turn_cannot_overlap(app, mon
         finally:
             assistant._active_trips.discard(trip["id"])
 
+
+
+class DayModel:
+    """Answers "Plan day N" requests from several threads at once: search, save that day's place, reply."""
+    name = "fake-model"
+
+    def __init__(self, picks, barrier=None, broken_day=None):
+        self.picks, self.barrier, self.broken_day = picks, barrier, broken_day
+        self.seen: dict[int, list] = {}
+        self.lock = __import__("threading").Lock()
+
+    def respond(self, instructions, items, tools, force_reply, timeout):
+        last = max(index for index, item in enumerate(items) if item.get("role") == "user")
+        found = __import__("re").match(r"Plan day (\d+)", str(items[last]["content"]))
+        if not found:
+            return [reply("Hello.")], assistant.Usage()
+        day = int(found[1])
+        outputs = [json.loads(item["output"]) for item in items[last:] if item.get("type") == "function_call_output"]
+        with self.lock:
+            self.seen.setdefault(day, [dict(item) for item in items])
+        if day == self.broken_day:
+            raise RuntimeError("model failed")
+        if not outputs:
+            if self.barrier:
+                self.barrier.wait(10)  # every day's first call is waiting at once, or this raises
+            return [call("search_places", {"query": "food", "kind": None, "destination": None}, f"s{day}")], assistant.Usage()
+        if len(outputs) == 1:
+            ref = next(place["ref"] for place in outputs[0]["places"] if place["name"] == self.picks[day])
+            return [call("update_itinerary", {"operations": [add(ref, day, "12:30")]}, f"u{day}")], assistant.Usage()
+        return [reply(f"Day {day} is planned.")], assistant.Usage()
+
+
+def plan_days(client, trip_id, days):
+    response = client.post(f"/api/v1/trips/{trip_id}/assistant/plan-days",
+                           json={"days": [{"day": day, "text": f"Plan day {day} of my 3-day trip."} for day in days]})
+    assert response.status_code == 200, response.text
+    return [json.loads(line) for line in response.text.splitlines() if line]
+
+
+def test_plans_days_side_by_side_without_sharing_refs_or_places(app, monkeypatch):
+    import threading
+    first = place_search.parse_place(RAW, "restaurant").name
+    model = DayModel({1: first, 2: "Cervejaria Ramiro", 3: first}, barrier=threading.Barrier(3))
+    use(monkeypatch, model, TwoPlaces())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        events = plan_days(client, trip["id"], [1, 2, 3])
+        assert events[-1] == {"type": "done", "days": {"1": True, "2": True, "3": True}}
+        assert all("day" in event for event in events[:-1])
+        answers = [event["message"] for event in events if event["type"] == "message"]
+        assert sorted(answer["content"]["text"] for answer in answers) == [f"Day {day} is planned." for day in (1, 2, 3)]
+        # One ref is one place across all three answers, though they were numbered at the same time.
+        owners: dict[str, str] = {}
+        for answer in answers:
+            for ref, card in answer["content"]["places"].items():
+                assert owners.setdefault(ref, card["provider_id"]) == card["provider_id"]
+        # Days 1 and 3 both wanted the same place; the saves took turns, so the second was refused as a repeat.
+        stops = client.get(f"/api/v1/trips/{trip['id']}").json()["activities"]
+        names = [stop["place"]["name"] for stop in stops]
+        assert names.count(first) == 1 and names.count("Cervejaria Ramiro") == 1
+        # A day's saves interleave with the others', so no single answer can be undone; version history still can.
+        assert {answer["state"] for answer in answers} <= {"kept", None}
+        # Each day saw the conversation from before the batch, not its siblings' requests.
+        for day, items in model.seen.items():
+            asked = [item["content"] for item in items if item.get("role") == "user"]
+            assert asked == [f"Plan day {day} of my 3-day trip."]
+        # The trip is free again for the next request.
+        assert ask(client, trip["id"], "Hello")[-1]["type"] == "message"
+
+
+def test_one_failing_day_does_not_stop_the_others(app, monkeypatch):
+    model = DayModel({1: "Cervejaria Ramiro", 3: "Cervejaria Ramiro"}, broken_day=2)
+    use(monkeypatch, model, TwoPlaces())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        events = plan_days(client, trip["id"], [1, 2, 3])
+        assert events[-1] == {"type": "done", "days": {"1": True, "2": False, "3": True}}
+        assert [event["day"] for event in events if event["type"] == "error"] == [2]
+        assert ask(client, trip["id"], "Hello")[-1]["type"] == "message"
+
+
+def test_plan_days_asks_for_each_day_once(app, monkeypatch):
+    use(monkeypatch, DayModel({}), TwoPlaces())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        response = client.post(f"/api/v1/trips/{trip['id']}/assistant/plan-days",
+                               json={"days": [{"day": 1, "text": "Plan day 1"}, {"day": 1, "text": "Plan day 1"}]})
+        assert response.status_code == 422
+
+
+def test_model_calls_give_back_what_they_did_not_cost(app, monkeypatch):
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+    from tripweave.models import ProviderDailyBudget
+    monkeypatch.setenv("TRIPWEAVE_LLM_INPUT_USD_PER_MILLION", "2.5")
+    monkeypatch.setenv("TRIPWEAVE_LLM_OUTPUT_USD_PER_MILLION", "10")
+
+    class Priced(FakeModel):
+        def respond(self, *args):
+            output, _ = super().respond(*args)
+            return output, assistant.Usage(input_tokens=1000, output_tokens=100)  # $0.0035 = 3 500 micros
+
+    use(monkeypatch, Priced([call("search_places", {"query": "seafood", "kind": "restaurant", "destination": None})],
+                            [reply("Found one.")]), FakeProvider())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Find lunch")
+    from tripweave.database import make_engine
+    with Session(make_engine(os.environ["DATABASE_URL"])) as db:
+        reserved = db.scalar(select(ProviderDailyBudget.reserved_micros))
+    # Two model calls at their real 3 500 each plus one 32 000 search, not two 20 000 reservations.
+    assert reserved == 2 * 3500 + 32000

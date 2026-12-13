@@ -36,7 +36,9 @@ async function proxy(request: NextRequest, context: { params: Promise<{ segments
   const method = request.method;
   const path = segments.join("/");
   // The assistant streams progress for up to a few minutes; a place photo answers with a redirect to Google's image host.
-  const streaming = /^trips\/[a-z0-9-]+\/assistant\/(messages|outline)$/.test(path) && method === "POST";
+  const streaming = /^trips\/[a-z0-9-]+\/assistant\/(messages|outline|plan-days)$/.test(path) && method === "POST";
+  // Days planned side by side stream for longer: a long trip is several rounds of a few minutes each.
+  const patience = path.endsWith("/plan-days") ? 1_800_000 : streaming ? 200000 : 10000;
   const photo = path === "places/photo" && method === "GET";
   try {
     const body = method === "GET" ? undefined : await boundedBody(request);
@@ -46,7 +48,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ segments
     }
     const upstream = await fetch(url, {
       method, headers, body,
-      signal: AbortSignal.timeout(streaming ? 200000 : 10000),
+      signal: AbortSignal.timeout(patience),
       cache: "no-store",
       redirect: photo ? "manual" : "error",
     });
@@ -58,7 +60,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ segments
     }
     const responseHeaders = new Headers({ "cache-control": "no-store" });
     if (streaming) responseHeaders.set("x-accel-buffering", "no");
-    for (const name of ["content-type", "x-request-id", "retry-after"]) {
+    for (const name of ["content-type", "content-disposition", "x-request-id", "retry-after"]) {
       const value = upstream.headers.get(name);
       if (value) responseHeaders.set(name, value);
     }

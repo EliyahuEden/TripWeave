@@ -152,6 +152,8 @@ test("shows loading, retry, empty and long trip names within the viewport", asyn
   await page.setViewportSize({ width, height: width < 600 ? 844 : 900 });
   let finish!: () => void;
   const pending = new Promise<void>(resolve => { finish = resolve; });
+  // Signed in first: a visitor without a session is shown the sign-in state and never asks for trips.
+  expect((await page.request.post("/api/v1/auth/guest")).ok()).toBeTruthy();
   await page.route("**/api/v1/trips", async route => { await pending; await route.fulfill({ status: 503, json: {} }); }, { times: 1 });
   await page.goto("/trips");
   await expect(page.getByRole("status")).toContainText("Loading your trips");
@@ -159,7 +161,6 @@ test("shows loading, retry, empty and long trip names within the viewport", asyn
   finish();
   await expect(page.locator(".library-state").getByRole("alert")).toContainText("load your trips");
   await capture(page, width, "state-error");
-  expect((await page.request.post("/api/v1/auth/guest")).ok()).toBeTruthy();
   await page.getByRole("button", { name: "Retry" }).click();
   await expect(page.locator(".library-state")).toContainText("Your saved trips will appear here");
   await capture(page, width, "state-empty");

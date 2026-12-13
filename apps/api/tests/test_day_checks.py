@@ -848,3 +848,53 @@ def test_a_night_park_that_fits_nowhere_is_shortened_to_fit_the_afternoon():
                                stop("b", "Vysehrad", "Nature", "19:55", 120)]}
     moves = day_checks.repairs(day)
     assert moves and moves[0]["activity_id"] == "b" and moves[0]["duration_minutes"] in (60, 90) and moves[0]["start_time"] < "17:30"
+
+
+def test_day_windows_read_google_weeks_and_late_nights():
+    # Google counts days from Sunday: 1 = Monday. A bar open Sunday 18:00 to Monday 02:00 is open early on Monday too.
+    weekly = [(1 * 1440 + 10 * 60, 1 * 1440 + 17 * 60 + 30), (18 * 60, 1 * 1440 + 2 * 60)]
+    monday, tuesday = date(2027, 5, 10), date(2027, 5, 11)
+    assert day_checks.day_windows(weekly, monday) == [(0, 120), (600, 1050)]
+    assert day_checks.day_windows(weekly, tuesday) == []
+    # Saturday night into Sunday wraps across the week's end.
+    assert day_checks.day_windows([(6 * 1440 + 20 * 60, 7 * 1440 + 60)], date(2027, 5, 16)) == [(0, 60)]
+
+
+def test_hours_moves_put_a_closed_visit_into_its_hours():
+    def stop(activity_id, name, start, length, category="Culture", locked=False):
+        return {"activity_id": activity_id, "name": name, "start_time": start, "duration_minutes": length,
+                "category": category, "locked": locked}
+    day = {"stops": [stop("a", "Duomo", "09:00", 90), stop("b", "Lunch", "12:30", 60, "Food"),
+                     stop("c", "San Lorenzo", "20:00", 60), stop("d", "Dinner", "18:30", 75, "Food"),
+                     stop("e", "Old Library", "21:00", 60, locked=True), stop("f", "Hotel", "22:00", 0, "Stay")]}
+    hours = {"a": [(8 * 60, 18 * 60)], "c": [(10 * 60, 17 * 60 + 30)], "e": [(9 * 60, 13 * 60)], "b": []}
+    moves = day_checks.hours_moves(day, hours)
+    # The basilica goes to the open time nearest 20:00 that is free; the locked library and the closed lunch stay put.
+    assert moves == [{"activity_id": "c", "start_time": "16:30", "why": "Moved San Lorenzo to 16:30 to fit its opening hours"}]
+    assert [item["name"] for item in day_checks.outside_hours(day, hours)] == ["Lunch", "San Lorenzo", "Old Library"]
+    assert day_checks.hours_moves(day, hours, skip={"c"}) == []
+
+
+class ShortHours(FakeProvider):
+    """A church open 10:00-17:30 on Mondays, the trip's first day."""
+    def search(self, *args):
+        return [place_search.parse_place(raw("church1", "Old Basilica", (38.711, -9.136), 4.7, 9000, "church") | {
+            "regularOpeningHours": {"weekdayDescriptions": ["Monday: 10:00 AM – 5:30 PM"],
+                                    "periods": [{"open": {"day": 1, "hour": 10, "minute": 0},
+                                                 "close": {"day": 1, "hour": 17, "minute": 30}}]}}, args[1])]
+
+
+def test_a_stop_saved_while_closed_is_moved_into_its_hours(app, monkeypatch):
+    model = FakeModel([call("search_places", {"query": "church", "kind": "attraction", "near": None, "limit": 1})],
+                      [call("update_itinerary", {"operations": [add("P1", start="18:30")]})], [reply()])
+    use(monkeypatch, model, ShortHours())
+    from fastapi.testclient import TestClient
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        ask(client, trip["id"], "Add the basilica on day 1")
+        result = [json.loads(i["output"]) for i in model.seen[-1] if i.get("type") == "function_call_output"][-1]
+        assert any(line.startswith("Moved Old Basilica to ") and line.endswith("to fit its opening hours")
+                   for line in result["changes"]), result["changes"]
+        stop = client.get(f"/api/v1/trips/{trip['id']}").json()["activities"][0]
+        start = int(stop["start_time"][:2]) * 60 + int(stop["start_time"][3:5])
+        assert 10 * 60 <= start and start + stop["duration_minutes"] <= 17 * 60 + 30

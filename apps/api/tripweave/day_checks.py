@@ -428,6 +428,54 @@ def repairs(day: dict, relaxed: bool = False) -> list[dict]:
     return moves
 
 
+def day_windows(weekly: list[tuple[int, int]], day: date) -> list[tuple[int, int]]:
+    """A place's open spans on one date, in minutes since local midnight, from Google's weekly periods (Sunday first)."""
+    offset = (day.weekday() + 1) % 7 * 1440
+    spans = []
+    for start, end in weekly:
+        for shift in (-7 * 1440, 0):
+            first, last = max(start + shift, offset), min(end + shift, offset + 1440)
+            if first < last:
+                spans.append((first - offset, last - offset))
+    return sorted(spans)
+
+
+def outside_hours(day: dict, open_hours: dict[str, list[tuple[int, int]]]) -> list[dict]:
+    """Stops whose whole visit does not fit an open span that day. Stops with unknown hours are left out."""
+    found = []
+    for stop in day["stops"]:
+        spans = open_hours.get(stop["activity_id"])
+        if spans is None or not stop["start_time"] or stop["category"] == "Stay":
+            continue
+        start = minutes(stop["start_time"])
+        if not any(first <= start and start + (stop["duration_minutes"] or 60) <= last for first, last in spans):
+            found.append(stop)
+    return found
+
+
+def hours_moves(day: dict, open_hours: dict[str, list[tuple[int, int]]], skip: set[str] = frozenset()) -> list[dict]:
+    """Moves that put a stop planned while closed at the free time nearest its own, inside its opening hours.
+
+    A locked stop, a place closed all day or one with no free slot stays; the checks still report it."""
+    wrong = [stop for stop in outside_hours(day, open_hours) if not stop.get("locked") and stop["activity_id"] not in skip]
+    if not wrong:
+        return []
+    moving = {stop["activity_id"] for stop in wrong}
+    busy = [(minutes(stop["start_time"]), minutes(stop["start_time"]) + (stop["duration_minutes"] or 0))
+            for stop in _timed(day) if stop["activity_id"] not in moving and stop["category"] != "Stay"]
+    moves = []
+    for stop in wrong:
+        start, length = minutes(stop["start_time"]), stop["duration_minutes"] or 60
+        slots = [slot for first, last in open_hours[stop["activity_id"]]
+                 if (slot := _free_slot(busy, length, start, first, last - length)) is not None]
+        best = min(slots, key=lambda slot: abs(slot - start), default=None)
+        busy.append((best if best is not None else start, (best if best is not None else start) + length))
+        if best is not None:
+            moves.append({"activity_id": stop["activity_id"], "start_time": clock(best),
+                          "why": f"Moved {stop['name']} to {clock(best)} to fit its opening hours"})
+    return moves
+
+
 DAYTIME_PLACE = re.compile(r"\b(park|gardens?|hill|fortress|castle|monastery|palace|cathedral|basilica|museum|gallery|zoo|"
                            r"cemetery|abbey)\b", re.IGNORECASE)
 

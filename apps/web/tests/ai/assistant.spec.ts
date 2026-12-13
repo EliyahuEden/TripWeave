@@ -101,7 +101,10 @@ test("finds alternatives for a selected stop and replaces it in one undoable edi
 
 test("plans the trip from the prompt page hand-off and keeps the new version", async ({ page }) => {
   const trip = await newTrip(page);
+  // With the outline in hand, the three days are asked for together, not one after another.
+  const together = page.waitForRequest(request => request.url().endsWith("/assistant/plan-days") && request.method() === "POST");
   await page.goto(`/trips/${trip.id}/studio?ai=plan`);
+  expect((await together).postDataJSON().days.map((item: { day: number }) => item.day)).toEqual([1, 2, 3]);
   const decision = page.getByRole("region", { name: "Itinerary updated by AI" });
   // Day 3's request saved nothing, so the planner asked once more for that day alone. The outline ran first and
   // numbered the places by area (P1 Castle Viewpoint, P2 Riverside Garden, P3 Old Tram Museum), which the plan reuses.
@@ -121,6 +124,10 @@ test("plans the trip from the prompt page hand-off and keeps the new version", a
   await page.reload();
   await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toHaveCount(0);
   expect(await stops(page, trip.id)).toHaveLength(4);
+  // Day 1's two sights are both free on Google Maps, so the day reads as free; never a made-up price.
+  await page.goto(`/trips/${trip.id}/studio?day=2027-05-10`);
+  await expect(page.locator(".tp-day-cost")).toContainText("Cost level: Free");
+  await expect(page.locator(".tp-day-cost")).toContainText("2 stops · Google Maps");
 });
 
 test("selects a unique exact city from the prompt and starts planning with AI", async ({ page }) => {

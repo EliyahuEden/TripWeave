@@ -1,9 +1,10 @@
 import json
 import os
+import ssl
 from time import monotonic
 from urllib.parse import urlsplit
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 
 class ProviderUnavailable(Exception):
@@ -59,10 +60,11 @@ def post_json(url: str, body: dict, headers: dict[str, str], timeout: float, *, 
     return read_json(request, timeout, limit=limit)
 
 
-def read_json(request: Request, timeout: float, *, limit: int = 131072):
+def read_json(request: Request, timeout: float, *, limit: int = 131072, context: ssl.SSLContext | None = None):
+    handlers = [NoRedirects()] + ([HTTPSHandler(context=context)] if context is not None else [])
     deadline = monotonic() + timeout
     try:
-        with build_opener(NoRedirects()).open(request, timeout=timeout) as reply:
+        with build_opener(*handlers).open(request, timeout=timeout) as reply:
             payload = bytearray()
             while monotonic() < deadline:
                 chunk = reply.read1(min(16384, limit + 1 - len(payload)))

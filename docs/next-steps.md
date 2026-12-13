@@ -55,7 +55,53 @@ Everything described below is committed. The last full runs passed: backend 384,
    Gotchas: an `img` with width and height attributes needs `height: auto` in CSS or the attribute beats `aspect-ratio`;
    SplitText needs `words,chars` or a long headline stops wrapping; CSS custom properties do not tween from nothing, so
    the sky colours are mixed in code. Open: try it on a real mid-range phone.
-8. **Small:** empty trips left by failed attempts only get an "Empty trip" label (no cleanup); the first page load
+8. **Days planned side by side (December 13).** When "Plan with AI" has an outline, it sends every day to
+   `POST /trips/{id}/assistant/plan-days`, which runs one assistant turn per day, three at a time
+   (`TRIPWEAVE_ASSISTANT_PARALLEL_DAYS`, 1-6), and streams their events tagged with the day. Saves to a trip take turns
+   (`assistant._save_lock`), so repeat, hotel and meal checks still see every saved day; only model calls and searches
+   overlap. Place refs come from one shared counter. Each day reads the conversation from before the batch. A day's answer is
+   saved as "kept", because its saves interleave with other days' and undoing it would undo them too (version history
+   still works). Days left empty are asked for again one at a time, as before. Without an outline the days still run one
+   by one. Measured with a stand-in model that takes 1 s per call: 7 days in 21.4 s one by one, 9.1 s three at a time.
+   Live (Rome then Florence, 5 days): 78 s, every day full, a hotel per city, no repeats, no rate limits; the same trip
+   took about 8 minutes one day at a time.
+   - **Also December 13:**
+     - Opening hours at the planned time: `day_checks.hours_moves` moves a stop planned while closed to the nearest free
+       time inside its hours (weekly hours from the cached place card); what it cannot place goes back to the model as an
+       open issue. Second live run: 2 stops moved; Santa Croce at 17:45 and a 20:00 cabaret had no free slot and stayed.
+     - Weather: `day_weather.py` reads MET Norway's forecast for any city (no fee, one request per city an hour) and
+       `get_itinerary` gives days within 9 days `weather` (high, low, daytime rain). The prompt keeps rainy days indoors.
+       Off until `TRIPWEAVE_MET_WEATHER_CONTACT` is set (MET asks for a contact address); set in the local `.env.local`.
+       MET's certificate chains to a root some Windows stores lack, so the call uses certifi's roots when certifi is
+       installed. Live (Dublin, Dec 16-18, 5.7 / 5.7 / 0 mm): the wet days were museums, Book of Kells, Dublinia and the
+       Guinness Storehouse; Phoenix Park and the War Memorial Gardens went to the dry day. 52 s, about $3.70 reserved.
+     - Cost: `get_day_routes` stops after a walk of 15 min or less, since `recommend` picks the walk anyway. Live: route
+       lookups 116 -> 100 for the same trip; searches unchanged (75), so the trip still reserves about $6.20.
+     - Calendar: `GET /trips/{id}/calendar` returns an .ics file of the stops; "Add to calendar" in the studio header and
+       phone menu. (The web proxy only passes plain path segments, so there is no ".ics" in the path.)
+     - Offline trip mode: `public/trip-mode-sw.js` keeps the trip mode page, that trip's data and the app's static files
+       after one online visit; it shows an offline notice. Production builds only. Signing out drops the saved trips.
+     - `/plan` and My trips ask `GET /auth/session` first, so visitors no longer cause three 401 errors per visit.
+     - My trips offers "Archive empty trips" when two or more owned trips have no stops (reversible: Restore trip).
+     - The studio map hides the base map's own shops and sights (transit stays), so the numbered stops are not covered.
+     - Duplicate landmark pairs were already caught by `same_landmark` / `same_complex`; no repeats in either live run.
+     - Price levels already show on stop cards while Google's data is cached (10 min); keeping them longer would mean
+       storing Google content, so it is left as is.
+     - Cost level per day: the studio day header shows "Cost level: $$ · N stops · Google Maps", the rounded average
+       of the stops' Google price levels, only when two or more have one (`costLevel` in types.ts). Never a price.
+     - Globe card: a chosen city with an Explore guide shows "3 days in Tokyo" and each day's first visit.
+     - Globe names: up to three landmarks facing the viewer carry a quiet name (`facing()` in globe/scene.ts); hidden on
+       phones and once a city is chosen.
+     - Map labels: travel-time labels are decluttered by their real size against a 32 px pin box, also after a resize,
+       so none covers a pin (tests/map-labels.spec.ts).
+     - Budget: each assistant model call gives back what its reservation did not cost (`provider_budget.refund`,
+       from the reported tokens and TRIPWEAVE_LLM_*_USD_PER_MILLION). Google reservations stay at list price.
+     - Installable: app/manifest.ts, icons in public/icons, app/apple-icon.png, theme colour.
+     - Colours: planner.css gained --tp-hover, --tp-wash, --tp-amber, --tp-green; landing.css --lp-white, --lp-shade.
+       71 one-off colours remain in planner.css.
+     - /plan on Chrome's Slow 4G (production build): largest paint 1.75 s, about 900 KB in all. No change needed.
+     - Not done: testing on a real phone; the daily spending cap in .env.local is still lifted.
+9. **Small:** empty trips can now be archived together from My trips (December 13); the first page load
    after a fresh API start can need a reload.
 
 Tips for live runs: the prompt page only plans with the AI when the prompt gives dates, or the "Decide exact dates
