@@ -213,6 +213,40 @@ asked for the evening free.
 The whole run reserved $3.41 for 6 days, with 45 place searches. The relaxed Lisbon day finished this time; in the
 first run the cap ran out during it.
 
+### Third paid run, after the meal fix and the review preview (2026-12-13)
+
+Same model and providers, approved by the owner. The day's earlier run had used $3.41 of the $5 cap. For this run only,
+the cap was raised to $8.50 on the command line, so the run itself could not spend more than $5. `.env.local` was not
+changed. A second Bucharest Friday request, worded differently, was added so the result is not one lucky answer.
+
+| Day planned | Stops | Meals as asked | Quality problems (quality.py) | Budget held | Time |
+|---|---:|:-:|---|---:|---:|
+| Lisbon, day 1 | 8 | yes | 1 variety | $0.48 | 32 s |
+| Rome, day 2 | 7 | **yes** (13:05 lunch, 19:00 dinner) | 1 geography | $0.52 | 28 s |
+| Tokyo, day 1 | 9 | yes | 1 geography | $0.66 | 36 s |
+| Kyoto, day 3 | 7 | dinner at 17:30 (see below) | 1 geography | $0.49 | 24 s |
+| Lisbon, relaxed day 2 | 5 | yes | 1 variety | $0.43 | 26 s |
+| Bucharest Friday | 5 | yes (lunch only, as asked) | 1 schedule | $0.52 | 36 s |
+| Bucharest Friday, other words | 5 | yes (lunch only, as asked) | 1 geography | $0.28 | 13 s |
+| **Total** | **46** | | | **$3.38** | |
+
+All 46 stops were places from a search, and no day had a schedule conflict.
+
+- **Rome had both meals this time.** In the second run, Rome had a 14:45 lunch and no dinner. This run cannot tell
+  whether the model got it right or the server's new meal fix stepped in; the results file keeps the saved stops, not
+  who placed them.
+- **Kyoto's dinner was at 17:30.** The server's dinner window starts at 17:00, so the meal check passed it. This harness
+  counts dinner from 18:00, so the table marks it.
+- **Both Bucharest Fridays kept the wishes.** Neither planned a museum or a dinner, and nothing started after 17:10:
+  - The first: Bucur Obor and Târg LOTT for shopping, lunch at Caru' cu bere, University Square, then the Christmas
+    market at 17:10.
+  - The second: Stavropoleos church, Hanul cu Tei, the same lunch, Macca-Villacrosse Passage and the Old Town, ending at
+    16:00.
+
+  That is 3 of 3 Fridays across the two runs. It is still a small sample.
+- **The new review preview was not exercised.** It only applies to trips that already have stops, and every case here
+  starts empty.
+
 Every call is charged against the server's daily cap (`TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS`), so a run cannot spend more
 than the cap allows. To run it again:
 
@@ -228,7 +262,7 @@ These counts are from the same day:
 
 | Suite | Result |
 |---|---:|
-| API tests (pytest, SQLite) | 480 passed |
+| API tests (pytest, SQLite) | 487 passed |
 | Browser tests without AI or Google (Playwright, Chrome) | 172 passed, 4 skipped |
 | AI and Google browser flows against local fakes | 36 passed |
 

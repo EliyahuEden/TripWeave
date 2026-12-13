@@ -12,12 +12,14 @@ plans and edits itineraries from real place, route and weather data. **The curre
     `update_itinerary` and `reply`). Its parts: `assistant_prompt.py` (instructions and tool schemas), `assistant_model.py`
     (the OpenAI client), `assistant_turn.py` (turn state), `assistant_tools.py` (read tools), `assistant_update.py` (the
     save tool), `assistant_review.py` (checks on every save) and `assistant_fill.py` (filling empty hours and hotels).
-  - `place_search.py`: Google Places API (New). `day_routes.py`: Google Routes API travel times per leg.
+  - `place_search.py`: Google Places API (New). `day_routes.py`: Google Routes API travel times per leg, with each
+    transit ride's line and stops. See `docs/routes-and-transit.md` for the walking server and the Maps Embed key.
   - `optimizer.py` + `proposals.py`: the existing "Optimize route" day reordering. `feasibility.py`: schedule checks.
   - `trip_prompt.py`: reads a free-text trip request (dates, group size, pace, interests).
   - `planning_style.py`: the traveller's wishes (a day's focus, kinds to avoid, parts of the day kept free, meals, mornings)
     turned into each day's soft `plan_rules`. The checks, the server's gap filling and the model all read them; hard rules
     (real places, locked stops, opening hours, overlaps) never come from there. `change_review.py`: small or major AI change.
+    `assistant_preview.py`: on a trip with stops, a turn edits a private copy; a major change waits there until applied.
   - `provider_budget.py`: daily spending cap for paid APIs. `provider_http.py`: outbound HTTP helpers.
 - `apps/web/app/`:
   - `studio.tsx`: the three-panel trip studio and its state. Its parts: `studio-stop.tsx` (a stop card and its travel leg),

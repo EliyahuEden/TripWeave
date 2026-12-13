@@ -274,24 +274,56 @@ Not covered by this pilot:
 No separate accessibility audit was run. The new review list uses named regions, real buttons, text labels as well as
 colour (Added, Moved, Removed, Kept), and focus moves to the message box on Refine.
 
+## Follow-up round (13 December 2026)
+
+Done after the first V4 report, at the owner's request:
+
+- **A true preview for major changes.** When the trip already has stops, an AI turn now works on a private copy
+  (`assistant_preview.py`, migration `0026`).
+  - A small change is copied onto the trip when the turn ends.
+  - A major one stays on the copy. The trip, as everyone else on it sees it, does not change until the traveller presses
+    "Apply changes".
+  - "Keep my current plan" drops the copy, and "Refine" asks again on the same copy.
+  - Applying is one new version, undoable like any AI change. It is refused if the trip changed since the copy was made.
+  - The map buttons in the review use the proposed stop's own coordinates, so added stops can be shown before they are
+    applied.
+- **More wishes read from the request.**
+  - Step-free needs (wheelchair, stroller, no stairs): short walks, and the step-free check on every save.
+  - Places named to see ("we must see the Louvre"): listed for the model as not yet planned until a day has them.
+  - Places named to skip: flagged by the wish checks if planned.
+  - Weekday wishes on a trip without dates no longer attach to placeholder days. The confirm screen says to add dates.
+- **Explore places.**
+  - One search box finds sample places and, where the server has Google Places, live ones, each labelled with its
+    source.
+  - Suggestions are ranked by whether they fit the selected day's free time, then by distance.
+  - Each card has "Ask AI" (asks whether it fits the day and where) and "Find similar".
+- **Landing page.** Measured in headless Chrome over three runs: largest paint about 0.13 s on desktop and 0.68 s on a
+  throttled phone. The first, higher reading came from a hidden browser pane. The globe now loads its 4k map only where
+  it is drawn wider than the 2k map can fill, which saves about 217 KB on a 1x desktop screen (1,755 KB to 1,538 KB).
+- **studio.tsx.** The overview and bookings panels moved to `studio-overview.tsx` (1,067 to 1,036 lines). A small step.
+- **Transit and routes** (`docs/routes-and-transit.md`).
+  - Each Google-timed transit leg lists its rides as text: line, where to get on and off, stops and direction.
+  - With a browser key for the free Maps Embed API, a leg can open Google's own map of the exact route. Without the key,
+    the Directions link opens it in Google Maps.
+  - Walking routes can point at a self-hosted OSRM server through `TRIPWEAVE_WALK_ROUTING_URL`; the doc gives the steps.
+- **Third paid run** (owner approved, $3.38): 7 days, all stops from a search, no conflicts. Rome had both meals. Both
+  Bucharest Fridays kept every wish. See `docs/evaluation.md`.
+
 ## Remaining work
 
 | Status | Item |
 |---|---|
-| Completed and verified | Phase 1 rules, checks and server filling from the traveller's wishes; request reader fixes; the quality scorer and scenarios; change classification and the review UI; the walking-route and search caches; the Bucharest pilot through the API |
-| Completed, partly verified | The live model with `plan_rules`: one paid run, where the Bucharest Friday kept to every wish. One example; the review flow has not been run with real plans |
-| Partly done | A preview before the change is saved (the change is saved first, then reviewed and undoable); map sync (map buttons per stop, no separate proposed-route overlay) |
-| Not done | "Ask AI" and "Find similar" on discovery cards; mixed live and sample search in one panel; suggestions ranked by free time; reading accessibility needs beyond little walking and step-free; named must-visit and must-avoid places in free text; landing-page performance; more splitting of `studio.tsx` |
-| Waiting for approval | More paid runs to measure rates; any routing provider for larger-scale use; a real usability test with travellers |
+| Completed and verified | Phase 1 rules, checks and server filling; request reader fixes, including step-free needs and named places; the quality scorer and scenarios; change classification; the review preview on a private copy (API and browser tests); Explore search, ranking, Ask AI and Find similar (browser tests, with Google stood in by a fake server); transit steps as text; the walking-route and search caches; the Bucharest pilot through the API |
+| Completed, partly verified | The live model with `plan_rules`: 3 of 3 Bucharest Fridays across two paid runs kept every wish. Whether the server's meal fix fired in the paid run is not recorded |
+| Built, not verified | The embedded Google route map: no browser key exists yet, so it has not been seen working. The self-hosted OSRM steps have not been run here |
+| Not done | Further splitting of `studio.tsx` beyond two panels; a proposed-route overlay on the map for a held change |
+| Waiting for approval or setup | A Maps Embed browser key; an OSRM server; more paid runs for real rates; a usability test with real travellers |
 
 Most important open risks, by severity:
-1. **High: the live model doesn't always fix what the checks report.** In the paid run, a default Rome day ended with
-   lunch at 14:45 and no dinner; the meal check reported it and the model replied without fixing it. The server now
-   repairs this after the turn (`_fix_meals`): a meal near its window is moved in, and a missing one is added nearby.
-   It only adds meals the day's rules plan. This is tested with scripted turns, not yet in a paid run. The Bucharest
-   Friday kept to every wish, but one example is not a rate.
-2. **Medium: collaborators see changes before review.** A major change is visible to others before the traveller
-   decides, because the preview is not separate from the saved trip.
-3. **Medium: weekday wishes on undated trips.** These attach to placeholder dates until real dates are chosen.
-4. **Low: the reader misses phrasings it has not seen.** It is pattern based, and with AI on, the model reads the
-   request too.
+1. **Medium: a held change can go stale.** If someone edits the trip while a change waits for review, applying it is
+   refused and the traveller has to ask again. That is safe, but it can be annoying on a busy shared trip.
+2. **Medium: unmeasured rates.** The live model is right in the examples measured, but those are a handful of days.
+3. **Low: names in requests.** Must-see and skip places are read from capitalised words after phrases like "must
+   see" or "skip", so names written in lower case are missed.
+4. **Low: unused copies on SQLite.** On SQLite, copies are not removed by a database rule. They are removed when applied,
+   dropped or replaced, but a crash mid-turn can leave one. Nobody can see it, and it stays in the database.

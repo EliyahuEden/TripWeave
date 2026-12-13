@@ -134,6 +134,9 @@ REAL_CASES = [
     Case("real-bucharest-friday", "bucharest", "Plan Friday (day 3) only. We are four friends who enjoy Christmas markets, "
          "restaurants and shopping. We want a balanced trip, but Friday should be mostly shopping and relaxing. We don't "
          "want museums on Friday and we prefer to leave the evening free."),
+    # The same wishes in other words, so one lucky answer is not taken for a rule kept.
+    Case("real-bucharest-friday-2", "bucharest", "Day 3 is a Friday: plan it only. Keep it easy, some shops and a long lunch, "
+         "skip museums that day, and nothing after about 6 pm because we want the evening to ourselves."),
 ]
 
 
