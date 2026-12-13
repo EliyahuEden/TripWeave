@@ -137,7 +137,8 @@ test("turns the Earth to the chosen city and shows its landmark and photo", asyn
 test("can be turned by hand, and a landmark can be picked on the globe itself", async ({ page }) => {
   await open(page);
   await city(page, "Rome").hover();
-  const named = page.locator(".globe-label", { hasText: "Rome" });
+  // The hover name. A quiet "near" label may still hold "Rome" while it fades out, so it is left out.
+  const named = page.locator(".globe-label:not(.near)", { hasText: "Rome" });
   await expect(named).toHaveCSS("opacity", "1");
   const spot = await named.evaluate(node => { const { left, top } = node.getBoundingClientRect(); return { x: left, y: top }; });
   await page.mouse.click(spot.x, spot.y + 4);

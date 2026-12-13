@@ -23,7 +23,8 @@ new computer, and again December 11 (the UI review, one-day AI planning and the 
 - The request reader without AI now reads 25 of 25 eval requests and 15 of 15 on the first held-out set. On a second
   held-out set it was never tuned on, it read 11 of 15 (12 after fixing "Sept"). English city names and small
   destination towns are in `city_index`. See evaluation.md.
-- The globe test (`globe.spec.ts:137`, two "Rome" labels at once) failed in two full runs and passed on re-run both times.
+- The flaky globe test (`globe.spec.ts:137`) is fixed: it looked up any label saying "Rome", and a fading "near" label
+  can still hold that name. It now looks up the hover label only (40 of 40 repeated runs and two full suites passed).
 - Next: cut the cost of a planned day (fewer searches, cached searches across days), and deploy so the README can link
   a live demo.
 
