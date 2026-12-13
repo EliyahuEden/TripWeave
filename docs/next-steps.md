@@ -6,7 +6,23 @@ new computer, and again December 11 (the UI review, one-day AI planning and the 
 
 ## Where things stand (December 12, 2026)
 
-**December 13, second round, not committed yet:** six more additions. Full runs passed: backend 409, main browser 172
+**December 13, third round (committed, one change per commit):**
+- Third-party reference screenshots and the parity plan were moved out of git into `.private/` (git-ignored). They
+  are still in older GitHub history; removing them there needs a history rewrite and a force-push, which the owner has
+  not approved yet.
+- `main.py` now only builds the app; the routes live in `tripweave/routes/`, one module per area. `assistant.py` is
+  split into `assistant_prompt`, `_model`, `_turn`, `_tools`, `_review`, `_update` and `_fill`. Studio parts moved
+  to `studio-stop.tsx`, `studio-day-conditions.tsx`, `studio-forms.tsx` and `studio-boot.ts`. No behaviour changed:
+  same routes and OpenAPI schema, and all suites pass.
+- **Evaluation harness** in `apps/api/evals` (see [evaluation.md](evaluation.md)): the free run catches 18 of 18
+  scripted model mistakes, and every saved stop is grounded. It also found that the request reader without AI gets
+  only 3 of 25 requests fully right: destinations 6 of 25. `tests/test_evals.py` keeps both from getting worse.
+  The paid run (`--real --yes-spend`) needs the owner's OK.
+- New README with the pitch, the architecture diagram, the AI design and badges. There is no live link yet.
+- Next: improve the request reader without AI (destinations and interests) and raise the floor in `test_evals.py`.
+  Then run the paid eval once it is approved, and deploy so the README can link a live demo.
+
+**December 13, second round (committed as a4ce016):** six more additions. Full runs passed: backend 409, main browser 172
 (4 skipped), AI browser 36, `tsc` and the build clean.
 - **Running late** (`running-late.tsx`, `POST /trips/{id}/days/{day}/delay`): in Trip mode, today only, +15/+30/+60 min
   moves the next stop and every later unlocked timed stop in one save. Locked stops keep their time. It refuses to push
@@ -26,7 +42,7 @@ new computer, and again December 11 (the UI review, one-day AI planning and the 
   bookings stay behind. Copied times are kept only on a day with no timed stops yet.
 - The time-based Trip mode tests (`trip-mode-today.spec.ts`, leave-by) skip after 19:00 Lisbon time.
 
-**December 13, not committed yet:** six additions. Full runs passed: backend 405, main browser 163 (3 skipped), AI
+**December 13 (committed as 56cb2f5):** six additions. Full runs passed: backend 405, main browser 163 (3 skipped), AI
 browser 36, `tsc` and the build clean.
 - **Rainy-day swap.** `POST /trips/{id}/days/swap` swaps two days' stops in one save. Hotels stay on their nights,
   locked stops block it (409), and days in different cities can't be swapped (409). The studio offers it on a day

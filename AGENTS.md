@@ -34,6 +34,8 @@ npx tsc --noEmit -p .
 npm run build
 PLAYWRIGHT_CHANNEL=chrome npx playwright test     # main browser suite (no AI, no Google)
 PLAYWRIGHT_CHANNEL=chrome npm run test:e2e:ai     # AI + Google flows against tests/ai/fake-providers.py
+# AI evaluation (from apps/api; free, no network). Add --real --yes-spend only with the owner's OK: it costs money.
+PYTHONPATH=. ../../.venv/Scripts/python evals/run_eval.py
 ```
 
 All of these must pass before you call a task done. The main browser suite has an occasional flaky test, so re-run

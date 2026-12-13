@@ -1,74 +1,142 @@
 # TripWeave
 
-TripWeave is a planning studio for building a multi-day itinerary around places, dates and scheduled commitments. The homepage includes an interactive Lisbon preview. Open the Lisbon or Chengdu sample, make a private copy, or start with your own dates and destinations.
+[![Tests](https://github.com/EliyahuEden/TripWeave/actions/workflows/tests.yml/badge.svg)](https://github.com/EliyahuEden/TripWeave/actions/workflows/tests.yml)
+![API tests](https://img.shields.io/badge/API%20tests-411%20passing-2f7de1)
+![Browser tests](https://img.shields.io/badge/browser%20tests-208%20passing-2f7de1)
+[![AI eval](https://img.shields.io/badge/AI%20eval-18%2F18%20mistakes%20caught-1fb5a8)](docs/evaluation.md)
 
-Watch the [local walkthrough](docs/tripweave-demo.webm) or see the [verification coverage](docs/evaluation.md).
+TripWeave is a trip planner with an AI assistant that builds and edits real itineraries. You describe a trip in plain
+words, such as "4 days in Lisbon in May, food and viewpoints, relaxed". The assistant searches Google Places for real
+venues and checks opening hours, travel times and the weather. It then saves each day to a shared, editable timeline.
+Every AI change passes the same checks a careful person would make: no invented places, no double bookings, no stop in
+the wrong city, nothing on top of a locked booking. Each change can be undone. Once the trip starts, Trip mode works
+offline on a phone. It shows the next stop, when to leave, the forecast, and what to do when you are running late.
 
-See the [local planning and travel management guide](docs/local-planning-release.md) for prompt-to-trip drafting in Lisbon and Chengdu, the sample place shortlist, import, fixed commitments, and Trip Mode. See the [planning safety review](docs/planning-audit.md) for provider configuration and data boundaries. See the [managed release plan](docs/release.md) for the Render recommendation, Lisbon provider evaluation, and hosted configuration. See the [architecture and roadmap](docs/architecture.md) for the schema, API design, validation and optimization approach, agent workflow, and remaining release gates.
+**Live demo:** not deployed yet. See [Run locally](#run-locally).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Browser
+        UI["Next.js app<br/>studio · plan page · Trip mode"]
+        SW["Service worker<br/>offline Trip mode"]
+    end
+    UI --> GW["Next.js API gateway<br/>(same origin, streams)"]
+    GW --> API["FastAPI<br/>routes/ · one module per area"]
+    API --> DB[("PostgreSQL<br/>(SQLite in dev)")]
+    API --> AI["Assistant loop<br/>tools + save checks"]
+    AI --> OpenAI["OpenAI<br/>Responses API"]
+    AI --> Places["Google Places"]
+    AI --> Routes["Google Routes"]
+    API --> MET["MET Norway<br/>weather"]
+    API -. wake .-> Redis[(Redis)] -. wake .-> Worker["Planner worker"]
+    Worker --> DB
+    Budget{{"Daily spending cap<br/>provider_budget"}} -.- AI
+    UI --> Tiles["OpenFreeMap tiles<br/>(MapLibre)"]
+```
+
+| Part | Where |
+|---|---|
+| Web app: studio, plan-from-a-prompt page, Trip mode, print view | [`apps/web/app`](apps/web/app) |
+| API: auth, trips, versions, sharing, planning, places | [`apps/api/tripweave/routes`](apps/api/tripweave/routes) |
+| AI assistant: loop, prompt, tools, save checks, gap filling | [`apps/api/tripweave/assistant*.py`](apps/api/tripweave) |
+| Paid providers and their budget | `place_search.py`, `day_routes.py`, `assistant_model.py`, `provider_budget.py` |
+| Evaluation harness | [`apps/api/evals`](apps/api/evals) |
+
+## AI design
+
+**A tool loop with four tools.** The assistant runs on the OpenAI Responses API and has four tools:
+
+- `get_itinerary` reads the trip;
+- `search_places` searches Google Places;
+- `update_itinerary` saves changes;
+- `reply` gives the answer the traveller sees.
+
+The loop has a turn limit. A model that never replies is stopped and made to answer.
+
+**The model can only add places it has found.** Search results reach the model as short references (`P1`, `P2`, …),
+not as names it could retype. A save can only use those references. So every stop in the itinerary is a real Google
+place, with its id, location, rating and hours.
+
+**Every save is checked by code, not by the prompt.** Before anything is written, `assistant_update` and
+`assistant_review` refuse or repair any change that:
+
+- uses an unknown reference;
+- adds the same place twice, or a place that is already in the trip;
+- adds stops to two days at once;
+- uses a day the trip does not have;
+- puts a place far from that day's city;
+- touches a locked booking;
+- adds more than one hotel.
+
+Overlapping times are moved apart, and times are put in clock order. A refusal goes back to the model as a reason it
+can act on. After a save, the review reports closing days, long gaps, missing meals and the same dish twice, so the
+model can fix them in its next round.
+
+**Long trips are planned in parallel.** The trip is first outlined, with one area and theme per day. Then each day is
+planned as its own turn, side by side, and can be undone on its own. Long empty stretches the model leaves in a day, and
+a missing hotel, are filled from real search results.
+
+**Cost is capped before each call.** Every OpenAI and Google call first reserves its cost against a daily cap stored in
+the database. A model call reserves its maximum and gives back what its tokens did not use. When the cap is reached, the
+assistant stops cleanly and keeps the edits it already made. With no keys set, the app still works without AI.
+
+**Tested without the network.** Unit tests use fake providers. The browser tests that cover AI flows run against a local
+stand-in for OpenAI, Google Places and Google Routes
+([`fake-providers.py`](apps/web/tests/ai/fake-providers.py)). The [evaluation](docs/evaluation.md) runs 24 planning
+cases in which the model makes known mistakes; all 18 mistakes are caught. It also scores how 25 trip requests are
+read. A paid run against the real providers is ready but has not been run yet.
+
+**Google's terms.** Google route data is shown only as text with a "Google Maps" credit, never drawn as lines on the
+OpenStreetMap map. Each stop links out to Google Maps for directions.
 
 ## Run locally
 
 ### Docker Compose
 
-Start Docker Desktop or a Linux Docker daemon, then run from the repository root.
-
 ```sh
 docker compose up --build
 ```
 
-Open [TripWeave](http://localhost:3000). The API exposes [OpenAPI docs](http://localhost:8000/docs) and a [readiness endpoint](http://localhost:8000/readyz). Compose runs the migration before starting the API and planner worker. It stores PostgreSQL data in a named volume and uses Redis to wake the planner. `docker compose down` stops the stack while keeping saved trips.
+Open [TripWeave](http://localhost:3000). The API serves [OpenAPI docs](http://localhost:8000/docs). Compose runs the
+migrations, then starts the API and the planner worker. It also starts PostgreSQL and Redis.
 
 ### Without Docker
 
-Use Python 3.12 and Node.js 24. Run the following in PowerShell from the repository root.
+Use Python 3.12 and Node.js 24. From the repository root:
 
-```powershell
+```sh
 python -m venv .venv
-.\.venv\Scripts\python -m pip install -r apps/api/requirements-dev.txt
-Set-Location apps/api
-..\..\.venv\Scripts\python -m alembic upgrade head
-..\..\.venv\Scripts\python -m uvicorn tripweave.main:app --reload
+.venv/Scripts/python -m pip install -r apps/api/requirements-dev.txt   # .venv/bin/python on macOS and Linux
+cd apps/api && ../../.venv/Scripts/python -m alembic upgrade head
+../../.venv/Scripts/python -m uvicorn tripweave.main:app --reload
 ```
 
-In a second terminal from the repository root.
+In a second terminal:
 
-```powershell
-Set-Location apps/web
-npm.cmd ci
-npm.cmd run dev
+```sh
+cd apps/web && npm ci && npm run dev
 ```
 
-On macOS or Linux, use `.venv/bin/python`, `../../.venv/bin/python`, and `npm` in the corresponding commands. The local API writes SQLite data to `apps/api/tripweave.sqlite3` and starts an embedded planner worker by default. The browser gateway defaults to `http://127.0.0.1:8000`. Set `TRIPWEAVE_API_URL` on the web process to change it. Set `TRIPWEAVE_ORIGINS` on the API when serving the browser on another origin. Hosted HTTPS environments also require `TRIPWEAVE_SECURE_COOKIE=1` and a migrated PostgreSQL `DATABASE_URL`.
+The app runs without any keys. Sample trips, manual planning, the map and the schedule checks all work. To turn on the
+AI assistant and live place search, put the OpenAI and Google settings in `apps/api/.env.local`, using
+[`lisbon-pilot.env.example`](apps/api/lisbon-pilot.env.example) as the template, and set `TRIPWEAVE_ENV_FILE` to point at
+it. Keep the spending cap (`TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS`) low.
 
-## Try the workflow
+## Tests
 
-1. Open [TripWeave](http://localhost:3000) and choose **Plan your journey** or **Explore a sample**. Manual creation and sample copies start a private guest session when the environment allows it. In production, sign in to save private work. Open **My trips** to return to a saved itinerary. Legacy sample and trip links redirect to their stable routes.
-2. Enter destinations, dates and an IANA timezone. Use **Trip details** to update them later.
-3. Add places from the sample catalog or enter them manually. Add both coordinates to map a manual place.
-4. Select a pin or timeline row to inspect the same stop. On mobile, use **List** and **Map** to switch views without losing your selection. Drag a row by its handle or use the row controls to reorder activities or move one to another day.
-5. Refresh the page or open **My trips** to find saved work. Use **Save account** to keep your guest trips under an email/password login that can be used from another browser.
-6. Use **Check schedule** to find timing conflicts and see which facts remain unverified.
-7. If activities overlap, use **Preview timing changes** and review the diff. **Apply timing changes** saves the revision after checking it again. The repair preserves locked starts and reports missing hours and transit data.
-8. In **Schedule check**, set **Daily limits** and open **Planning evidence** to enter dated hours or directional travel estimates from your own sources. Entries are labeled estimated and expire after 30 days.
-9. Choose **Compare day route** to see whether reassigning unlocked activities to the existing start times saves transit. Supply current estimates for the existing route and any alternatives you want considered. The preview shows the estimated change and waits for approval.
-10. In **Planning assistant**, try **Check the schedule**, **Fix overlaps for day 2**, or **Compare route for this day**. The local interpreter supports these planning commands and asks for clarification on other requests. Review the run’s tool trace and approve a current proposal if you want to apply it. Use **Build a relaxed plan** to propose start times for unscheduled visits on their existing days. The planner preserves commitments and leaves visits open when the evidence cannot support an insertion. **Undo proposal** restores the schedule when that proposal is still the latest trip change. Recent runs are private to the account that started them. **Allow external planning assistance when available** grants consent for that run. The standard setup uses local rules and the trace indicates when optional research is unavailable.
-11. As a trip owner, open **People & sharing** to generate a one-time viewer or editor invitation. The recipient signs in and accepts the link. You can change a member’s role, remove access, or revoke unused invitations.
-12. Use **Publish shared link** to create a separate read-only snapshot. The link can be opened without an account. Share links include the trip name, destinations, dates and scheduled stops. Private notes, location coordinates, members and planning history stay in the private trip. Copy links when they are created. A link generated on localhost is only reachable from the same machine. Replacing a shared link invalidates the old one. Archiving a trip revokes its shared link and pending invitations.
-13. Open **Trip mode** for the next stop in the trip's timezone. **Download itinerary** saves an offline HTML copy with notes.
-
-The map plots coordinates locally. The Chengdu catalog and scheduled example are illustrative. Hours, routing and travel durations are unknown. Local email/password and guest sessions are available for development. Public deployment requires the release controls in the architecture plan.
-
-## Run checks
-
-```powershell
-Set-Location apps/api
-..\..\.venv\Scripts\python -m pytest -q
-Set-Location ../web
-npm.cmd run build
-npx.cmd playwright install chromium
-npm.cmd run test:e2e
+```sh
+# from apps/api
+PYTHONIOENCODING=utf-8 ../../.venv/Scripts/python -m pytest -q        # 411 API tests
+PYTHONPATH=. ../../.venv/Scripts/python evals/run_eval.py               # AI evaluation (free, no network)
+# from apps/web
+npx tsc --noEmit -p .
+npm run build
+npx playwright test          # 172 browser tests, no AI or Google
+npm run test:e2e:ai          # 36 AI and Google flows against local fakes
 ```
 
-The browser tests start independent servers and a test SQLite database. Set `PLAYWRIGHT_CHANNEL=msedge` to use an existing Edge installation. Override conflicting test ports with `TRIPWEAVE_E2E_API_PORT` and `TRIPWEAVE_E2E_WEB_PORT`. The CI suite also runs the API tests against a dedicated PostgreSQL database. Use `TRIPWEAVE_TEST_DATABASE_URL` only with a disposable test database because the suite resets its schema.
+CI runs all of these on every push.
 
 Chengdu photo by Travel Coffee Book, CC0. [Photo source](https://commons.wikimedia.org/wiki/File:Anshun_Bridge_at_night.jpg).
