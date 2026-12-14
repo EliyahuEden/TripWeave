@@ -104,7 +104,7 @@ export function TripPlanning({ trip, onTrip, view }: {
     </div>
     {error && <p className="message error" role="alert">{error}</p>}
     {status && <p className="message" role="status">{status}</p>}
-    {view === "planning" ? <PlanningWorkspace trip={trip} day={day} editable={canEdit} busy={busy}
+    {view === "planning" ? <PlanningWorkspace standalone trip={trip} day={day} editable={canEdit} busy={busy}
       onPreview={openPreview} onApply={(review, action, saved, failure) => void apply(review, action, saved, failure)} /> :
       <div className="conflict-layout"><section className="atlas-panel conflict-day"><h2>{dateLabel(day, dayLong)}</h2>
         <ol aria-label="Saved activities on selected day">{trip.activities.filter(item => item.day === day).map(item => {

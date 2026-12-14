@@ -51,6 +51,7 @@ export default function Studio() {
   const [suggestion, setSuggestion] = useState<MapSuggestion>();
   const [discovery, setDiscovery] = useState<{ city: string; category: Category; sequence: number }>();
   const [references, setReferences] = useState<{ city: string; places: MapSuggestion[] }>();
+  const [jump, setJump] = useState<{ messageId: string; date: string; stopId: string }>();
   const [proposed, setProposed] = useState<ProposedDay[]>([]);
   const [dayEvidence, setDayEvidence] = useState<{ key: string; values: PlanningEvidence }>();
   const [weather, setWeather] = useState<{ key: string; days: DayWeather[] }>();
@@ -846,6 +847,13 @@ export default function Studio() {
 
   const assistant = !preview && <TripAssistant key={trip.id} trip={trip} editable={timelineEditable} busy={busy} currentDay={Math.max(1, dayIndex + 1)}
     onTrip={(value, message) => { if (sync(value)) setNotice(message); }} onAvailability={setAiReady} onShowPlace={showAssistantPlace}
+    onLocate={(messageId, date, stopId) => {
+      selectStop(null, date);
+      setShowOverview(false);
+      setJump({ messageId, date, stopId });
+      if (studioView !== "all" || window.matchMedia("(max-width: 1179px)").matches) setStudioView("map");
+      requestAnimationFrame(() => document.getElementById("studio-map-day")?.focus());
+    }}
     onProposal={setProposed} autoPlan={autoPlan} onAutoPlanned={clearAutoPlan} fallback={localChat}>{assistantTools}</TripAssistant>;
 
 
@@ -983,7 +991,11 @@ export default function Studio() {
             {showOverview ? overview : dayView}
           </>} map={<StudioMap key={trip.id} activities={showOverview && !timelinePreview ? trip.activities : activities}
             day={day} dates={dates} overview={showOverview} allowRouting={!preview} selected={mapSelected} dayColors={dayColors}
-            suggestion={suggestion} references={nearby} proposed={proposed} onReview={() => {
+            suggestion={suggestion} references={nearby} proposed={proposed} jump={jump} onMissing={stop => {
+              selectStop(stop.id, stop.day);
+              setPanelTab("itinerary");
+              if (studioView !== "all") setStudioView("list");
+            }} onReview={() => {
               setStudioView(window.matchMedia("(max-width: 1179px)").matches ? "assistant" : "all");
               requestAnimationFrame(() => document.getElementById("pending-review")?.focus());
             }} onAsk={timelineEditable && aiReady ? stop => askAssistant(

@@ -14,6 +14,7 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
   const [failure, setFailure] = useState<"auth" | "access" | "offline">();
   const [retry, setRetry] = useState(0);
   const [storageFailed, setStorageFailed] = useState(false);
+  const [readyRevision, setReadyRevision] = useState<number>();
   const [online, setOnline] = useState(true);
 
   useEffect(() => {
@@ -41,6 +42,28 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
     return () => { active = false; };
   }, [id, retry]);
 
+  const revision = trip?.revision;
+  useEffect(() => {
+    if (revision == null || !online || !navigator.onLine || process.env.NODE_ENV !== "production") return;
+    let active = true;
+    const channel = new MessageChannel();
+    const timer = window.setTimeout(() => { if (active) setStorageFailed(true); }, 30000);
+    channel.port1.onmessage = event => {
+      if (!active) return;
+      clearTimeout(timer);
+      setStorageFailed(!event.data);
+      if (event.data) setReadyRevision(revision);
+    };
+    if ("serviceWorker" in navigator) void navigator.serviceWorker.ready.then(registration => {
+      if (!active) return;
+      const assets = performance.getEntriesByType("resource").map(entry => entry.name)
+        .filter(path => path.startsWith(location.origin + "/_next/static/"));
+      registration.active?.postMessage({ type: "warm-trip", revision, assets }, [channel.port2]);
+    }).catch(() => { if (active) setStorageFailed(true); });
+    else setStorageFailed(true);
+    return () => { active = false; clearTimeout(timer); channel.port1.close(); };
+  }, [revision, online, id]);
+
   const returnPath = tripReturn("/trips/" + encodeURIComponent(id) + "/today" + (day ? "?day=" + encodeURIComponent(day) : ""));
   if (!trip) return <AtlasPage active="today">
     <div className="today-view">
@@ -48,7 +71,7 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
     {failure === "auth" && <Link className="button primary" href={"/studio?auth=sign-in&next=" + encodeURIComponent(returnPath ?? "/trips")}>Sign in to open trip mode</Link>}
     {failure === "access" && <p role="alert">This trip is unavailable. Check your access under My trips.</p>}
     {failure === "offline" && <div className="journey-actions">
-      <p role="alert">Could not load the trip. Trip mode works offline after you open it once with a connection; you can also open a downloaded itinerary file.</p>
+      <p role="alert">Could not load the trip. Reconnect to prepare offline access or open your downloaded itinerary.</p>
       <button className="button secondary" onClick={() => { setFailure(undefined); setRetry(value => value + 1); }}>Retry</button>
     </div>}
     {!failure && <p role="status">Loading your itinerary…</p>}
@@ -60,6 +83,9 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
   return <AtlasPage active="today" tripId={trip.id} canManage={trip.role !== "viewer"}>
     <div className="today-view">
     <AtlasBreadcrumb tripName={trip.name}>Trip mode</AtlasBreadcrumb>
+    {online && !storageFailed && process.env.NODE_ENV === "production" && <p className="atlas-muted" role="status">
+      {readyRevision === revision ? "Itinerary ready offline" : "Preparing offline access…"} · <a href="#travel-offline">Download a copy</a>
+    </p>}
     {storageFailed && <p role="alert">Offline saving failed. Download a copy before you go.</p>}
     {!online && <p className="today-offline" role="status">You are offline. This is the copy saved on this device the last time trip mode was opened, so recent changes may be missing.</p>}
     <div className={"atlas-trip-header today-view-header" + (city ? " with-photo" : "")}>

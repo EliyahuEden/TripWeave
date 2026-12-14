@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BedDouble, Footprints, Heart, Landmark, MapPin, MapPinned, Plane, Search, ShoppingBag, Ticket, TrainFront, Utensils, type LucideIcon } from "lucide-react";
 import { CoordinateMap } from "./coordinate-map";
 import type { MapDayRoute, MapPoint } from "./street-map";
@@ -56,13 +56,15 @@ function matches(activity: Activity, filter: Filter, savedNames: Set<string>) {
 
 const MAX_AUTO_WALK_METERS = 2500;
 
-export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, references = [], proposed = [], onReview, saved, catalog, commitments, legs, dayColors, onDay, onSelect, onAdd, onDiscover, onAsk }: {
+export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, references = [], proposed = [], jump, onMissing, onReview, saved, catalog, commitments, legs, dayColors, onDay, onSelect, onAdd, onDiscover, onAsk }: {
   activities: Activity[]; day: string; dates: string[]; selected: string | null; suggestion?: MapSuggestion;
   overview: boolean;
   allowRouting: boolean;
   saved: string[]; catalog: SamplePlace[]; commitments: Commitment[]; onDay: (day: string) => void;
   legs: DayTravelLeg[];
   references?: MapSuggestion[];
+  jump?: { messageId: string; date: string; stopId: string };
+  onMissing?: (stop: Activity) => void;
   onReview?: () => void;
   proposed?: ProposedDay[];
   dayColors?: Record<string, string>;
@@ -119,6 +121,15 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   const comparison = !overview && filter === "All stops" ? proposed.find(item => item.date === day) : undefined;
   const [current, setCurrent] = useState("");
   const [pin, setPin] = useState<string | null>(null);
+  const lastJump = useRef<typeof jump>(undefined);
+  const ordinal = dates.indexOf(day) + 1;
+  useEffect(() => {
+    if (!jump || jump === lastJump.current || jump.date !== day || !proposed.some(item => item.id === jump.messageId && item.date === day)) return;
+    setRequested("All stops");
+    setCurrent("");
+    lastJump.current = jump;
+    setPin(`proposal-${ordinal}-${jump.stopId}`);
+  }, [jump, day, proposed, ordinal]);
   const preview = comparison && current !== comparison.id ? comparison : undefined;
   const proposedPoints = preview?.stops.map(stop => stop.lat == null || stop.lon == null ? null : [stop.lon, stop.lat] as MapPoint) ?? [];
   const proposedRoute: MapDayRoute[] = proposedPoints.some((point, i) => point && proposedPoints[i + 1])
@@ -141,11 +152,13 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   const routeCaption = proposedRoute.length ? "Dashed line: the proposed order, not applied yet" : hasModes ? "Dashed lines show stop order · Times: Google Maps" : hasWalkingRoute ? routes.every(route => route.geometry) ? "Walking routes are estimates" :
     "Solid lines show walking routes. Dashed lines show stop order." : routes.length ? "Dashed lines show stop order" : undefined;
   const visible: Activity[] = preview ? [] : activities.filter(item => matches(item, filter, savedNames));
+  const savedCount = visible.length;
+  const missing = visible.filter(item => item.place.latitude == null || item.place.longitude == null);
   const previewIds: string[] = [];
   const ideas = suggestion ? [suggestion, ...references.filter(place => place.id !== suggestion.id)] : references;
   const extra: MapSuggestion[] = filter === "Saved" ? catalog.filter(place => saved.includes(place.id)) :
     ideas.filter(place => filter === "All stops" || searchable[filter] === place.category);
-  for (const place of preview ? [] : extra) {
+  for (const place of comparison ? [] : extra) {
     if (visible.some(activity => activity.place.name === place.name)) continue;
     const id = "preview-" + place.id;
     previewIds.push(id);
@@ -154,13 +167,14 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   }
   preview?.stops.forEach((stop, position) => {
     if (stop.lat == null || stop.lon == null) return;
-    const id = `proposal-${dates.indexOf(day) + 1}-${stop.id ?? position}`;
+    const id = `proposal-${ordinal}-${stop.id ?? position}`;
     previewIds.push(id);
     visible.push({ id, day, position, start_time: stop.start, duration_minutes: stop.minutes ?? 0, locked: false, notes: "",
       place: { name: stop.name, category: stop.category ?? "Other", latitude: stop.lat, longitude: stop.lon, source: "sample",
         hours_status: "unknown", recorded_at: null } as Activity["place"] });
   });
-  const pinnedPlace = selected?.startsWith("preview-") ? extra.find(place => "preview-" + place.id === selected) : undefined;
+  const selectedProposal = preview && visible.find(item => item.id === pin);
+  const pinnedPlace = !comparison && selected?.startsWith("preview-") ? extra.find(place => "preview-" + place.id === selected) : undefined;
   const searchCategory = searchable[filter];
   const info = filter === "Reservations" ? commitments.filter(item => item.kind === "reservation") : [];
   const markerLabel = filter === "Reservations" ? "reservation markers" : filter === "Saved" ? "saved places" : filter.toLowerCase();
@@ -190,6 +204,12 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
       onSelect={preview ? setPin : onSelect} routes={routes} routeCaption={routeCaption}
       routedLegs={!!preview || !overview && legs.length > 0 && legs.every(leg => leg.routed)} />
     <div className="tp-map-dock">
+    {missing.length > 0 && <details className="tp-comparison">
+      <summary>{missing.length} {missing.length === 1 ? "visit needs" : "visits need"} a location</summary>
+      <p>{savedCount - missing.length} of {savedCount} saved visits shown on the map</p>
+      <ul>{missing.map(stop => <li key={stop.id}><button type="button" className="tp-link-button"
+        onClick={() => onMissing?.(stop)}>{stop.place.name} · View in itinerary</button></li>)}</ul>
+    </details>}
     {comparison && <section className="tp-comparison" aria-label="Compare itinerary">
       <div className="tp-compare-buttons">
         <button type="button" aria-pressed={!preview} onClick={() => setCurrent(comparison.id)}>Current</button>
@@ -197,6 +217,9 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
         <button type="button" onClick={onReview}>Return to review</button>
       </div>
       {preview && <>
+        {selectedProposal && <p role="status">
+          Stop {selectedProposal.position + 1} · {selectedProposal.place.name}
+          {" "}{selectedProposal.start_time}</p>}
         <p className="tp-map-proposed" role="status">{visible.length} proposed {visible.length === 1 ? "stop" : "stops"} shown as pins.
           {proposedRoute.length > 0 && " The dashed line shows the proposed order."}</p>
         <details><summary>Day {dates.indexOf(day) + 1} · {preview.stops.length} visits · {preview.removed.length} removed</summary>

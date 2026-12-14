@@ -27,7 +27,45 @@ async function forgetTrips() {
   await caches.delete(TRIPS).catch(() => {});
 }
 
+// The first navigation and its scripts may have loaded before installation.
+async function prepareOffline(client, revision, assets) {
+  const url = new URL(client.url);
+  if (url.origin !== self.location.origin || !TRIP_MODE.test(url.pathname)) return false;
+  const current = generation;
+  const data = "/api/v1" + url.pathname.slice(0, -"/today".length);
+  const store = await caches.open(TRIPS);
+  const get = async path => {
+    const response = await fetch(path, { cache: "no-store", credentials: "same-origin" });
+    if (response.status === 401) await forgetTrips();
+    if ([403, 404].includes(response.status) && path.startsWith(data)) await store.delete(path);
+    if (!response.ok || response.redirected || generation !== current) throw new Error("Unavailable");
+    return response;
+  };
+  const [page, trip, commitments] = await Promise.all([get(url.pathname), get(data), get(data + "/commitments")]);
+  const saved = await trip.clone().json();
+  if (saved.revision !== revision || !data.endsWith("/" + saved.id)) return false;
+  const html = await page.clone().text();
+  const scripts = [...html.matchAll(/(?:src|href)="(\/_next\/static\/[^"]+\.(?:js|css)(?:\?[^"]*)?)"/g)].map(match => match[1]);
+  if (!scripts.length) return false;
+  const cache = await caches.open(STATIC);
+  for (const asset of new Set([...scripts, ...assets])) {
+    const path = new URL(asset, url);
+    if (path.origin !== url.origin || !path.pathname.startsWith("/_next/static/")) continue;
+    if (!await cache.match(path.href)) await cache.put(path.href, await get(path.href));
+  }
+  if (generation !== current) return false;
+  await Promise.all([store.put(url.pathname, page), store.put(data, trip), store.put(data + "/commitments", commitments)]);
+  const check = await store.match(data);
+  if (!check || (await check.json()).revision !== revision || generation !== current) return false;
+  blocked = false;
+  return true;
+}
+
 self.addEventListener("message", event => {
+  if (event.data?.type === "warm-trip" && event.source && event.ports[0]) {
+    event.waitUntil(prepareOffline(event.source, event.data.revision, event.data.assets)
+      .catch(() => false).then(ready => event.ports[0].postMessage(ready)));
+  }
   if (event.data === "forget-trips") event.waitUntil(forgetTrips());
 });
 

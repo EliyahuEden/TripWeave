@@ -2,7 +2,7 @@
 
 import re
 import threading
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -11,7 +11,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from . import city_index, day_routes, intercity, itinerary_edits, place_search
-from .models import AssistantMessage
+from .models import Activity, AssistantMessage
 
 HISTORY = 12
 
@@ -67,13 +67,39 @@ class Turn:
         self.owner: str | None = None
         self.expected_revision: int | None = None
 
+        self.assigned_date: date | None = None
+        self.refusal: str | None = None
+
+    def check_scope(self, db, trip, operations):
+        if not self.assigned_date:
+            return
+        days = itinerary_edits.trip_days(db, trip)
+        ids = {op.get("activity_id") for op in operations if isinstance(op, dict)
+               and isinstance(op.get("activity_id"), str)}
+        local = set(db.scalars(select(Activity.id).where(Activity.trip_id == trip.id,
+                        Activity.day == self.assigned_date, Activity.id.in_(ids)))) if ids else set()
+        # Validate the entire submitted set before filtering or repairing individual operations.
+        for op in operations:
+            if not isinstance(op, dict):
+                raise itinerary_edits.EditError("Invalid operation.")
+            day = op.get("day")
+            destination = op.get("action") in ("add", "move", "clear_day")
+            source = op.get("action") in ("move", "retime", "remove", "replace")
+            if ((destination or day is not None) and
+                    (type(day) is not int or not 1 <= day <= len(days) or days[day - 1] != self.assigned_date)
+                    or source and (not isinstance(op.get("activity_id"), str) or op["activity_id"] not in local)):
+                self.refusal = "This worker can only change its assigned day."
+                raise itinerary_edits.EditError(self.refusal)
+
     def apply(self, db, trip, actor, operations, refs, **checks):
+        self.check_scope(db, trip, operations)
         # All repair and gap-fill writes share the same fence as model-initiated changes.
         if self.trip_id == self.home_id and self.owner:
             db.info["planning_owner"] = self.owner
             expected = self.counter.revision if self.counter else self.expected_revision
             if expected is not None and expected != trip.revision:
-                raise itinerary_edits.EditError("The trip changed during planning. Review the saved days before continuing.")
+                self.refusal = "The trip changed during planning. Review the saved days before continuing."
+                raise itinerary_edits.EditError(self.refusal)
         return itinerary_edits.apply(db, trip, actor, operations, refs, **checks)
 
     def commit(self, db, trip):

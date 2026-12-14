@@ -1,0 +1,102 @@
+[
+ {
+  "batch": false,
+  "request": "Plan Friday (day 3) only. We are four friends who enjoy Christmas markets, restaurants and shopping. We want a balanced trip, but Friday should be mostly shopping and relaxing. We don't want museums on Friday and we prefer to leave the evening free.",
+  "events": [
+   "user",
+   "step",
+   "step",
+   "step",
+   "step",
+   "step",
+   "step",
+   "message"
+  ],
+  "outcomes": [],
+  "answers": [
+   "I couldn\u2019t save a Friday plan: the itinerary lookup returned dates and cities but not the day\u2019s planning rules or existing stops, and the Christmas-market search returned no results. I can suggest a shopping-focused central Bucharest day from the places I could verify, but can\u2019t safely add stops or meals without those missing details."
+  ],
+  "saved": [],
+  "searches": 4,
+  "budget_micros": 162311,
+  "score": null
+ },
+ {
+  "batch": true,
+  "request": {
+   "days": [
+    {
+     "day": 1,
+     "text": "Plan day 1 only in Lisbon. Save one morning sight and lunch. Choose different places each day. Leave Wednesday free."
+    },
+    {
+     "day": 2,
+     "text": "Plan day 2 only in Lisbon. Save one morning sight and lunch. Choose different places each day. Leave Wednesday free."
+    }
+   ]
+  },
+  "events": [
+   "user",
+   "step",
+   "user",
+   "step",
+   "step",
+   "step",
+   "step",
+   "step",
+   "step",
+   "step",
+   "step",
+   "step",
+   "step",
+   "itinerary",
+   "step",
+   "step",
+   "step",
+   "itinerary",
+   "message",
+   "day_done",
+   "step",
+   "message",
+   "day_done",
+   "done"
+  ],
+  "outcomes": [
+   {
+    "2": {
+     "date": "2027-05-11",
+     "status": "saved",
+     "reason": "Visits saved",
+     "revision": 2,
+     "stop_delta": 2
+    },
+    "1": {
+     "date": "2027-05-10",
+     "status": "saved",
+     "reason": "Visits saved",
+     "revision": 3,
+     "stop_delta": 2
+    }
+   }
+  ],
+  "answers": [
+   "Saved day 2 with one morning sight and lunch, as requested. I\u2019ve left Wednesday (day 3) free; day 2\u2019s monastery-to-lunch leg is too far to walk, and live transit times weren\u2019t available.",
+   "Saved day 1 with a morning visit to Castelo de S\u00e3o Jorge and lunch at Casa do Portugu\u00eas; the short connection is estimated at 12 minutes on foot. Wednesday (day 3) is left free, and I\u2019ve kept day 2 untouched."
+  ],
+  "saved": [
+   "2027-05-10 09:00\u201311:00 (120 min) Culture: Castelo de S\u00e3o Jorge",
+   "2027-05-10 12:00\u201313:00 (60 min) Food: Casa do Portugu\u00eas",
+   "2027-05-11 09:30\u201311:00 (90 min) Sightseeing: Jer\u00f3nimos Monastery",
+   "2027-05-11 12:40\u201313:40 (60 min) Food: O Portugu\u00eas Chiado"
+  ],
+  "searches": 7,
+  "budget_micros": 290636,
+  "score": {
+   "days": {
+    "2027-05-10": true,
+    "2027-05-11": true
+   },
+   "free_day": true
+  }
+ }
+]

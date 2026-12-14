@@ -55,9 +55,10 @@ type Status = { available: boolean; live_places: boolean; messages: AssistantMes
 type PoolCard = PlaceCard & { area: string; popularity: number };
 type Pool = { places: PoolCard[]; count: number; areas: number };
 // Days planned side by side tag their events with the day; `day_done` and `done` only come from that batch.
+type DayOutcome = { date: string; status: "saved" | "free" | "partial" | "failed" | "waiting" | "unchanged"; reason: string };
 type StreamEvent = ({ type: "user" | "message"; message: AssistantMessage } | { type: "step"; label: string } |
   { type: "itinerary"; revision: number; changes: string[] } | { type: "error"; message: string } |
-  ({ type: "pool" } & Pool) | { type: "day_done"; ok: boolean } | { type: "done"; days: Record<string, boolean> }) & { day?: number };
+  ({ type: "pool" } & Pool) | { type: "day_done"; ok: boolean; outcome?: DayOutcome } | { type: "done"; days: Record<string, boolean>; outcomes?: Record<string, DayOutcome> }) & { day?: number; replayed?: boolean; pending?: boolean };
 type OutlineDay = { day: number; title: string; area: string; theme: string };
 /** Where "Plan with AI" is: which day it is filling, of how many, and that day's outline title. */
 /** `ready` is set while several days are planned at once: then `day` counts the days that are done. */
@@ -170,27 +171,31 @@ const PREVIEW_STATUS = { waiting: " proposed: not on your itinerary yet", refine
   dropped: " proposed, not applied" } as const;
 
 /** A reworked plan, day by day: what was added, removed and moved, and the bookings that stayed put. */
-function ChangeReviewList({ review, visits, onMap }: { review: ChangeReview; visits: Activity[]; onMap: (card: PlaceCard, day: string) => void }) {
-  function mapButton(name: string, date: string, stop?: ReviewStop) {
-    const visit = visits.find(item => item.day === date && item.place.name === name) ?? visits.find(item => item.place.name === name);
-    const latitude = visit?.place.latitude ?? stop?.lat, longitude = visit?.place.longitude ?? stop?.lon;
-    if (latitude == null || longitude == null) return null;
-    const card = { ref: "", name, latitude, longitude, category: visit?.place.category ?? "Sightseeing",
-      provider_id: visit?.place.provider_place_id ?? undefined, source: visit?.place.source === "sample" ? "sample" : "google-maps-platform" } as PlaceCard;
-    return <button type="button" className="ta-review-map" aria-label={`Show ${name} on map`} onClick={() => onMap(card, date)}>
-      <MapPin size={13} aria-hidden="true" /></button>;
-  }
+type SelectProposal = (messageId: string, date: string, stopId: string) => void;
+
+function ChangeReviewList({ review, message, onLocate }: {
+  review: ChangeReview; message: AssistantMessage; onLocate: SelectProposal;
+}) {
   const at = (time: string | null) => time ? ` ${time}` : "";
   return <div className="ta-review">
     {review.days.map(day => <section key={day.date} aria-label={`Changes on day ${day.day ?? day.date}`}>
       <h4>Day {day.day ?? day.date}</h4>
+      {day.proposed && day.proposed.length > 0 && <ol aria-label="Visit order">
+        {day.proposed.map((stop, index) => <li key={stop.id ?? index}>
+          {day.added.some(item => item.id && item.id === stop.id) && <span>Added </span>}
+          {stop.name}{at(stop.start)}
+          {stop.lat == null || stop.lon == null ? " · No location" : message.content.preview?.status === "waiting" &&
+            <button type="button" className="ta-review-map" aria-label={`Show ${stop.name} on map, stop ${index + 1}`}
+              onClick={() => onLocate(message.id, day.date, stop.id ?? String(index))}><MapPin size={13} aria-hidden="true" /></button>}
+        </li>)}
+      </ol>}
       <ul>
         {day.edited?.map(item => <li key={item.id}>{item.name} · {item.details.join(", ")}</li>)}
         {day.departed?.map((item, i) => <li key={"out" + i}>{item.name} moved to day {item.to_day}</li>)}
-        {day.added.map(item => <li key={"a" + (item.id ?? item.name)} data-kind="added"><span>Added</span> {item.name}{at(item.start)}{mapButton(item.name, day.date, item)}</li>)}
+        {!day.proposed && day.added.map(item => <li key={"a" + (item.id ?? item.name)} data-kind="added"><span>Added</span> {item.name}{at(item.start)}</li>)}
         {day.moved.map(item => <li key={"m" + item.name} data-kind="moved"><span>Moved</span> {item.name}:
           {item.from_day !== item.to_day ? ` day ${item.from_day}${at(item.from)} → day ${item.to_day}${at(item.to)}` : `${at(item.from)} →${at(item.to)}`}
-          {mapButton(item.name, day.date)}</li>)}
+          </li>)}
         {day.removed.map(item => <li key={"r" + item.name} data-kind="removed"><span>Removed</span> {item.name}{at(item.start)}</li>)}
         {day.kept_locked.map(name => <li key={"l" + name} data-kind="kept"><span>Kept</span> {name} (booked)</li>)}
       </ul>
@@ -198,10 +203,10 @@ function ChangeReviewList({ review, visits, onMap }: { review: ChangeReview; vis
   </div>;
 }
 
-function Answer({ message, days, visits, editable, busy, onAdd, onMap, onReplace, onUndoDay }: {
+function Answer({ onLocate, message, days, visits, editable, busy, onAdd, onMap, onReplace, onUndoDay }: {
   message: AssistantMessage; days: string[]; visits: Activity[]; editable: boolean; busy: boolean;
   onAdd: (card: PlaceCard, day: string) => void; onMap: (card: PlaceCard, day: string) => void; onReplace: (card: PlaceCard) => void;
-  onUndoDay: () => void;
+  onLocate: SelectProposal; onUndoDay: () => void;
 }) {
   const { content } = message;
   const places = content.places ?? {};
@@ -215,19 +220,25 @@ function Answer({ message, days, visits, editable, busy, onAdd, onMap, onReplace
     </ul>;
   }
   return <article className="ta-answer">
-    {content.text && <p className="ta-lead">{content.text}</p>}
+    {content.preview && content.preview.status !== "applied" ? <p className="ta-lead">{content.preview.status === "waiting" ? "Proposed changes · Awaiting your approval" : content.preview.status === "dropped" ? "Proposal declined" : "Proposal revised below"}</p>
+      : content.text && <p className="ta-lead">{content.text}</p>}
     {content.changes && content.changes.length > 0 && <div className="ta-changes" data-undone={message.state === "undone" || undefined}>
       <p>{message.state === "undone" ? <Undo2 size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
         {" "}{content.changes.length === 1 ? "1 change" : `${content.changes.length} changes`}{message.state === "undone" ? content.planned_days ? " undone: back as it was" : " undone: previous version restored"
           : content.preview && content.preview.status !== "applied" ? PREVIEW_STATUS[content.preview.status] : " to your itinerary"}</p>
-      <ul>{content.changes.slice(0, 8).map((line, index) => <li key={index}>{line}</li>)}
-        {content.changes.length > 8 && <li>and {content.changes.length - 8} more</li>}</ul>
+      {content.preview?.status === "waiting" ? null : <ul>{content.changes.slice(0, 8).map((line, index) => <li key={index}>{line}</li>)}
+        {content.changes.length > 8 && <li>and {content.changes.length - 8} more</li>}</ul>}
       {content.planned_days && message.state !== "undone" && editable &&
         <button type="button" className="button quiet ta-undo-day" disabled={busy} onClick={onUndoDay}>
           <Undo2 size={14} aria-hidden="true" /> Undo {dayNumbers(days, content.planned_days)}</button>}
     </div>}
     {content.review?.size === "major" && message.state !== "undone" && content.preview?.status !== "dropped" && content.preview?.status !== "refined" &&
-      <ChangeReviewList review={content.review} visits={visits} onMap={onMap} />}
+      <ChangeReviewList review={content.review} message={message} onLocate={onLocate} />}
+    {content.preview?.status === "waiting" && !!content.changes?.length &&
+      <details className="ta-visit-checks">
+        <summary>How the proposal changed</summary>
+        <ul>{content.changes.map((change, index) => <li key={index}>{change}</li>)}</ul>
+      </details>}
     {message.state !== "undone" && (Boolean(content.visit_checks?.length) || content.step_free_check) && (
       <details className="ta-visit-checks">
         <summary>Schedule checks{content.visit_checks?.length ? ` · ${content.visit_checks.length} to review` : ""}</summary>
@@ -298,12 +309,13 @@ const PoolPreview = memo(function PoolPreview({ pool }: { pool: Pool }) {
   </section>;
 });
 
-export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvailability, onShowPlace, onProposal, autoPlan, onAutoPlanned, fallback, children }: {
+export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvailability, onShowPlace, onProposal, onLocate, autoPlan, onAutoPlanned, fallback, children }: {
   trip: Trip; editable: boolean; busy: boolean; currentDay: number;
   /** Called with the saved trip whenever the assistant changed it. */
   onTrip: (trip: Trip, notice: string) => void;
   /** Tells the studio whether the live assistant can take requests. */
   onAvailability?: (available: boolean) => void;
+  onLocate: SelectProposal;
   onShowPlace: (card: PlaceCard, day: string) => void;
   /** Called with the stops a change waiting for review would add (empty when nothing waits). */
   onProposal?: (stops: ProposedDay[]) => void;
@@ -390,6 +402,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     return queue.active;
   }
   const busyRef = useRef(false);
+  const retries = useRef(new Map<string, string>());
 
   /** Sends one request and resolves true when the assistant answered without an error. */
   async function send(text: string, stopContext?: StopContext): Promise<boolean> {
@@ -417,9 +430,20 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     let terminal = false;
     const batch = path.endsWith("/plan-days");
     const original = body && "text" in body && typeof body.text === "string" ? body.text : "";
+    let replayed = false;
+    let pending = false;
+    let slot = "";
     try {
+      // Keep only an opaque digest and request key across an ambiguous disconnect or reload.
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([path, body])));
+      slot = "tw-request-" + Array.from(new Uint8Array(digest)).join("-");
+      let key = retries.current.get(slot);
+      try { key ??= sessionStorage.getItem(slot) ?? undefined; } catch { /* memory fallback */ }
+      key ??= crypto.randomUUID();
+      retries.current.set(slot, key);
+      try { sessionStorage.setItem(slot, key); } catch { /* memory fallback */ }
       const response = await fetch(path, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify({ ...body, request_key: crypto.randomUUID() }) : undefined,
+        method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify({ ...body, request_key: key }) : undefined,
       });
       if (!response.ok || !response.body) {
         const body = await response.json().catch(() => ({}));
@@ -427,13 +451,19 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       }
       for await (const event of readEvents(response)) {
         onEvent?.(event);
+        replayed ||= !!event.replayed;
+        pending ||= !!event.pending;
+        if (event.replayed) {
+          terminal = true;
+          continue;
+        }
         if (batch ? event.type === "done" : event.type === "message" || event.type === "error") terminal = true;
         if (event.type === "user") setMessages(current => [...current, event.message]);
         else if (event.type === "step") setSteps(current => [...current, event.day ? `Day ${event.day}: ${event.label}` : event.label]);
         else if (event.type === "itinerary") {
           changed = true;
           void refresh().catch(() => {});
-          setSteps(current => [...current, readyLabel(event.changes ?? [])]);
+          setSteps(current => [...current, changeLabel(event.changes ?? [])]);
         }
         else if (event.type === "pool") setPool({ places: event.places, count: event.count, areas: event.areas });
         else if (event.type === "message") {
@@ -445,6 +475,14 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
         else if (event.type === "error") { failed = true; setProblem(event.message); }
       }
       if (!terminal && !failed) throw new Error("Incomplete response");
+      if (replayed) {
+        const [history] = await Promise.all([request<Status>(`/trips/${tripId}/assistant`), refresh()]);
+        setMessages(history.messages);
+      }
+      if (!pending) {
+        retries.current.delete(slot);
+        try { sessionStorage.removeItem(slot); } catch { /* memory fallback */ }
+      }
     } catch (cause) {
       failed = true;
       const [history, saved] = await Promise.allSettled([request<Status>(`/trips/${tripId}/assistant`), refresh()]);
@@ -484,49 +522,40 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
         await stream(`/api/v1/trips/${tripId}/assistant/outline`, null, undefined, message => { outline = message.content.outline?.days ?? []; });
       }
       const requests = planRequests(trip, days.length);
-      // The model can run out of rounds before a day is full; ask once more for each day still empty.
-      const fillEmpty = async (numbers: number[]) => {
-        const saved = await request<Trip>(`/trips/${tripId}`).catch(() => null);
-        if (!saved) { setProblem("Could not check the saved days. Reload your trip."); return false; }
-        const filled = new Set(saved.activities.filter(item => item.place.category !== "Stay").map(item => item.day));
-        for (const stage of saved.stages) {
-          if (stage.kind !== "stay") for (const date of days) {
-            if (date >= stage.start_date && date <= stage.end_date) filled.add(date);
-          }
-        }
-        for (const number of numbers.filter(number => saved && !filled.has(days[number - 1]))) {
-          setProgress({ day: number, total: days.length, title: outline.find(day => day.day === number)?.title });
-          if (!await send(emptyDayRequest(trip, number, days.length))) return false;
-        }
-        return true;
-      };
+      const results = new Map<number, DayOutcome>();
       if (outline.length && requests.length > 1) {
         // With an outline every day already has its area and places, so the days are planned side by side.
         const ready = new Set<number>();
         setProgress({ day: 0, total: days.length, ready: true });
         const complete = await stream(`/api/v1/trips/${tripId}/assistant/plan-days`, { days: requests.map(item => ({ day: item.numbers[0], text: item.text })) },
           undefined, undefined, event => {
-            if (event.type === "day_done" && event.day && event.ok) ready.add(event.day);
+            if (event.type === "day_done" && event.day) {
+              if (event.outcome) results.set(event.day, event.outcome);
+              if (event.ok) ready.add(event.day);
+            }
             else if (event.type === "done") {
               ready.clear();
+              for (const [day, outcome] of Object.entries(event.outcomes ?? {})) results.set(Number(day), outcome);
               for (const [day, ok] of Object.entries(event.days)) if (ok) ready.add(Number(day));
             } else return;
             setProgress({ day: ready.size, total: days.length, ready: true });
           });
         const missing = requests.map(item => item.numbers[0]).filter(n => !ready.has(n));
-        if (complete && !missing.length) await fillEmpty(requests.map(item => item.numbers[0]));
-        else if (missing.length) setProblem(current => current + " Check unfinished days: " + missing.join(", ") + ".");
+        if (!complete && missing.length) setProblem(current => current + " Check unfinished days: " + missing.join(", ") + ".");
       } else {
         for (const { text, numbers } of requests) {
           setProgress({ day: numbers[0], total: days.length, title: outline.find(day => day.day === numbers[0])?.title });
-          if (!await send(text) || !await fillEmpty(numbers)) break;
+          if (!await send(text)) break;
         }
       }
       const latest = await request<Trip>(`/trips/${tripId}`).catch(() => null);
       if (latest) setUnfinished(days.flatMap((day, index) => {
         if (latest.stages.some(stage => stage.kind !== "stay" && day >= stage.start_date && day <= stage.end_date)) return [];
         const visits = latest.activities.filter(item => item.day === day && item.place.category !== "Stay");
-        return visits.some(item => item.place.category !== "Food") ? [] : [index + 1];
+        const outcome = results.get(index + 1);
+        if (outcome?.status === "free") return [];
+        if (outcome && outcome.status !== "saved") return [index + 1];
+        return visits.length ? [] : [index + 1];
       }));
       else setProblem("Reload your trip to check which days were saved.");
       setProgress(null);
@@ -633,7 +662,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       <div className="ta-log" role="log" aria-label="Conversation" aria-live="polite">
         {messages.map(message => message.role === "user"
           ? <p key={message.id} className="ta-question">{message.content.text}</p>
-          : <Answer key={message.id} message={message} days={days} visits={trip.activities} editable={editable}
+          : <Answer onLocate={onLocate} key={message.id} message={message} days={days} visits={trip.activities} editable={editable}
             busy={locked} onAdd={(card, day) => void addPlace(card, day, message.id)} onMap={onShowPlace}
             onReplace={card => void replacePlace(card, message.id)} onUndoDay={() => void undoDay(message)} />)}
       </div>
@@ -650,18 +679,23 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
           {pool ? <PoolPreview pool={pool} /> : <div className="ta-skeleton" aria-hidden="true"><span /><span /><span /></div>}
         </div>}
       {!progress && unfinished.length > 0 && <div className="ta-problem">
-        <p>These days have no visits beyond meals or lodging.</p>
+        <p>These days need a check. Review saved stops before trying again.</p>
         {unfinished.map(number => <button key={number} type="button" className="button secondary"
           disabled={working || busy || saving || !editable} onClick={async () => {
             const saved = await request<Trip>(`/trips/${tripId}`).catch(() => null);
             if (!saved) { setProblem("Reload to check this day before trying again."); return; }
             const hasVisits = (value: Trip) => value.activities.some(item => item.day === days[number - 1] &&
-              !["Food", "Stay"].includes(item.place.category));
-            if (!hasVisits(saved)) {
-              if (!await send(`Complete day ${number} only. Keep existing stops and leave all other days alone.`)) return;
-              const updated = await request<Trip>(`/trips/${tripId}`).catch(() => null);
-              if (!updated || !hasVisits(updated)) { setProblem("Check this day and any waiting proposal."); return; }
+              item.place.category !== "Stay");
+            if (saved.revision !== trip.revision) {
+              await refresh();
+              setProblem("Your trip changed. Review it before trying again.");
+              return;
             }
+            const empty = !saved.activities.some(item => item.day === days[number - 1]);
+            if (!await send(empty ? emptyDayRequest(trip, number, days.length) :
+              `Complete day ${number} only. Keep existing stops and leave all other days alone.`)) return;
+            const updated = await request<Trip>(`/trips/${tripId}`).catch(() => null);
+            if (!updated || saved.revision === updated.revision || !hasVisits(updated)) { setProblem("Check this day and any waiting proposal."); return; }
             setUnfinished(current => current.filter(day => day !== number));
           }}>Retry day {number}</button>)}
       </div>}
@@ -711,12 +745,12 @@ const PACE: Record<string, string> = { relaxed: "relaxed", balanced: "balanced",
 const CHUNK_DAYS = 1;
 
 /** A progress line for a saved change, e.g. "Day 2 is ready: 7 stops added". */
-function readyLabel(changes: string[]) {
+function changeLabel(changes: string[]) {
   const days = [...new Set(changes.flatMap(change => [...change.matchAll(/\bday (\d+)\b/gi)].map(match => Number(match[1]))))].sort((a, b) => a - b);
   const stops = changes.filter(change => change.startsWith("Added")).length;
   const what = stops ? `${stops} ${stops === 1 ? "stop" : "stops"} added` : `${changes.length} ${changes.length === 1 ? "change" : "changes"} saved`;
   if (!days.length) return `Saved: ${what}`;
-  return `${days.length === 1 ? "Day " + days[0] + " is" : "Days " + days.join(", ") + " are"} ready in your itinerary: ${what}`;
+  return `${days.length === 1 ? "Day " + days[0] : "Days " + days.join(", ")}: ${what}`;
 }
 
 /** The requests "Plan with AI" sends, spelled out so the traveller sees exactly what was asked. */

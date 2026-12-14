@@ -43,6 +43,7 @@ def main() -> int:
     parser.add_argument("--real", action="store_true", help="use the real OpenAI and Google providers (costs money)")
     parser.add_argument("--yes-spend", action="store_true", help="confirm that the real run may spend money")
     args = parser.parse_args()
+    parser.add_argument("--multi-day", action="store_true", help="include an extra paid Lisbon case in real runs")
     if args.real and not args.yes_spend:
         parser.error("--real makes paid OpenAI and Google calls; add --yes-spend to confirm")
     if args.real:
@@ -86,13 +87,16 @@ def main() -> int:
                 cases = plan_eval.scripted_cases()
                 rows = plan_eval.run(client, engine, cases, plan_eval.ScriptedModel, lambda case: plan_eval.FakePlaces(case.far))
                 prompts = prompt_eval.score(prompt_eval.local)
-            outcomes = travel_outcomes.run(client, engine, prompt_eval.local) if not args.real else None
+            outcomes = None
+            if not args.real or args.multi_day:
+                outcomes = travel_outcomes.run(client, engine, prompt_eval.local,
+                                               real_model if args.real else None, real_places)
             quality_result = quality_eval.run()
             held_out = prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT)
             held_out_2 = prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT2)
 
     mode = "real" if args.real else "free"
-    result = {"travel_outcomes": outcomes, "mode": mode, "ran_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    result = {"rubric": "saved-days-v2", "travel_outcomes": outcomes, "mode": mode, "ran_at": datetime.now(UTC).isoformat(timespec="seconds"),
               "prompts": prompts, "prompts_held_out": held_out, "prompts_held_out_2": held_out_2, "quality": quality_result, "plans": {"summary": plan_eval.summary(rows, meals=args.real), "rows": rows}}
     out = HERE / "results" / f"{mode}.json"
     out.parent.mkdir(exist_ok=True)

@@ -11,6 +11,7 @@ import logging
 import math
 import os
 import queue
+import re
 import threading
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -165,7 +166,19 @@ def run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Chat
              routes: day_routes.RoutesProvider | None = None, context: StopContext | None = None,
              request_key: str | None = None) -> Iterator[dict]:
     """One turn at a time per trip: two overlapping turns plan the same days twice and repeat places."""
-    if trip_id in _active_trips or not (owner := assistant_job.acquire(engine, trip_id, request_key, 300)):
+    signature = assistant_job.fingerprint(actor_id, ["chat", text, context.model_dump() if context else None])
+    prior = assistant_job.previous(engine, trip_id, request_key, signature)
+    if prior:
+        if prior.get("answer"):
+            with Session(engine) as db:
+                answer = db.get(AssistantMessage, prior["answer"])
+                if answer:
+                    yield {"type": "message", "message": view(answer), "replayed": True}
+                    return
+            prior = {"type": "error", "message": "The original answer is no longer available. Check your trip."}
+        yield prior
+        return
+    if trip_id in _active_trips or not (owner := assistant_job.acquire(engine, trip_id, request_key, 300, signature)):
         yield {"type": "error", "message": "The assistant is still working on this trip. Wait for it to finish, then ask again."}
         return
     _active_trips.add(trip_id)
@@ -187,7 +200,11 @@ def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[
     need not wait in line. Every turn reads the conversation as it was before the batch, so a day does not see its
     siblings' half-finished requests. Their saves interleave, so the usual undo (back to the version before) is off; each
     answer records the days it changed instead, and undo-day puts back just those. Ends with {"type": "done", "days": {day: ok}}."""
-    if trip_id in _active_trips or not (owner := assistant_job.acquire(engine, trip_id, request_key, 2100)):
+    signature = assistant_job.fingerprint(actor_id, ["batch", requests])
+    if prior := assistant_job.previous(engine, trip_id, request_key, signature):
+        yield prior
+        return
+    if trip_id in _active_trips or not (owner := assistant_job.acquire(engine, trip_id, request_key, 2100, signature)):
         yield {"type": "error", "message": "The assistant is still working on this trip. Wait for it to finish, then ask again."}
         return
     _active_trips.add(trip_id)
@@ -216,6 +233,8 @@ def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[
             counter = RefCounter(probe.next_ref)
             counter.revision = trip.revision
             dates = itinerary_edits.trip_days(db, trip)
+            free_dates = {d for d in dates if any(stage.get("kind") in ("rest", "travel") and
+                          stage["start_date"] <= d.isoformat() <= stage["end_date"] for stage in trip.stages or [])}
             if assistant_preview.has_plan(db, trip_id):
                 yield {"type": "error", "message": "This trip already has stops. Ask the assistant to review a change instead."}
                 return
@@ -224,16 +243,22 @@ def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[
                 return
 
         def work(day: int, text: str) -> None:
-            ok = False
+            assigned = dates[day - 1]
+            outcome = {"status": "failed", "date": assigned.isoformat(), "reason": "Planning did not finish",
+                       "revision": None, "stop_delta": 0}
             try:
+                if assigned in free_dates:
+                    outcome.update(status="free", reason="Rest or travel day")
+                    return
                 if stop.is_set():
                     return
                 turn = _run_turn(engine, trip_id, actor_id, text, model, places, charge=charge, routes=routes,
                                  history_before=before, counter=counter, undoable=False, owner=owner,
-                                 planned_day=dates[day - 1] if 1 <= day <= len(dates) else None, dates=dates)
+                                 planned_day=assigned)
                 for event in turn:
                     events.put(event | {"day": day})
-                    ok = event["type"] == "message"
+                    if event["type"] == "message":
+                        outcome = event["message"].content["day_outcome"]
                     if stop.is_set():
                         turn.close()
                         break
@@ -241,7 +266,8 @@ def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[
                 LOG.exception("Planning day %s of trip %s failed", day, trip_id)
                 events.put({"type": "error", "day": day, "message": f"Day {day} could not be planned. Try it again on its own."})
             finally:
-                events.put({"type": "day_done", "day": day, "ok": ok})
+                events.put({"type": "day_done", "day": day, "ok": outcome["status"] in ("saved", "free"),
+                            "outcome": outcome})
                 finished()
 
         pool = ThreadPoolExecutor(max_workers=min(workers or parallel_days(), len(requests)), thread_name_prefix="plan-day")
@@ -251,12 +277,19 @@ def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[
             pool.submit(work, day, text)
         pool.shutdown(wait=False)
         results: dict[int, bool] = {}
+        outcomes = {}
         while len(results) < len(requests):
             event = events.get()
             if event["type"] == "day_done":
                 results[event["day"]] = event["ok"]
+                outcomes[event["day"]] = event["outcome"]
             yield event
-        yield {"type": "done", "days": results}
+        summary = {"type": "done", "days": results, "outcomes": outcomes}
+        if request_key:
+            with Session(engine) as db:
+                assistant_job.complete(db, trip_id, owner, summary)
+                db.commit()
+        yield summary
     finally:
         # A visitor who leaves stops the days not yet started; the trip unlocks when the running ones have stopped.
         stop.set()
@@ -296,11 +329,34 @@ def _shrink_items(items: list[dict]) -> None:
             items[index] = item | {"output": _shrink_output(output)}
 
 
+def _snapshot(db, trip_id, day):
+    return {key: stop for key, stop in change_review.snapshot(db, trip_id).items()
+            if not day or stop["day"] == day.isoformat()}
+
+
+def _outcome(turn, before, after, reply=""):
+    delta = len(after) - len(before) if turn.applied_revision is not None else 0
+    categories = {stop["category"] for stop in after.values()} - {"Stay"}
+    status, reason = "saved", "Visits saved"
+    if turn.applied_revision is None or before == after or not after:
+        status, reason = ("failed", turn.refusal) if turn.refusal else ("unchanged", "No visits saved")
+        if not turn.refusal and reply.rstrip().endswith("?"):
+            status, reason = "waiting", "The planner needs an answer"
+    elif not categories:
+        status, reason = "partial", "Lodging only"
+    elif (categories == {"Food"}
+          and re.search(r"plenty to do|sights|attractions|full day|completely", turn.request_text, re.I)
+          and not re.search(r"food tour|culinary|meals only|food only", turn.request_text, re.I)):
+        status, reason = "partial", "Meals saved, other visits missing"
+    return {"date": turn.assigned_date.isoformat(), "status": status, "reason": reason,
+            "revision": turn.applied_revision, "stop_delta": delta}
+
+
 def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: ChatModel,
               places: place_search.PlacesProvider | None, *, charge: Callable[[], None] | None = None,
               routes: day_routes.RoutesProvider | None = None, context: StopContext | None = None,
               history_before: datetime | None = None, counter: RefCounter | None = None,
-              undoable: bool = True, planned_day: date | None = None, dates: list[date] = (),
+              undoable: bool = True, planned_day: date | None = None,
               preview: bool = False, owner: str | None = None) -> Iterator[dict]:
     """Yield progress events ({\"type\": \"step\"}) and finally {\"type\": \"message\"} or {\"type\": \"error\"}.
 
@@ -311,6 +367,7 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
     turn.context = context
     turn.request_text = text
     turn.counter = counter
+    turn.assigned_date = planned_day
     saving = _save_lock(trip_id)
     settles = charge is None  # a caller's own charge (tests, a parent run) settles its own way
     charge = charge or (lambda: provider_budget.reserve(engine, CALL_COST))
@@ -318,7 +375,7 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
         history = turn.load_history(db, history_before)
         base = db.get(Trip, trip_id).revision
         turn.expected_revision = base
-        before = change_review.snapshot(db, trip_id)
+        before = _snapshot(db, trip_id, planned_day)
         work = _working_copy(db, trip_id, actor_id, base) if preview else None
         question = AssistantMessage(trip_id=trip_id, actor_id=actor_id, role="user", content={"text": text},
                                     created_at=trips.now())
@@ -436,12 +493,13 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
     elif turn.applied_revision is not None:
         with Session(engine) as db:
             trip_dates = itinerary_edits.trip_days(db, db.get(Trip, trip_id))
-            if found := change_review.review(before, change_review.snapshot(db, trip_id), trip_dates):
+            if found := change_review.review(before, _snapshot(db, trip_id, planned_day), trip_dates):
                 content["review"] = found
-    if planned_day and turn.applied_revision is not None:
-        # Lets this answer's days be put back on their own (undo-day): the day it planned and any other it changed.
-        content["planned_days"] = sorted({planned_day.isoformat()} | {dates[number - 1].isoformat()
-                                         for number in turn.touched_days if 1 <= number <= len(dates)})
+    if planned_day:
+        with Session(engine) as db:
+            content["day_outcome"] = _outcome(turn, before, _snapshot(db, trip_id, planned_day), content["text"])
+        if turn.applied_revision is not None:
+            content["planned_days"] = [planned_day.isoformat()]
     with Session(engine, expire_on_commit=False) as db:
         if held and work.get("previous"):
             previous = db.get(AssistantMessage, work["previous"])
@@ -453,6 +511,8 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
                 assistant_preview.drop(db, work["copy"])
                 content = {"text": "The proposal changed. Review the latest itinerary.", "changes": []}
         answer = save_answer(db, trip_id, actor_id, content, turn.base_revision, turn.applied_revision, undoable=undoable)
+        if owner and not planned_day:
+            assistant_job.complete(db, trip_id, owner, {"answer": answer.id})
         db.commit()
     yield {"type": "message", "message": view(answer)}
 

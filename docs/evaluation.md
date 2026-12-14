@@ -256,6 +256,14 @@ TRIPWEAVE_ENV_FILE=.env.local TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS=5000000 PYTHON
   ../../.venv/Scripts/python evals/run_eval.py --real --yes-spend
 ```
 
+## Checking saved days with rubric v2
+
+Reports labelled `saved-days-v2` evaluate dates declared by each fixture. A covered case has at least one visit other than lodging on each requested date. Grounding also requires every saved place to come from the recorded search results. A scripted refusal can correctly catch a fault and leave no itinerary to evaluate. Read fault detection and saved-day quality separately.
+
+Each row records visit times, durations, meal evidence, extra dates and the reasons behind quality warnings. A missing requested meal or hard conflict fails the case. A dinner starting from 17:30 to 17:59, a requested long lunch under 90 minutes or a Friday visit ending after 18:00 needs review. These thresholds are evaluation choices. Only the second Friday prompt requests lunch. The first requests no specific meal. A completely empty itinerary has no evidence. The Lisbon two-morning case also requires distinct places and a free Wednesday.
+
+The seven paid fixtures remain the default real run. With budget approval add `--multi-day` to `--real --yes-spend` for the extra Lisbon fixture. The free run always includes its scripted counterpart. Compare only reports from the same rubric. A report from the earlier audit needs a fresh run to supply missing fields.
+
 ## Independent travel checks
 
 The free run now includes three frozen request paraphrases and one scripted Lisbon trip. The new scorer reads persisted visits on Monday and Tuesday, checks for distinct places, a morning visit and lunch each day, and checks that Wednesday stayed open. Only the listed request fields are scored. The script supplies the candidate stops. These cases become regression fixtures once seen.
@@ -269,6 +277,8 @@ python evals/travel_outcomes.py score first.json second.json review
 ```
 
 Give the reviewer only `ballot.json`. Keep `key.json` private. For each side, list the unique YYYY-MM-DD dates in `accepted_dates` that the reviewer would use without edits. Consider the request, suitable visits, pacing, meals, repetition and travel feasibility. Leave uncertain dates out. Use the original reports in the same order for scoring. The result includes median and p95 case times and total reserved micros divided by accepted days, including the cost of failures. Zero accepted days yields null. Reservations may differ from invoiced cost. The ballot contains the saved stop summaries and prompt only. Verify hours and transit separately before accepting a plan for travel.
+
+For two independent reviews, give each reviewer a fresh copy of the same blank ballot and keep their answers separate. Save the first as `review/ballot.json` and the second as `review/second.json`. Run `python evals/travel_outcomes.py score first.json second.json review --second review/second.json`. The score uses only the matching requests in the ballot, reports disagreements by ballot number and date, and counts only dates accepted by both reviewers in the cost denominator. The tool checks that the request and saved visits are unchanged.
 
 ## Test suites
 

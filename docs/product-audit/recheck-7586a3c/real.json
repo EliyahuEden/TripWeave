@@ -1,0 +1,686 @@
+{
+ "travel_outcomes": null,
+ "mode": "real",
+ "ran_at": "2026-12-14T16:59:30+00:00",
+ "prompts": {
+  "cases": 25,
+  "all_fields_right": 25,
+  "fields": {
+   "destinations": {
+    "right": 25,
+    "of": 25
+   },
+   "start_date": {
+    "right": 13,
+    "of": 13
+   },
+   "end_date": {
+    "right": 13,
+    "of": 13
+   },
+   "duration_days": {
+    "right": 12,
+    "of": 12
+   },
+   "travelers": {
+    "right": 14,
+    "of": 14
+   },
+   "pace": {
+    "right": 8,
+    "of": 8
+   },
+   "interests": {
+    "right": 25,
+    "of": 25
+   }
+  },
+  "rows": [
+   {
+    "id": "p01",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p02",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p03",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p04",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p05",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p06",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p07",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p08",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p09",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p10",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p11",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p12",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p13",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p14",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p15",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p16",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p17",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p18",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p19",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p20",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p21",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p22",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p23",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p24",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p25",
+    "ok": true,
+    "wrong": []
+   }
+  ]
+ },
+ "prompts_held_out": {
+  "cases": 15,
+  "all_fields_right": 15,
+  "fields": {
+   "destinations": {
+    "right": 15,
+    "of": 15
+   },
+   "start_date": {
+    "right": 6,
+    "of": 6
+   },
+   "end_date": {
+    "right": 6,
+    "of": 6
+   },
+   "duration_days": {
+    "right": 8,
+    "of": 8
+   },
+   "travelers": {
+    "right": 9,
+    "of": 9
+   },
+   "pace": {
+    "right": 4,
+    "of": 4
+   },
+   "interests": {
+    "right": 14,
+    "of": 14
+   }
+  },
+  "rows": [
+   {
+    "id": "h01",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h02",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h03",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h04",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h05",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h06",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h07",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h08",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h09",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h10",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h11",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h12",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h13",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h14",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h15",
+    "ok": true,
+    "wrong": []
+   }
+  ]
+ },
+ "prompts_held_out_2": {
+  "cases": 15,
+  "all_fields_right": 12,
+  "fields": {
+   "destinations": {
+    "right": 14,
+    "of": 15
+   },
+   "start_date": {
+    "right": 5,
+    "of": 5
+   },
+   "end_date": {
+    "right": 5,
+    "of": 5
+   },
+   "duration_days": {
+    "right": 10,
+    "of": 10
+   },
+   "travelers": {
+    "right": 7,
+    "of": 7
+   },
+   "pace": {
+    "right": 4,
+    "of": 4
+   },
+   "interests": {
+    "right": 13,
+    "of": 15
+   }
+  },
+  "rows": [
+   {
+    "id": "k01",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "naples"
+      ],
+      "got": [
+       "amalfi",
+       "naples"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "k02",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k03",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k04",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k05",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k06",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k07",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Food",
+       "Sightseeing"
+      ],
+      "got": [
+       "Culture",
+       "Food",
+       "Sightseeing"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "k08",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k09",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food",
+       "Shopping"
+      ],
+      "got": [
+       "Food",
+       "Shopping",
+       "Sightseeing"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "k10",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k11",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k12",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k13",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k14",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k15",
+    "ok": true,
+    "wrong": []
+   }
+  ]
+ },
+ "quality": {
+  "dev": {
+   "scenarios": 6,
+   "all_rules_right": 6
+  },
+  "regression": {
+   "scenarios": 6,
+   "all_rules_right": 6
+  },
+  "holdout": {
+   "scenarios": 6,
+   "all_rules_right": 6
+  },
+  "scorer": {
+   "clean_plans": 18,
+   "clean_plans_passed": 18,
+   "flaws": 97,
+   "flaws_caught": 97,
+   "false_alarms": {},
+   "missed": {}
+  }
+ },
+ "plans": {
+  "summary": {
+   "with_lunch_and_dinner": 4,
+   "cases": 7,
+   "faults_caught": 0,
+   "fault_cases": 0,
+   "grounded": 7,
+   "no_conflicts": 7,
+   "median_seconds": 27.48,
+   "place_searches": 42,
+   "server_meals": 0,
+   "budget_micros": 2998619
+  },
+  "rows": [
+   {
+    "id": "real-lisbon",
+    "request": "Plan day 1 of my 3-day trip to Lisbon with plenty to do. Include lunch and dinner.",
+    "caught": null,
+    "stops": 9,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "server_meals": 0,
+    "model_calls": null,
+    "place_searches": 8,
+    "budget_micros": 624612,
+    "seconds": 58.95,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": [
+     "2027-05-10 09:00 Culture: Castelo de S\u00e3o Jorge",
+     "2027-05-10 11:45 Nature: Miradouro das Portas do Sol",
+     "2027-05-10 12:30 Food: Lisbon Tu e Eu",
+     "2027-05-10 14:00 Sightseeing: Lisbon Cathedral",
+     "2027-05-10 15:15 Sightseeing: Old Alfama Square",
+     "2027-05-10 16:15 Nature: Miradouro de Santa Luzia",
+     "2027-05-10 17:05 Food: Lisbon em Fado",
+     "2027-05-10 18:30 Food: Maria Catita",
+     "2027-05-10 20:00 Nature: Our Lady of the Mount Viewpoint"
+    ]
+   },
+   {
+    "id": "real-rome",
+    "request": "Plan day 2 of my 3-day trip to Rome, ancient sites and good food. Include lunch and dinner.",
+    "caught": null,
+    "stops": 9,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "server_meals": 0,
+    "model_calls": null,
+    "place_searches": 6,
+    "budget_micros": 504016,
+    "seconds": 27.48,
+    "quality": {
+     "preferences": 0,
+     "geography": 1,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": [
+     "2027-04-13 09:00 Culture: Palatine Hill",
+     "2027-04-13 10:45 Sightseeing: Colosseum",
+     "2027-04-13 13:00 Food: La Nuova Piazzetta",
+     "2027-04-13 14:05 Culture: Roman Forum",
+     "2027-04-13 16:15 Sightseeing: Trajan's Forum",
+     "2027-04-13 17:30 Food: Fuorinorma",
+     "2027-04-13 18:15 Sightseeing: Scalinata dei Borgia o Vicus scelleratus",
+     "2027-04-13 18:55 Food: La Taverna Dei Monti",
+     "2027-04-13 20:30 Sightseeing: Arch of Constantine"
+    ]
+   },
+   {
+    "id": "real-tokyo",
+    "request": "Plan day 1 of my 4-day trip to Tokyo and Kyoto, using that day's city. Include lunch and dinner.",
+    "caught": null,
+    "stops": 7,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "server_meals": 0,
+    "model_calls": null,
+    "place_searches": 8,
+    "budget_micros": 446404,
+    "seconds": 23.54,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 2,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": [
+     "2027-04-05 09:30 Sightseeing: Sens\u014d-ji",
+     "2027-04-05 11:10 Sightseeing: Asakusa Shrine",
+     "2027-04-05 12:10 Food: Asakusa Gyukatsu",
+     "2027-04-05 13:25 Nature: Former Yasuda Garden",
+     "2027-04-05 16:50 Nature: Asakusa Culture Tourist Center Observation Terrace",
+     "2027-04-05 18:20 Food: SUSHI EDOMARU Asakusa",
+     "2027-04-05 19:50 Sightseeing: Night Out Japan"
+    ]
+   },
+   {
+    "id": "real-kyoto",
+    "request": "Plan day 3 of my 4-day trip to Tokyo and Kyoto, using that day's city. Temples and gardens. Include lunch and dinner.",
+    "caught": null,
+    "stops": 8,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": null,
+    "place_searches": 7,
+    "budget_micros": 537279,
+    "seconds": 41.58,
+    "quality": {
+     "preferences": 0,
+     "geography": 1,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 1
+    },
+    "saved": [
+     "2027-04-07 08:00 Sightseeing: Kiyomizu-dera",
+     "2027-04-07 09:50 Sightseeing: K\u014ddaiji Temple",
+     "2027-04-07 11:30 Food: KURO KYOTO",
+     "2027-04-07 12:45 Sightseeing: Kenninji Temple main entrance",
+     "2027-04-07 14:20 Nature: Maruyama Park",
+     "2027-04-07 15:45 Nature: Kodaiji Park",
+     "2027-04-07 17:45 Food: Kyoto Charcoal Eel Suisen Gion Yasaka",
+     "2027-04-07 19:50 Sightseeing: Yasaka Shrine"
+    ]
+   },
+   {
+    "id": "real-lisbon-relaxed",
+    "request": "Plan a relaxed day 2 in Lisbon with viewpoints and a long lunch. Include dinner.",
+    "caught": null,
+    "stops": 5,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "server_meals": 0,
+    "model_calls": null,
+    "place_searches": 4,
+    "budget_micros": 335914,
+    "seconds": 29.75,
+    "quality": {
+     "preferences": 0,
+     "geography": 1,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 1
+    },
+    "saved": [
+     "2027-05-11 10:45 Nature: Jardim da Cerca da Gra\u00e7a",
+     "2027-05-11 12:00 Food: Sant'Av\u00f3",
+     "2027-05-11 15:00 Nature: Miradouro das Portas do Sol",
+     "2027-05-11 18:06 Nature: Our Lady of the Mount Viewpoint",
+     "2027-05-11 19:05 Food: Taberna Sal Grosso"
+    ]
+   },
+   {
+    "id": "real-bucharest-friday",
+    "request": "Plan Friday (day 3) only. We are four friends who enjoy Christmas markets, restaurants and shopping. We want a balanced trip, but Friday should be mostly shopping and relaxing. We don't want museums on Friday and we prefer to leave the evening free.",
+    "caught": null,
+    "stops": 4,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": null,
+    "place_searches": 4,
+    "budget_micros": 271555,
+    "seconds": 20.28,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": [
+     "2027-12-10 10:30 Shopping: Hanul cu Tei",
+     "2027-12-10 12:05 Sightseeing: Lipscani - zona tur\u00edstica pietonala",
+     "2027-12-10 13:25 Food: Le Bab Downtown",
+     "2027-12-10 15:00 Sightseeing: Bucharest Christmas Market"
+    ]
+   },
+   {
+    "id": "real-bucharest-friday-2",
+    "request": "Day 3 is a Friday: plan it only. Keep it easy, some shops and a long lunch, skip museums that day, and nothing after about 6 pm because we want the evening to ourselves.",
+    "caught": null,
+    "stops": 5,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": null,
+    "place_searches": 5,
+    "budget_micros": 278839,
+    "seconds": 15.45,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": [
+     "2027-12-10 10:00 Sightseeing: Lipscani - zona tur\u00edstica pietonala",
+     "2027-12-10 11:15 Sightseeing: The Church of the \"Stavropoleos\" Monastery",
+     "2027-12-10 12:15 Food: Caru' cu bere",
+     "2027-12-10 14:45 Shopping: T\u00e2rg LOTT",
+     "2027-12-10 16:15 Nature: Ci\u0219migiu Garden"
+    ]
+   }
+  ]
+ }
+}

@@ -30,7 +30,7 @@ def score(activities):
     return {"days": days, "free_day": all(a["day"] in DATES for a in activities)}
 
 
-def run(client, engine, parse):
+def run(client, engine, parse, model=None, places=None):
     import plan_eval as plan
     checks = []
     for text, expected in REQUESTS:
@@ -41,14 +41,25 @@ def run(client, engine, parse):
     case = plan.Case("lisbon-two-mornings", "lisbon", PROMPT, [
         [plan._search()], [plan._save(plan._add("P1", "09:30"), plan._add("P2", "12:30"))],
         [plan._save(plan._add("P3", "10:00", 2), plan._add("P4", "13:00", 2), n=3)], [plan._reply()]], outcome=score)
+    if model is not None:
+        row, = plan.run(client, engine, [case], lambda _: model, lambda _: plan.RecordingPlaces(places))
+        return {"paraphrases": checks, "live_multiday": row}
     row, = plan.run(client, engine, [case], plan.ScriptedModel, lambda _: plan.FakePlaces(False))
     return {"paraphrases": checks, "scripted_multiday": row}
 
 
+def review_rows(report):
+    outcomes = report.get("travel_outcomes") or {}
+    extra = outcomes.get("scripted_multiday") or outcomes.get("live_multiday")
+    return report["plans"]["rows"] + ([extra] if extra else [])
+
+
 def compare(left, right, output: Path):
     """Send only ballot.json to reviewers. Keep the key and budget separate."""
+    if left.get("rubric") != right.get("rubric"):
+        raise ValueError("Compare runs with the same rubric")
     def index(report):
-        return {row["id"]: row for row in report["plans"]["rows"] if row.get("request")}
+        return {row["id"]: row for row in review_rows(report) if row.get("request")}
     a, b = index(left), index(right)
     ballot, key = [], {}
     for name in sorted(a.keys() & b.keys()):
@@ -61,7 +72,7 @@ def compare(left, right, output: Path):
         number = str(len(ballot) + 1)
         ballot.append({"number": number, "request": a[name]["request"],
                        **{s: pair[k]["saved"] for s, k in zip("AB", sides)}, "accepted_dates": {"A": [], "B": []}})
-        key[number] = dict(zip("AB", sides))
+        key[number] = {"case": name, "sides": dict(zip("AB", sides))}
     if not ballot:
         raise ValueError("No matching requests")
     output.mkdir(parents=True, exist_ok=False)
@@ -69,28 +80,42 @@ def compare(left, right, output: Path):
         (output / (filename + ".json")).write_text(json.dumps(data, indent=2), encoding="utf8")
 
 
-def costs(left, right, folder):
+def costs(left, right, folder, second=None):
     key = json.loads((folder / "key.json").read_text())
     ballot = json.loads((folder / "ballot.json").read_text())
-    counts = {"left": 0, "right": 0}
-    if sorted(row["number"] for row in ballot) != sorted(key):
-        raise ValueError("Ballot does not match key")
-    for row in ballot:
-        for side, source in key[row["number"]].items():
-            dates = set(row["accepted_dates"][side])
-            if not dates <= {stop[:10] for stop in row[side]}:
-                raise ValueError("Accepted date has no saved stops")
-            counts[source] += len(dates)
+    if left.get("rubric") != right.get("rubric"):
+        raise ValueError("Compare runs with the same rubric")
+    reports = {name: {row["id"]: row for row in review_rows(report)}
+               for name, report in [("left", left), ("right", right)]}
+
+    def votes(rows):
+        if sorted(row["number"] for row in rows) != sorted(key):
+            raise ValueError("Ballot does not match key")
+        accepted = {"left": set(), "right": set()}
+        for row in rows:
+            match = key[row["number"]]
+            for side, source in match["sides"].items():
+                original = reports[source][match["case"]]
+                if row[side] != original["saved"] or row["request"] != original["request"]:
+                    raise ValueError("Ballot evidence changed")
+                dates = set(row["accepted_dates"][side])
+                if not dates <= {stop[:10] for stop in row[side]}:
+                    raise ValueError("Accepted date has no saved stops")
+                accepted[source].update((row["number"], date) for date in dates)
+        return accepted
+
+    first = votes(ballot)
+    other = votes(json.loads(second.read_text(encoding="utf8"))) if second else first
     result = {}
-    for name, report in [("left", left), ("right", right)]:
-        rows = report["plans"]["rows"]
-        if len(rows) != len(ballot):
-            raise ValueError("Compare identical case sets")
+    for name in reports:
+        rows = [reports[name][entry["case"]] for entry in key.values()]
+        count = len(first[name] & other[name])
         times = sorted(row["seconds"] for row in rows)
         reserved = sum(row["budget_micros"] for row in rows)
-        result[name] = {"accepted_days": counts[name], "median_seconds": median(times),
+        result[name] = {"accepted_days": count, "median_seconds": median(times),
+                        "disagreements": sorted(first[name] ^ other[name]) if second else None,
                         "p95_seconds": times[(95 * len(times) - 1) // 100],
-                        "reserved_micros_per_accepted_day": reserved / counts[name] if counts[name] else None}
+                        "reserved_micros_per_accepted_day": reserved / count if count else None}
     return result
 
 
@@ -101,9 +126,10 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=["compare", "score"])
     for name in ("left", "right", "folder"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--second", type=Path, help="second independently completed ballot")
     args = parser.parse_args()
     reports = [json.loads(path.read_text(encoding="utf8")) for path in (args.left, args.right)]
     if args.action == "compare":
         compare(*reports, args.folder)
     else:
-        print(json.dumps(costs(*reports, args.folder), indent=2))
+        print(json.dumps(costs(*reports, args.folder, args.second), indent=2))

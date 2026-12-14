@@ -19,6 +19,23 @@ export function CopyGuide({ slug }: { slug: string }) {
   const [start, setStart] = useState("");
   const [people, setPeople] = useState("");
   const key = useRef({ input: "", id: "" });
+  const resumeKey = "tw-guide-" + slug;
+  const [returnToken, setReturnToken] = useState("");
+  useEffect(() => {
+    const token = new URL(location.href).searchParams.get("resume");
+    if (!token) return;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(resumeKey) || "null");
+      sessionStorage.removeItem(resumeKey);
+      if (saved?.token !== token || saved.expires <= Date.now()) return;
+      setStart(saved.start);
+      setPeople(saved.people);
+      key.current = saved.key;
+      setDatesOpen(true);
+      window.history.replaceState(null, "", location.pathname);
+    } catch { /* Storage can be disabled. Dates remain editable. */ }
+  }, [resumeKey]);
+
   const guide = journeyGuides.find(item => item.slug === slug);
   const length = guide?.days.length ?? 0;
   const end = start && new Date(Date.parse(start) + (length - 1) * 86400000).toISOString().slice(0, 10);
@@ -55,7 +72,15 @@ export function CopyGuide({ slug }: { slug: string }) {
           await planWithAi(guide);
         }
       } catch (cause) {
-        if (cause instanceof ApiError && [401, 403].includes(cause.status)) setSignIn(true);
+        if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
+          const token = crypto.randomUUID();
+          try {
+            sessionStorage.setItem(resumeKey, JSON.stringify({ token, start, people, key: key.current,
+              expires: Date.now() + 15 * 60_000 }));
+            setReturnToken(token);
+          } catch { /* The sign-in link still works without storage. */ }
+          setSignIn(true);
+        }
         else setError(cause instanceof Error ? cause.message : "Could not copy this trip.");
         setBusy(false);
       }
@@ -93,7 +118,15 @@ export function CopyGuide({ slug }: { slug: string }) {
       setBusy(false);
     }
   }
-  return <>{signIn ? <Link className="button primary" href={`/studio?auth=sign-in&next=${encodeURIComponent(`/explore/trips/${slug}`)}`}>Sign in to copy</Link> :
+  const destination = `/explore/trips/${slug}` + (returnToken ? "?resume=" + returnToken : "");
+  return <>{signIn ? <div className="journey-actions">
+    {datesOpen && <span>{start} · {people} travelers</span>}
+    <Link className="button primary" href={`/studio?auth=sign-in&next=${encodeURIComponent(destination)}`}>Sign in to copy</Link>
+    <button type="button" className="button secondary" onClick={() => {
+      try { sessionStorage.removeItem(resumeKey); } catch { /* no stored draft */ }
+      setSignIn(false); setReturnToken("");
+    }}>Cancel</button>
+  </div> :
     <div className="journey-actions">
       <button className="button primary" type="button" onClick={() => void copy()} disabled={busy}>Save guide as draft</button>
       {aiOn && <button className="button secondary" type="button" disabled={busy} aria-expanded={datesOpen}

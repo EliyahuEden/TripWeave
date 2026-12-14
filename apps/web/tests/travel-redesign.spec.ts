@@ -37,7 +37,7 @@ test("previews a themed day before moving flexible visits", async ({ page }) => 
   await page.goto(root + "/studio");
   const studioView = page.getByRole("group", { name: "Studio view" });
   if (await studioView.isVisible()) await studioView.getByRole("button", { name: "AI", exact: true }).click();
-  const assistant = page.getByRole("region", { name: "Planning assistant" });
+  const assistant = page.getByRole("region", { name: "Schedule review" });
   await openTools(page);
   await assistant.getByLabel("What should TripWeave check or change?").fill("Make Friday more focused on shopping and restaurants.");
   await assistant.getByRole("button", { name: "Run planner" }).click();

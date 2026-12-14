@@ -247,7 +247,7 @@ test("checks evidence only after consent and labels unavailable sources", async 
   await expect(page.getByText("Sample trip copied")).toBeVisible();
   await page.getByRole("navigation", { name: "Trip days" }).getByRole("button", { name: /Day 2/ }).click();
   await openTools(page);
-  const assistant = page.getByRole("region", { name: "Planning assistant" });
+  const assistant = page.getByRole("region", { name: "Schedule review" });
   const check = assistant.getByRole("button", { name: "Check selected day with sources" });
   await expect(check).toBeDisabled();
   await assistant.getByRole("checkbox", { name: "Allow external planning assistance when available" }).check();

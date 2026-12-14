@@ -106,7 +106,8 @@ test("plans the trip from the prompt page hand-off and keeps the new version", a
   await page.goto(`/trips/${trip.id}/studio?ai=plan`);
   expect((await together).postDataJSON().days.map((item: { day: number }) => item.day)).toEqual([1, 2, 3]);
   const decision = page.getByRole("region", { name: "Itinerary updated by AI" });
-  // Day 3's request saved nothing, so the planner asked once more for that day alone. The outline ran first and
+  await page.getByRole("button", { name: "Retry day 3" }).click();
+  // Only the unfinished day is retried. The outline ran first and
   // numbered the places by area (P1 Castle Viewpoint, P2 Riverside Garden, P3 Old Tram Museum), which the plan reuses.
   await expect(decision).toContainText("1 change", { timeout: 20_000 });
   await expect.poll(() => stops(page, trip.id)).toEqual([
@@ -128,13 +129,12 @@ test("plans the trip from the prompt page hand-off and keeps the new version", a
   await page.goto(`/trips/${trip.id}/studio?day=2027-05-10`);
   await expect(page.locator(".tp-day-cost")).toContainText("Cost level: Free");
   await expect(page.locator(".tp-day-cost")).toContainText("2 stops · Google Maps");
-  // Day 1 was planned side by side with the others, so its answer can be put back alone. It also added the tram museum
-  // to day 2, so both days go back; day 3 stays.
+  // Undo affects only the assigned day.
   const panel = await assistant(page);
-  await panel.getByRole("button", { name: "Undo days 1 and 2" }).click();
+  await panel.getByRole("button", { name: "Undo day 1" }).click();
   await expect(panel.getByText("undone: back as it was")).toBeVisible();
-  await expect(panel.getByRole("button", { name: "Undo days 1 and 2" })).toHaveCount(0);
-  expect(await stops(page, trip.id)).toEqual(["2027-05-12 Harbour Fish House"]);
+  await expect(panel.getByRole("button", { name: "Undo day 1" })).toHaveCount(0);
+  expect(await stops(page, trip.id)).toEqual(["2027-05-11 Old Tram Museum", "2027-05-12 Harbour Fish House"]);
 });
 
 test("selects a unique exact city from the prompt and starts planning with AI", async ({ page }) => {
@@ -146,8 +146,8 @@ test("selects a unique exact city from the prompt and starts planning with AI", 
   await page.getByRole("button", { name: "Plan with AI", exact: true }).click();
   // A trip of several days is laid out first, one area and theme per day, before the days are filled.
   await expect(page.getByRole("heading", { name: /Day 1 · Old town highlights/ })).toBeVisible({ timeout: 20_000 });
-  // Days left empty get a follow-up request each, so the latest change count depends on how many there were.
-  await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toContainText(/\d+ changes?/, { timeout: 20_000 });
+  // A reply without visits must not count as a completed day.
+  await expect(page.getByRole("button", { name: "Retry day 3" })).toBeVisible({ timeout: 20_000 });
   await expect(page).toHaveURL(/\/trips\/[^/]+\/studio/);
 });
 
@@ -248,6 +248,18 @@ test("shows the stops a held change would add on the map before it is applied", 
   await expect(note).toBeVisible();
   await comparison.getByRole("button", {name:"Return to review"}).click();
   await expect(review).toBeFocused();
+  await expect(page.getByText(/Awaiting your approval/)).toBeVisible();
+  await expect(page.getByText(/Day 1 is all sights now/)).toHaveCount(0);
+  const order = page.getByRole("list", { name: "Visit order" });
+  await expect(order.getByRole("listitem").first()).toContainText("Old Tram Museum");
+  await order.getByRole("button", { name: /Show Castle Viewpoint/ }).click();
+  await expect(page.getByRole("button", { name: /Proposed day 1, stop 2: Castle/ })).toHaveAttribute("aria-pressed", "true");
+  await comparison.getByRole("button", { name: "Current" }).click();
+  await expect(page.locator(".map-idea-card")).toHaveCount(0);
+  await page.getByText("2 visits need a location").click();
+  await expect(page.getByText("0 of 2 saved visits shown on the map")).toBeVisible();
+  await page.getByText("2 visits need a location").click();
+  await comparison.getByRole("button", { name: "Return to review" }).click();
   expect(await stops(page, trip.id)).toEqual(["2027-05-10 Alfama walk", "2027-05-10 Tram 28 ride"]);
   if (await view.isVisible()) await view.getByRole("button", { name: "AI", exact: true }).click();
   await review.getByRole("button", { name: "Keep my current plan" }).click();
@@ -343,8 +355,8 @@ test("copies an Explore trip and lets the AI plan it around the guide's highligh
   await expect(page).toHaveURL(/\/trips\/[^/]+\/studio/);
   const log = page.getByRole("log", { name: "Conversation" });
   await expect(log).toContainText("Build each day around this outline and keep its highlights: Day 1, Ancient Rome: Colosseum and Roman Forum.");
-  await expect(page.getByRole("region", { name: "Itinerary updated by AI" })).toContainText(/\d+ changes?/, { timeout: 20_000 });
-  // Days get follow-up requests and the server may move a stop to a better time, so the last count varies.
+  await expect(page.getByRole("button", { name: "Retry day 3" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Retry day 1" })).toHaveCount(0);
 });
 
 test("shows MET Norway's forecast for each day it covers, in the day header", async ({ page }) => {
@@ -465,4 +477,86 @@ test("a truncated stream restores the question after reconciliation", async ({pa
   await expect(panel.getByRole("alert")).toContainText("interrupted");
   await expect(panel.getByLabel("Message the AI assistant")).toHaveValue("Move lunch later");
   expect(await stops(page,trip.id)).toEqual([]);
+});
+
+
+test("returning to a guide restores the party and dates without silently generating", async ({ page }) => {
+  const keys: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().endsWith("/trips/from-brief")) keys.push(request.postDataJSON().request_key);
+  });
+  await page.goto("/explore/trips/rome");
+  await page.getByRole("button", { name: "Plan my dates" }).click();
+  await page.getByLabel("Start date").fill("2027-12-10");
+  await page.getByLabel("Travelers").fill("4");
+  await page.route("**/api/v1/auth/guest", route => route.fulfill({ status: 401, json: { detail: "Sign in" } }));
+  await page.getByRole("button", { name: "Plan with AI" }).click();
+  await page.getByRole("link", { name: "Sign in to copy" }).click();
+  const login = page.getByRole("dialog");
+  await login.getByRole("button", { name: "Create an account" }).first().click();
+  await login.getByLabel("Email").fill(crypto.randomUUID() + "@example.com");
+  await login.getByLabel("Password", { exact: true }).fill("only-for-tests");
+  await login.getByRole("button", { name: "Create account", exact: true }).click();
+  await expect(page.getByLabel("Start date")).toHaveValue("2027-12-10");
+  await expect(page.getByLabel("Travelers")).toHaveValue("4");
+  await expect(page.getByRole("button", { name: "Plan with AI" })).toBeEnabled();
+  expect(keys).toHaveLength(1);
+  const created = page.waitForResponse(response => response.url().endsWith("/trips/from-brief") && response.ok());
+  await page.getByRole("button", { name: "Plan with AI" }).click();
+  expect((await (await created).json()).start_date).toBe("2027-12-10");
+  expect(keys).toEqual([keys[0], keys[0]]);
+  expect(keys[0]).toBeTruthy();
+});
+
+
+test("retry after commit replays the same assistant result", async ({ page }) => {
+  const trip = await newTrip(page);
+  await page.goto(`/trips/${trip.id}/studio`);
+  const keys: string[] = [];
+  await page.route("**/assistant/messages", async route => {
+    keys.push(route.request().postDataJSON().request_key);
+    const response = await route.fetch();
+    if (keys.length === 1) await route.fulfill({ status: 200, body: '{"type":"step","label":"Saving"}\n' });
+    else {
+      expect(await response.text()).toContain('"replayed": true');
+      await route.fulfill({ response });
+    }
+  });
+  const panel = await ask(page, "Plan a zigzag day");
+  await expect(panel.getByRole("alert")).toContainText("interrupted");
+  const before = await stops(page, trip.id);
+  expect(before.length).toBeGreaterThan(0);
+  await panel.getByRole("button", { name: "Send message" }).click();
+  await expect.poll(() => keys.length).toBe(2);
+  await expect(panel.getByLabel("Message the AI assistant")).toBeEnabled();
+  expect(keys[0]).toBe(keys[1]);
+  expect(await stops(page, trip.id)).toEqual(before);
+  const history = await (await page.request.get(`/api/v1/trips/${trip.id}/assistant`)).json();
+  expect(history.messages).toHaveLength(2);
+});
+
+test("unavailable schedule run never selects an unrelated result", async ({ page }) => {
+  const trip = await newTrip(page);
+  await page.route("**/planning-runs", route => route.fulfill({ json: [
+    { id: "other", prompt: "Unrelated result", state: "complete", revision: 1, day: trip.start_date },
+  ] }));
+  await page.goto(`/trips/${trip.id}/planning?run=missing`);
+  await expect(page.getByText(/This schedule review is unavailable/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Unrelated result" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Approve and apply" })).toHaveCount(0);
+});
+
+
+test("a linked older review shows only the requested day and marks stale results", async ({ page }) => {
+  const trip = await newTrip(page);
+  await page.route("**/planning-runs", route => route.fulfill({ json: [] }));
+  await page.route("**/planning-runs/older", route => route.fulfill({ json: {
+    id: "older", prompt: "Check the second day", state: "review", revision: -1, day: "2027-05-11",
+  } }));
+  await page.goto(`/trips/${trip.id}/planning?run=older`);
+  await expect(page.getByRole("heading", { name: "Check the second day" })).toBeVisible();
+  await expect(page.getByText("Run older", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Earlier version/).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Back to itinerary" })).toHaveAttribute("href", /day=2027-05-11/);
+  await expect(page.getByRole("button", { name: "Approve and apply" })).toHaveCount(0);
 });

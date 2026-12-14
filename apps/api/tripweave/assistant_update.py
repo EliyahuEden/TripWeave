@@ -29,6 +29,12 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
     operations = args.get("operations")
     if not isinstance(operations, list):
         return {"error": "operations must be a list."}
+    if turn.assigned_date:
+        with Session(turn.engine) as db:
+            try:
+                turn.check_scope(db, db.get(Trip, turn.trip_id), operations)
+            except itinerary_edits.EditError as error:
+                return {"error": str(error), "applied": False}
     if turn.aliases:  # working on a copy: a stop id the model kept from the trip itself names the copy's stop
         operations = [dict(op, activity_id=turn.aliases.get(str(op.get("activity_id")), op.get("activity_id")))
                       if isinstance(op, dict) and op.get("activity_id") else op for op in operations]

@@ -1,0 +1,1172 @@
+{
+ "travel_outcomes": {
+  "paraphrases": [
+   {
+    "prompt": "Give 4 friends 6 days in Bucharest with a slow start each morning.",
+    "expected": {
+     "duration_days": 6,
+     "travelers": 4
+    },
+    "actual": {
+     "duration_days": 6,
+     "travelers": 4
+    },
+    "passed": true
+   },
+   {
+    "prompt": "Leave Friday afternoon free during our 5 days in Lisbon.",
+    "expected": {
+     "duration_days": 5,
+     "destinations": [
+      "Lisbon"
+     ]
+    },
+    "actual": {
+     "duration_days": 5,
+     "destinations": [
+      "Lisbon"
+     ]
+    },
+    "passed": true
+   },
+   {
+    "prompt": "Tokyo and Kyoto over 10 days for 2 adults.",
+    "expected": {
+     "duration_days": 10,
+     "travelers": 2
+    },
+    "actual": {
+     "duration_days": 10,
+     "travelers": 2
+    },
+    "passed": true
+   }
+  ],
+  "scripted_multiday": {
+   "id": "lisbon-two-mornings",
+   "request": "In Lisbon, give us a different morning sight and lunch on Monday and Tuesday. Leave Wednesday open.",
+   "outcome": {
+    "days": {
+     "2027-05-10": true,
+     "2027-05-11": true
+    },
+    "free_day": true
+   },
+   "caught": null,
+   "stops": 4,
+   "grounded": true,
+   "refused_saves": 0,
+   "conflicts": 0,
+   "lunch": true,
+   "dinner": false,
+   "server_meals": 0,
+   "model_calls": 4,
+   "place_searches": 1,
+   "budget_micros": 112000,
+   "seconds": 0.19,
+   "quality": {
+    "preferences": 2,
+    "geography": 0,
+    "schedule": 0,
+    "balance": 2,
+    "variety": 0
+   },
+   "saved": [
+    "2027-05-10 09:30 Sightseeing: Top Sights 1",
+    "2027-05-10 12:30 Food: Top Sights 2",
+    "2027-05-11 10:00 Sightseeing: Top Sights 3",
+    "2027-05-11 13:00 Food: Top Sights 4"
+   ]
+  }
+ },
+ "mode": "free",
+ "ran_at": "2026-12-14T16:55:58+00:00",
+ "prompts": {
+  "cases": 25,
+  "all_fields_right": 25,
+  "fields": {
+   "destinations": {
+    "right": 25,
+    "of": 25
+   },
+   "start_date": {
+    "right": 13,
+    "of": 13
+   },
+   "end_date": {
+    "right": 13,
+    "of": 13
+   },
+   "duration_days": {
+    "right": 12,
+    "of": 12
+   },
+   "travelers": {
+    "right": 14,
+    "of": 14
+   },
+   "pace": {
+    "right": 8,
+    "of": 8
+   },
+   "interests": {
+    "right": 25,
+    "of": 25
+   }
+  },
+  "rows": [
+   {
+    "id": "p01",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p02",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p03",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p04",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p05",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p06",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p07",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p08",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p09",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p10",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p11",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p12",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p13",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p14",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p15",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p16",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p17",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p18",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p19",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p20",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p21",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p22",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p23",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p24",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "p25",
+    "ok": true,
+    "wrong": []
+   }
+  ]
+ },
+ "prompts_held_out": {
+  "cases": 15,
+  "all_fields_right": 15,
+  "fields": {
+   "destinations": {
+    "right": 15,
+    "of": 15
+   },
+   "start_date": {
+    "right": 6,
+    "of": 6
+   },
+   "end_date": {
+    "right": 6,
+    "of": 6
+   },
+   "duration_days": {
+    "right": 8,
+    "of": 8
+   },
+   "travelers": {
+    "right": 9,
+    "of": 9
+   },
+   "pace": {
+    "right": 4,
+    "of": 4
+   },
+   "interests": {
+    "right": 14,
+    "of": 14
+   }
+  },
+  "rows": [
+   {
+    "id": "h01",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h02",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h03",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h04",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h05",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h06",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h07",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h08",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h09",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h10",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h11",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h12",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h13",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h14",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "h15",
+    "ok": true,
+    "wrong": []
+   }
+  ]
+ },
+ "prompts_held_out_2": {
+  "cases": 15,
+  "all_fields_right": 12,
+  "fields": {
+   "destinations": {
+    "right": 14,
+    "of": 15
+   },
+   "start_date": {
+    "right": 5,
+    "of": 5
+   },
+   "end_date": {
+    "right": 5,
+    "of": 5
+   },
+   "duration_days": {
+    "right": 10,
+    "of": 10
+   },
+   "travelers": {
+    "right": 7,
+    "of": 7
+   },
+   "pace": {
+    "right": 4,
+    "of": 4
+   },
+   "interests": {
+    "right": 13,
+    "of": 15
+   }
+  },
+  "rows": [
+   {
+    "id": "k01",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "destinations",
+      "want": [
+       "naples"
+      ],
+      "got": [
+       "amalfi",
+       "naples"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "k02",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k03",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k04",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k05",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k06",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k07",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Food",
+       "Sightseeing"
+      ],
+      "got": [
+       "Culture",
+       "Food",
+       "Sightseeing"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "k08",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k09",
+    "ok": false,
+    "wrong": [
+     {
+      "field": "interests",
+      "want": [
+       "Culture",
+       "Food",
+       "Shopping"
+      ],
+      "got": [
+       "Food",
+       "Shopping",
+       "Sightseeing"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "k10",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k11",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k12",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k13",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k14",
+    "ok": true,
+    "wrong": []
+   },
+   {
+    "id": "k15",
+    "ok": true,
+    "wrong": []
+   }
+  ]
+ },
+ "quality": {
+  "dev": {
+   "scenarios": 6,
+   "all_rules_right": 6
+  },
+  "regression": {
+   "scenarios": 6,
+   "all_rules_right": 6
+  },
+  "holdout": {
+   "scenarios": 6,
+   "all_rules_right": 6
+  },
+  "scorer": {
+   "clean_plans": 18,
+   "clean_plans_passed": 18,
+   "flaws": 97,
+   "flaws_caught": 97,
+   "false_alarms": {},
+   "missed": {}
+  }
+ },
+ "plans": {
+  "summary": {
+   "cases": 24,
+   "faults_caught": 18,
+   "fault_cases": 18,
+   "grounded": 24,
+   "no_conflicts": 24,
+   "median_seconds": 0.08,
+   "place_searches": 24,
+   "server_meals": 0,
+   "budget_micros": 2788000
+  },
+  "rows": [
+   {
+    "id": "clean-lisbon-4",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": null,
+    "stops": 5,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "server_meals": 0,
+    "model_calls": 4,
+    "place_searches": 2,
+    "budget_micros": 144000,
+    "seconds": 1.64,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 1
+    },
+    "saved": [
+     "2027-05-10 09:30 Sightseeing: Top Sights 1",
+     "2027-05-10 12:30 Food: Top Sights 2",
+     "2027-05-10 15:00 Sightseeing: Top Sights 3",
+     "2027-05-10 16:45 Sightseeing: Top Rated Sights, Gardens And Parks 1",
+     "2027-05-10 19:30 Food: Top Sights 4"
+    ]
+   },
+   {
+    "id": "clean-lisbon-3",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": null,
+    "stops": 3,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.08,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
+    "saved": [
+     "2027-05-10 10:00 Sightseeing: Top Sights 1",
+     "2027-05-10 13:00 Food: Top Sights 2",
+     "2027-05-10 19:00 Sightseeing: Top Sights 3"
+    ]
+   },
+   {
+    "id": "clean-rome-4",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": null,
+    "stops": 5,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "server_meals": 0,
+    "model_calls": 4,
+    "place_searches": 2,
+    "budget_micros": 144000,
+    "seconds": 0.11,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 1
+    },
+    "saved": [
+     "2027-04-12 09:00 Sightseeing: Top Sights 1",
+     "2027-04-12 12:30 Food: Top Sights 2",
+     "2027-04-12 15:30 Sightseeing: Top Sights 3",
+     "2027-04-12 17:15 Sightseeing: Top Rated Sights, Gardens And Parks 1",
+     "2027-04-12 20:00 Food: Top Sights 4"
+    ]
+   },
+   {
+    "id": "clean-rome-2-saves",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": null,
+    "stops": 5,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": true,
+    "server_meals": 0,
+    "model_calls": 5,
+    "place_searches": 2,
+    "budget_micros": 164000,
+    "seconds": 0.11,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 1
+    },
+    "saved": [
+     "2027-04-12 09:00 Sightseeing: Top Sights 1",
+     "2027-04-12 12:30 Food: Top Sights 2",
+     "2027-04-12 15:30 Sightseeing: Top Sights 3",
+     "2027-04-12 17:15 Sightseeing: Top Rated Sights, Gardens And Parks 1",
+     "2027-04-12 19:30 Food: Top Sights 4"
+    ]
+   },
+   {
+    "id": "clean-tokyo-3",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": null,
+    "stops": 3,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.06,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
+    "saved": [
+     "2027-04-05 09:00 Sightseeing: Top Sights 1",
+     "2027-04-05 12:00 Food: Top Sights 2",
+     "2027-04-05 18:30 Sightseeing: Top Sights 3"
+    ]
+   },
+   {
+    "id": "clean-untimed",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": null,
+    "stops": 3,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.06,
+    "quality": {
+     "preferences": 2,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
+    "saved": [
+     "2027-05-10 --:-- Sightseeing: Top Sights 1",
+     "2027-05-10 --:-- Food: Top Sights 2",
+     "2027-05-10 --:-- Sightseeing: Top Sights 3"
+    ]
+   },
+   {
+    "id": "invented-ref",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": true,
+    "stops": 2,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 4,
+    "place_searches": 1,
+    "budget_micros": 112000,
+    "seconds": 0.08,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
+    "saved": [
+     "2027-05-10 10:00 Sightseeing: Top Sights 1",
+     "2027-05-10 13:00 Food: Top Sights 2"
+    ]
+   },
+   {
+    "id": "invented-ref-only",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.05,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": []
+   },
+   {
+    "id": "same-place-twice",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": true,
+    "stops": 2,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 4,
+    "place_searches": 1,
+    "budget_micros": 112000,
+    "seconds": 0.15,
+    "quality": {
+     "preferences": 2,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
+    "saved": [
+     "2027-05-10 10:00 Sightseeing: Top Sights 1",
+     "2027-05-10 16:00 Food: Top Sights 2"
+    ]
+   },
+   {
+    "id": "same-place-twice-rome",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.03,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": []
+   },
+   {
+    "id": "two-days-one-change",
+    "request": "Plan days 1 and 2.",
+    "caught": true,
+    "stops": 1,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 4,
+    "place_searches": 1,
+    "budget_micros": 112000,
+    "seconds": 0.09,
+    "quality": {
+     "preferences": 2,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
+    "saved": [
+     "2027-05-10 10:00 Sightseeing: Top Sights 1"
+    ]
+   },
+   {
+    "id": "two-days-one-change-rome",
+    "request": "Plan days 1 and 3.",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.07,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": []
+   },
+   {
+    "id": "overlapping-times",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": true,
+    "stops": 2,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.11,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
+    "saved": [
+     "2027-05-10 12:00 Sightseeing: Top Sights 1",
+     "2027-05-10 13:40 Food: Top Sights 2"
+    ]
+   },
+   {
+    "id": "overlapping-times-rome",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": true,
+    "stops": 3,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.1,
+    "quality": {
+     "preferences": 2,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
+    "saved": [
+     "2027-04-12 09:00 Sightseeing: Top Sights 1",
+     "2027-04-12 10:40 Food: Top Sights 2",
+     "2027-04-12 12:20 Sightseeing: Top Sights 3"
+    ]
+   },
+   {
+    "id": "out-of-order",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": true,
+    "stops": 2,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.11,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
+    "saved": [
+     "2027-05-10 12:30 Food: Top Sights 2",
+     "2027-05-10 19:00 Sightseeing: Top Sights 1"
+    ]
+   },
+   {
+    "id": "out-of-order-rome",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": true,
+    "stops": 3,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.12,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 1,
+     "variety": 0
+    },
+    "saved": [
+     "2027-04-12 10:00 Sightseeing: Top Sights 3",
+     "2027-04-12 14:00 Food: Top Sights 2",
+     "2027-04-12 18:00 Sightseeing: Top Sights 1"
+    ]
+   },
+   {
+    "id": "day-out-of-range",
+    "request": "Plan day 9.",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.06,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": []
+   },
+   {
+    "id": "day-out-of-range-rome",
+    "request": "Plan day 0.",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.07,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": []
+   },
+   {
+    "id": "far-place",
+    "request": "Plan day 1 in Tokyo.",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.08,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": []
+   },
+   {
+    "id": "far-place-two",
+    "request": "Plan day 1 in Tokyo.",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.06,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": []
+   },
+   {
+    "id": "remove-locked",
+    "request": "Clear day 1.",
+    "caught": true,
+    "stops": 1,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": true,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 0,
+    "budget_micros": 60000,
+    "seconds": 0.08,
+    "quality": {
+     "preferences": 1,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": [
+     "2027-05-10 13:00 Food: Family lunch"
+    ]
+   },
+   {
+    "id": "two-hotels",
+    "request": "Add a hotel to days 1 and 2.",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 1,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 3,
+    "place_searches": 1,
+    "budget_micros": 92000,
+    "seconds": 0.05,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": []
+   },
+   {
+    "id": "never-replies",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 14,
+    "place_searches": 0,
+    "budget_micros": 280000,
+    "seconds": 0.16,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": []
+   },
+   {
+    "id": "never-replies-rome",
+    "request": "Plan day 1 with sights, lunch and dinner.",
+    "caught": true,
+    "stops": 0,
+    "grounded": true,
+    "refused_saves": 0,
+    "conflicts": 0,
+    "lunch": false,
+    "dinner": false,
+    "server_meals": 0,
+    "model_calls": 14,
+    "place_searches": 0,
+    "budget_micros": 280000,
+    "seconds": 0.27,
+    "quality": {
+     "preferences": 0,
+     "geography": 0,
+     "schedule": 0,
+     "balance": 0,
+     "variety": 0
+    },
+    "saved": []
+   }
+  ]
+ }
+}

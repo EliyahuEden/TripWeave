@@ -5,9 +5,18 @@ import { request } from "./types";
 
 const resetKey = "tw-session-reset";
 
+function forgetDrafts() {
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith("tw-guide-") || key.startsWith("tw-request-")) sessionStorage.removeItem(key);
+    }
+  } catch { /* Storage is disabled. */ }
+}
+
 export function SessionBoundary() {
   useEffect(() => {
     function exit() {
+      forgetDrafts();
       document.body.hidden = true;
       location.replace("/sign-in");
     }
@@ -32,6 +41,7 @@ export function SessionBoundary() {
 
 export async function endSession() {
   await request<void>("/auth/logout", "POST");
+  forgetDrafts();
   // The worker also handles logout, including requests from older installed clients.
   navigator.serviceWorker?.controller?.postMessage("forget-trips");
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(resetKey) : null;

@@ -57,7 +57,7 @@ test("plans six flexible Bucharest days and confirms dates inside Planner", asyn
   await expect(page.getByRole("button", { name: /^Therme Spa/ }).first()).toBeVisible();
 
   await showView(page, "AI");
-  const assistant = page.getByRole("region", { name: "Planning assistant" });
+  const assistant = page.getByRole("region", { name: "Schedule review" });
   await openTools(page);
   await assistant.getByLabel("What should TripWeave check or change?").fill("Move our spa visit to Thursday morning");
   await assistant.getByRole("button", { name: "Run planner" }).click();

@@ -6,15 +6,12 @@ test("trip mode opens without a connection after one visit online", async ({ pag
   await page.goto(`/trips/${trip.id}/today`);
   await expect(page.getByRole("heading", { level: 1, name: trip.name })).toBeVisible();
   await page.evaluate(() => navigator.serviceWorker.ready);
-  // The first visit installs the worker; the second is the one it sees and keeps.
-  await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: trip.name })).toBeVisible();
-  await expect.poll(() => page.evaluate(async () => (await (await caches.open("tw-trips-v1")).keys()).length)).toBeGreaterThan(1);
-
+  await expect(page.getByText("Itinerary ready offline", { exact: false })).toBeVisible();
   await context.setOffline(true);
-  await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: trip.name })).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "You are offline" })).toBeVisible();
+  const offline = await context.newPage();
+  await offline.goto(`/trips/${trip.id}/today`);
+  await expect(offline.getByRole("heading", { level: 1, name: trip.name })).toBeVisible();
+  await expect(offline.getByRole("status").filter({ hasText: "You are offline" })).toBeVisible();
   await context.setOffline(false);
 });
 

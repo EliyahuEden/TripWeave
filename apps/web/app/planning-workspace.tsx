@@ -7,6 +7,7 @@ import { dayLong, ScheduleProposalDetails, ScheduleResult } from "./planning-rev
 import { ApiError, dateLabel, request, type PlanningRun, type ScheduleProposal, type Trip } from "./types";
 
 type Props = {
+  standalone?: boolean;
   trip: Trip;
   day: string;
   editable: boolean;
@@ -37,7 +38,7 @@ function active(run: PlanningRun) {
   return run.state === "queued" || run.state === "running";
 }
 
-export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onApply, onInspect }: Props) {
+export function PlanningWorkspace({ standalone, trip, day, editable, busy, onPreview, onApply, onInspect }: Props) {
   const path = "/trips/" + trip.id + "/planning-runs";
   const [runs, setRuns] = useState<PlanningRun[] | null>(null);
   const [selectedId, setSelectedId] = useState(() =>
@@ -51,18 +52,32 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
   const [progressError, setProgressError] = useState(false);
   const [reloadCount, setReloadCount] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null);
-  const selected = runs?.find(row => row.id === selectedId) ?? runs?.[0];
+  const selected = selectedId ? runs?.find(row => row.id === selectedId) : runs?.[0];
   const activeId = runs?.find(active)?.id;
   const output = selected?.output;
 
   useEffect(() => {
     let listening = true;
     request<PlanningRun[]>(path).then(
-      rows => { if (listening) { setRuns(rows); setError(""); } },
+      async rows => {
+        if (!listening) return;
+        if (selectedId && !rows.some(row => row.id === selectedId)) {
+          try {
+            if (!/^[a-z0-9-]{1,80}$/.test(selectedId)) throw new Error();
+            const requested = await request<PlanningRun>(path + "/" + selectedId);
+            if (requested.id !== selectedId) throw new Error();
+            rows = [...rows, requested];
+          } catch {
+            if (listening) { setRuns(rows); setError("This schedule review is unavailable. Choose another run."); }
+            return;
+          }
+        }
+        if (listening) { setRuns(rows); setError(""); }
+      },
       cause => { if (listening) setError(cause instanceof Error ? cause.message : "Could not load planning history."); },
     );
     return () => { listening = false; };
-  }, [path, reloadCount]);
+  }, [path, reloadCount, selectedId]);
 
   function remember(run: PlanningRun) {
     setRuns(rows => rows?.some(row => row.id === run.id) ?
@@ -146,8 +161,8 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
   return <section className="planning-workspace" id="planning-assistant" aria-labelledby="planner-title"
     data-has-run={Boolean(selected) || undefined}>
     <div className="panel-heading">
-      <div><h2 id="planner-title">Planning assistant</h2>
-        <p>Schedule review · Preview timing changes before you approve them.</p>
+      <div><h2 id="planner-title">{standalone ? "Review timing changes" : "Schedule review"}</h2>
+        <p>Preview timing changes before you approve them.</p>
         {onInspect && <Link className="tp-link-button" href={`/trips/${trip.id}/planning?day=${selected?.day ?? day}${selected ? "&run=" + selected.id : ""}`}>
           Open schedule review</Link>}</div>
       <ListChecks size={19} aria-hidden="true" />
@@ -199,6 +214,10 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
             <div className="request-bubble"><small><MessageSquare size={14} aria-hidden="true" /> Your request</small><h3>{selected.prompt}</h3></div>
             <span role="status" data-state={selected.state}>{selected.reverted_revision ? "Undone" : selected.applied_revision ? <><Check size={14} /> Applied</> : labels[selected.state]}</span>
           </div>
+          <p className="run-scope">{selected.day ? dateLabel(selected.day, dayLong) : "Whole trip"} · {selected.applied_revision
+            ? `Applied at revision ${selected.applied_revision}` : stale ? "Earlier version" : "Not applied"}</p>
+          {standalone && <small style={{ overflowWrap: "anywhere" }}>Run {selected.id}</small>}
+          {!onInspect && <Link href={`/trips/${trip.id}/studio?day=${selected.day ?? day}`}>Back to itinerary</Link>}
           {active(selected) && <p className="planner-progress">{progressError ? "Progress is temporarily unavailable. Reconnecting…" :
             selected.state === "queued" ? "Waiting for the planning worker." : "Reading the trip and checking its constraints."}</p>}
           {active(selected) && <button className="button quiet" type="button" disabled={pending || busy}

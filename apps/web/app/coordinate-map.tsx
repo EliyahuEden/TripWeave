@@ -50,7 +50,7 @@ export function CoordinateMap({ activities, selected, onSelect, previewIds = [],
   const maps = mapRegions.filter(region => regionKey.split(",").includes(region.id) && basemaps[region.id]);
   const active = points.find(point => point.id === selected);
   const coordinateSource = active && (referenceIds.includes(active.id) ? "Wikipedia location reference" :
-    previewIds.includes(active.id) ? "Suggested location" : active.place.source === "sample" ? "Sample coordinates" : "User-entered coordinates");
+    active.id.startsWith("proposal-") ? "Proposed visit" : previewIds.includes(active.id) ? "Suggested location" : active.place.source === "sample" ? "Sample coordinates" : "User-entered coordinates");
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -126,7 +126,7 @@ export function CoordinateMap({ activities, selected, onSelect, previewIds = [],
         <button type="button" aria-label="Zoom out" disabled={zoom <= 0.65 || !points.length} onClick={() => setZoom(Math.max(0.65, zoom - 0.35))}><Minus size={17} /></button>
         <button type="button" aria-label="Fit places" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}><Crosshair size={15} /></button>
       </div>
-      {points.length === 0 && <div className="map-empty"><MapPin size={22} /><span>Add a place with coordinates to see it here.</span></div>}
+      {points.length === 0 && <div className="map-empty"><MapPin size={22} /><span>{activities.length ? "These visits have no coordinates." : "No pins to show."}</span></div>}
       {points.map(point => <button key={point.id} type="button" className="map-pin" ref={selected === point.id ? selectedPin : null}
         data-preview={previewIds.includes(point.id) || undefined}
         aria-label={point.id.startsWith("proposal-") ? `Proposed day ${point.id.split("-")[1]}, stop ${point.position + 1}: ${point.place.name}` : previewIds.includes(point.id) ? `Preview ${point.place.name} suggestion` : `Show ${point.place.name} on itinerary, stop ${point.position + 1}`}
@@ -140,6 +140,7 @@ export function CoordinateMap({ activities, selected, onSelect, previewIds = [],
     </div>}
     <div className="map-caption" data-selected={Boolean(active) || undefined}>
       {active ? <><MapPin size={16} /><span><strong>{active.place.name}</strong><small>{active.y.toFixed(4)}, {active.x.toFixed(4)} · {coordinateSource}</small></span></>
+        : !points.length ? <span>{activities.length ? "See visits without locations below." : "No mapped visits."}</span>
         : <><MapPin size={16} /><span><strong>Select a pin to see its stop</strong><small>{points.length} mapped · {showStreet ? (routeCaption ?? "Street map") : maps.length ?
           `Local basemap: ${maps.map(region => region.label).join(", ")}. Route geometry is unavailable.` :
           "Street and routing data unavailable"}</small></span></>}

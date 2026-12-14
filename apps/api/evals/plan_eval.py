@@ -10,6 +10,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -257,6 +258,56 @@ def _caught(case: Case, text: str, trip: dict) -> bool | None:
     return any(part in text for part in ((case.expect,) if isinstance(case.expect, str) else case.expect))
 
 
+# Explicit expectations stay independent of the preference parser and observed stop distribution.
+REQUESTED_DAYS = {
+    "real-rome": (2,), "real-kyoto": (3,), "real-lisbon-relaxed": (2,),
+    "real-bucharest-friday": (3,), "real-bucharest-friday-2": (3,),
+    "lisbon-two-mornings": (1, 2), "two-days-one-change": (1, 2), "two-days-one-change-rome": (1, 3),
+    "two-hotels": (1, 2), "day-out-of-range": (9,), "day-out-of-range-rome": (0,),
+}
+
+
+def visit_summary(stop):
+    start = (stop.get("start_time") or "")[:5]
+    duration = stop.get("duration_minutes")
+    end = quality.minutes(start) + duration if start and duration else None
+    finish = f"{end // 60:02d}:{end % 60:02d}" if end is not None else "unknown"
+    return (f'{stop["day"]} {start or "--:--"}–{finish} ({duration or "?"} min) '
+            f'{stop["place"]["category"]}: {stop["place"]["name"]}')
+
+
+def assess(case, trip, ids):
+    start = date.fromisoformat(trip["start_date"])
+    dates = [str(start + timedelta(days=n - 1)) for n in REQUESTED_DAYS.get(case.id, (1,))]
+    meals = ["lunch", "dinner"] if case.id.startswith("real-") or "lunch and dinner" in case.request.lower() else []
+    if case.id == "real-bucharest-friday":
+        meals = []
+    if case.id in ("real-bucharest-friday-2", "lisbon-two-mornings"):
+        meals = ["lunch"]
+    visits = trip["activities"]
+    checks = {}
+    for day in dates:
+        stops = [s for s in visits if s["day"] == day and s["place"]["category"] != "Stay"]
+        timed = [s for s in stops if s["place"]["category"] == "Food" and s.get("start_time")]
+        lunch, dinner = _meals(stops, day)
+        results = {}
+        for meal in meals:
+            match = lunch if meal == "lunch" else dinner
+            early = meal == "dinner" and any("17:30" <= s["start_time"][:5] < "18:00" for s in timed)
+            results[meal] = "pass" if match else "review" if early else "missing"
+        checks[day] = {"visits": len(stops), "meals": results}
+        if "long lunch" in case.request.lower():
+            lengths = [s.get("duration_minutes") for s in timed if "11:30" <= s["start_time"][:5] <= "14:30"]
+            checks[day]["long_lunch_minutes"] = max(filter(None, lengths), default=None)
+        if case.id.startswith("real-bucharest"):
+            checks[day]["after_18"] = [s["place"]["name"] for s in stops if s.get("start_time")
+                                       and quality.minutes(s["start_time"][:5]) + (s.get("duration_minutes") or 0) > 1080]
+    covered = all(check["visits"] for check in checks.values())
+    grounded = covered and all(stop["place"].get("provider_place_id") in ids for stop in visits)
+    return {"requested": checks, "covered": covered, "grounded": grounded,
+            "unexpected_dates": sorted({s["day"] for s in visits} - set(dates))}
+
+
 def run_case(client: TestClient, engine, case: Case, model, places) -> dict:
     trip = _new_trip(client, case.trip, case.locked_lunch)
     spent_before, started = _budget(engine), time.perf_counter()
@@ -268,19 +319,39 @@ def run_case(client: TestClient, engine, case: Case, model, places) -> dict:
                if item.get("type") == "function_call_output"]
     saves = [output for output in outputs if "applied" in output]
     text = json.dumps(outputs) + json.dumps(message or {})
-    found = [stop for stop in final["activities"] if stop["place"].get("provider_place_id")]
+    assessment = assess(case, final, places.ids)
     feasibility = client.get(f"/api/v1/trips/{trip['id']}/feasibility").json()
-    # The day the request planned: the one with the most stops (a case may plan day 2 or 3).
-    days = [stop["day"] for stop in final["activities"]]
-    planned = max(set(days), key=days.count) if days else final["start_date"]
-    lunch, dinner = _meals(final["activities"], planned)
+    lunch, dinner = _meals(final["activities"], next(iter(assessment["requested"])))
+    days = quality.from_trip(final, planning_style.read(case.request))
+    # A fixture's explicit meal expectations override the planner's full-day defaults.
+    for day in days:
+        current = date.fromisoformat(final["start_date"]) + timedelta(days=day["day"] - 1)
+        meals = assessment["requested"].get(str(current), {}).get("meals", {})
+        rules = day["plan_rules"]
+        rules["meals"] = "lunch_and_dinner" if "dinner" in meals else "lunch" if "lunch" in meals else "flexible"
+        if case.id == "lisbon-two-mornings":
+            rules.update(fill_gaps=False, evening="optional")
+    evidence = quality.score(days)
+    diagnostics = {key: evidence[key] for key in quality.DIMENSIONS}
+    missing = any(status == "missing" for day in assessment["requested"].values() for status in day["meals"].values())
+    review = any(status == "review" for day in assessment["requested"].values() for status in day["meals"].values())
+    failed = not assessment["grounded"] or missing or any(item.get("severity") == "conflict"
+                                                         for item in feasibility.get("diagnostics", []))
+    outcome = case.outcome(final["activities"]) if case.outcome else None
+    if outcome:
+        failed |= not outcome["free_day"] or not all(outcome["days"].values())
+    warning = any(diagnostics.values()) or review or assessment["unexpected_dates"] or any(
+        day.get("after_18") or ("long_lunch_minutes" in day and (day["long_lunch_minutes"] or 0) < 90)
+        for day in assessment["requested"].values())
     return {
         "id": case.id,
         "request": case.request,
-        **({"outcome": case.outcome(final["activities"])} if case.outcome else {}),
+        **({"outcome": outcome} if outcome else {}),
         "caught": _caught(case, text, final),
         "stops": len(final["activities"]),
-        "grounded": all(stop["place"]["provider_place_id"] in places.ids for stop in found),
+        **assessment,
+        "diagnostics": diagnostics,
+        "verdict": "no_evidence" if not final["activities"] else "fail" if failed else "review" if warning else "pass",
         "refused_saves": sum(1 for save in saves if save.get("applied") is False),
         "conflicts": sum(1 for item in feasibility.get("diagnostics", []) if item.get("severity") == "conflict"),
         "lunch": lunch, "dinner": dinner,
@@ -292,9 +363,8 @@ def run_case(client: TestClient, engine, case: Case, model, places) -> dict:
         "budget_micros": _budget(engine) - spent_before,
         "seconds": round(seconds, 2),
         # Problems per quality dimension on the saved trip (see quality.py); a real run's main measure of plan quality.
-        "quality": {name: len(lines) for name, lines in quality.score(
-            quality.from_trip(final, planning_style.read(case.request))).items() if name in quality.DIMENSIONS},
-        "saved": [f'{stop["day"]} {(stop.get("start_time") or "--:--")[:5]} {stop["place"]["category"]}: {stop["place"]["name"]}'
+        "quality": {name: len(lines) for name, lines in diagnostics.items()},
+        "saved": [visit_summary(stop)
                   for stop in sorted(final["activities"], key=lambda stop: (stop["day"], stop["position"]))],
     }
 
@@ -315,9 +385,13 @@ def run(client: TestClient, engine, cases: list[Case], model_for: Callable[[Case
 
 
 def summary(rows: list[dict], meals: bool) -> dict:
-    """Totals over the cases. Meals count only for real plans: the scripted days do not try to include them."""
+    """Totals over the cases, with an optional summary for days requesting both meals."""
     faults = [row for row in rows if row["caught"] is not None]
-    return ({"with_lunch_and_dinner": sum(1 for row in rows if row["lunch"] and row["dinner"])} if meals else {}) | {
+    both = [row for row in rows if any("dinner" in day["meals"] for day in row["requested"].values())]
+    return ({"with_lunch_and_dinner": sum(1 for row in both if row["lunch"] and row["dinner"]),
+             "requested_both": len(both)} if meals else {}) | {
+        "covered": sum(row["covered"] for row in rows),
+        "verdicts": {v: sum(row["verdict"] == v for row in rows) for v in ("pass", "review", "fail", "no_evidence")},
         "cases": len(rows),
         "faults_caught": sum(1 for row in faults if row["caught"]), "fault_cases": len(faults),
         "grounded": sum(1 for row in rows if row["grounded"]),

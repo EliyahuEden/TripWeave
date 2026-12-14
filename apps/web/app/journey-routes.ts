@@ -38,6 +38,7 @@ export function legacyStudioHref(params: Record<string, string | string[] | unde
 }
 
 export function tripReturn(value: string | null) {
+  if (value && /^\/explore\/trips\/[a-z0-9-]{1,80}(?:\?resume=[a-f0-9-]{36})?$/.test(value)) return value;
   if (value === "/plan/prompt") return value;
   if (value === "/settings" || value === "/studio?start=import" || value === "/trips" || value === "/explore" || (value === "/studio?start=manual" || value === "/studio?start=brief")) return value;
   if (!value?.startsWith("/trips/")) return null;

@@ -1031,7 +1031,8 @@ def test_plans_days_side_by_side_without_sharing_refs_or_places(app, monkeypatch
     with TestClient(app) as client:
         trip = start_trip(client)
         events = plan_days(client, trip["id"], [1, 2, 3])
-        assert events[-1] == {"type": "done", "days": {"1": True, "2": True, "3": True}}
+        assert events[-1]["type"] == "done"
+        assert events[-1]["days"]["2"] and sum(events[-1]["days"].values()) == 2
         assert all("day" in event for event in events[:-1])
         assert sorted(e["day"] for e in events if e["type"] == "day_done") == [1, 2, 3]
         answers = [event["message"] for event in events if event["type"] == "message"]
@@ -1061,7 +1062,8 @@ def test_one_failing_day_does_not_stop_the_others(app, monkeypatch):
     with TestClient(app) as client:
         trip = start_trip(client)
         events = plan_days(client, trip["id"], [1, 2, 3])
-        assert events[-1] == {"type": "done", "days": {"1": True, "2": False, "3": True}}
+        assert events[-1]["type"] == "done"
+        assert not events[-1]["days"]["2"] and sum(events[-1]["days"].values()) == 1
         assert [event["day"] for event in events if event["type"] == "error"] == [2]
         assert ask(client, trip["id"], "Hello")[-1]["type"] == "message"
 
@@ -1160,8 +1162,11 @@ def test_repeated_job_key_does_not_run_model_twice(app, monkeypatch):
     with TestClient(app) as client:
         root = "/api/v1/trips/" + start_trip(client)["id"] + "/assistant"
         payload = {"text": "Hello", "request_key": "same-request"}
-        for _ in range(2):
-            assert client.post(root + "/messages", json=payload).status_code == 200
+        first, second = (client.post(root + "/messages", json=payload) for _ in range(2))
+        replay = json.loads(second.text)
+        assert replay["replayed"] and replay["message"]["id"] == json.loads(first.text.splitlines()[-1])["message"]["id"]
+        mismatch = client.post(root + "/messages", json=payload | {"text": "Different"})
+        assert json.loads(mismatch.text)["type"] == "error"
         assert len(client.get(root).json()["messages"]) == 2
 
 
@@ -1184,3 +1189,127 @@ def test_job_lease_survives_stale_release_across_connections(app):
         finally:
             first.dispose()
             second.dispose()
+
+
+def test_batch_refuses_foreign_clear_even_after_sibling_commit(app, monkeypatch):
+    from threading import Event
+
+    saved = Event()
+
+    class Sibling(DayModel):
+        def respond(self, instructions, items, tools, force_reply, timeout):
+            if any(str(item.get("content", "")).startswith("Plan day 2") for item in items):
+                assert saved.wait(10)
+                if not any(item.get("type") == "function_call_output" for item in items):
+                    clear = add(None, action="clear_day", day=1, start=None)
+                    return [call("update_itinerary", {"operations": [clear]})], assistant.Usage()
+                return [reply()], assistant.Usage()
+            result = super().respond(instructions, items, tools, force_reply, timeout)
+            if result[0][0]["name"] == "reply":
+                saved.set()
+            return result
+
+    monkeypatch.setenv("TRIPWEAVE_ASSISTANT_PARALLEL_DAYS", "2")
+    use(monkeypatch, Sibling({1: "Cervejaria Ramiro"}), TwoPlaces())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        events = plan_days(client, trip["id"], [1, 2])
+        stops = client.get("/api/v1/trips/" + trip["id"]).json()["activities"]
+        assert [stop["place"]["name"] for stop in stops] == ["Cervejaria Ramiro"]
+        assert events[-1]["days"] == {"1": True, "2": False}
+        assert events[-1]["outcomes"]["2"]["status"] == "failed"
+
+
+def test_batch_clarification_is_not_a_saved_day(app, monkeypatch):
+    use(monkeypatch, FakeModel([reply("Could you clarify?")]))
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        events = plan_days(client, trip["id"], [1])
+        assert events[-2]["ok"] is False
+        assert events[-1]["outcomes"]["1"]["status"] == "waiting"
+
+
+def test_batch_validates_all_sources_before_mixed_writes(app):
+    from sqlalchemy.orm import Session
+    from tripweave import itinerary_edits
+    from tripweave.database import make_engine
+    from tripweave.models import Trip
+
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        trip = client.post("/api/v1/trips/" + trip["id"] + "/activities", json=dict(
+            revision=trip["revision"], day=trip["start_date"], place=dict(name="Garden", category="Nature"),
+            duration_minutes=60)).json()
+        engine = make_engine(os.environ["DATABASE_URL"])
+        try:
+            with Session(engine) as db:
+                turn = assistant.Turn(engine, trip["id"], "actor", None)
+                record = db.get(Trip, trip["id"])
+                turn.assigned_date = itinerary_edits.trip_days(db, record)[1]
+                for action in ("retime", "move", "replace", "remove"):
+                    with pytest.raises(itinerary_edits.EditError):
+                        turn.check_scope(db, record, [{"action": "clear_day", "day": 2},
+                            {"action": action, "activity_id": trip["activities"][0]["id"], "day": 2}])
+        finally:
+            engine.dispose()
+
+
+def test_batch_partial_and_food_tour():
+    from datetime import date
+    from types import SimpleNamespace
+
+    turn = SimpleNamespace(assigned_date=date.today(), applied_revision=3, request_text="Plan a full day")
+    assert assistant._outcome(turn, {}, {"a": {"category": "Stay"}})["status"] == "partial"
+    meals = {"a": {"category": "Food"}}
+    assert assistant._outcome(turn, {}, meals)["status"] == "partial"
+    turn.request_text = "Plan a full day food tour"
+    assert assistant._outcome(turn, {}, meals)["status"] == "saved"
+
+
+def test_free_days_replay_without_model_calls(app, monkeypatch):
+    from sqlalchemy.orm import Session
+    from tripweave.database import make_engine
+    from tripweave.models import Trip
+
+    model = FakeModel()
+    use(monkeypatch, model)
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        engine = make_engine(os.environ["DATABASE_URL"])
+        try:
+            with Session(engine) as db:
+                db.get(Trip, trip["id"]).stages = [
+                    {"kind": kind, "start_date": day, "end_date": day}
+                    for kind, day in [("rest", "2027-05-10"), ("travel", "2027-05-11")]]
+                db.commit()
+        finally:
+            engine.dispose()
+        path = f"/api/v1/trips/{trip['id']}/assistant/plan-days"
+        payload = {"request_key": "free-days", "days": [{"day": i, "text": f"Plan day {i}"} for i in (1, 2)]}
+        done = json.loads(client.post(path, json=payload).text.splitlines()[-1])
+        assert done["days"] == {"1": True, "2": True}
+        assert all(outcome["status"] == "free" for outcome in done["outcomes"].values())
+        for _ in range(2):
+            assert json.loads(client.post(path, json=payload).text) == done | {"replayed": True}
+        assert not model.seen
+
+
+def test_manual_edit_during_batch_does_not_count_as_generated(app, monkeypatch):
+    class Interrupted(DayModel):
+        def respond(self, *args, **kwargs):
+            result = super().respond(*args, **kwargs)
+            if result[0][0]["name"] == "update_itinerary":
+                saved = client.post(path + "/activities", json=dict(
+                    revision=trip["revision"], day=trip["start_date"], place=dict(name="Garden", category="Nature"),
+                    duration_minutes=60))
+                saved.raise_for_status()
+            return result
+
+    use(monkeypatch, Interrupted({1: "Cervejaria Ramiro"}), TwoPlaces())
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        path = "/api/v1/trips/" + trip["id"]
+        done = plan_days(client, trip["id"], [1])[-1]
+        assert done["days"] == {"1": False}
+        assert done["outcomes"]["1"]["status"] == "failed"
+        assert [a["place"]["name"] for a in client.get(path).json()["activities"]] == ["Garden"]

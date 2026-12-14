@@ -252,7 +252,7 @@ test("runs the local planner, shows its trace, and requires approval", async ({ 
   await page.getByRole("dialog").getByRole("button", { name: "Add activity" }).click();
 
   await openTools(page);
-  const assistant = page.getByRole("region", { name: "Planning assistant" });
+  const assistant = page.getByRole("region", { name: "Schedule review" });
   const prompt = assistant.getByLabel("What should TripWeave check or change?");
   const run = assistant.getByRole("button", { name: "Run planner" });
   const tea = page.locator(".timeline li").filter({ hasText: "Late tea" });
@@ -359,7 +359,7 @@ test("builds a pending visit, supports undo, and downloads an offline itinerary"
 
   await page.goto("/?trip=" + trip.id);
   await openTools(page);
-  const assistant = page.getByRole("region", { name: "Planning assistant" });
+  const assistant = page.getByRole("region", { name: "Schedule review" });
   await assistant.getByRole("button", { name: "Build a relaxed plan", exact: true }).click();
   await assistant.getByRole("button", { name: "Run planner" }).click();
   await expect(assistant.getByRole("status")).toHaveText("Ready for review");
