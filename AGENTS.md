@@ -1,8 +1,7 @@
 # TripWeave: notes for coding agents
 
 TripWeave is a trip planner: a Next.js web app (`apps/web`) and a FastAPI API (`apps/api`), with an AI assistant that
-plans and edits itineraries from real place, route and weather data. **The current task list is in
-[docs/next-steps.md](docs/next-steps.md). Read it before starting.**
+plans and edits itineraries from real place, route and weather data.
 
 ## Layout
 

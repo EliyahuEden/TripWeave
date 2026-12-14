@@ -71,8 +71,7 @@ more than once" refusal. The two-hotels case had searched with a kind the API do
 ## Plan quality
 
 `evals/quality_eval.py` checks two things. Does each of 18 travel scenarios produce the day rules the request asks for?
-And does the plan scorer (`evals/quality.py`) pass clean plans and catch known flaws? See
-[TRIPWEAVE_PRODUCT_QUALITY_V4.md](TRIPWEAVE_PRODUCT_QUALITY_V4.md) for the method, the results and what is not measured.
+And does the plan scorer (`evals/quality.py`) pass clean plans and catch known flaws?
 
 ## Reading requests without AI
 
@@ -293,4 +292,4 @@ For two independent reviews, give each reviewer a fresh copy of the same blank b
 
 ## Test suites
 
-The preceding results describe historical runs. The [implementation record](product-audit/IMPLEMENTATION.md) tracks the local audit fixes against baseline `7883412` on December 14, 2026. CI status is linked in the README. Browser skips depend on the project, local clock and access to map tiles.
+The preceding results describe historical runs. CI status is linked in the README. Browser skips depend on the project, local clock and access to map tiles.

@@ -17,3 +17,8 @@ __pycache__/
 
 # Private notes and reference material, kept on this machine only
 .private/
+
+# Local tool settings and notes
+.claude/
+.impeccable/
+tripweave-design-reference-kit/

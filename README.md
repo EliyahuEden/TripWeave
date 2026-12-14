@@ -120,7 +120,7 @@ cd apps/web && npm ci && npm run dev
 
 The app runs without any keys. Sample trips, manual planning, the map and the schedule checks all work. To turn on the
 AI assistant and live place search, put the OpenAI and Google settings in `apps/api/.env.local`, using
-[`lisbon-pilot.env.example`](apps/api/lisbon-pilot.env.example) as the template, and set `TRIPWEAVE_ENV_FILE` to point at
+[`.env.example`](apps/api/.env.example) as the template, and set `TRIPWEAVE_ENV_FILE` to point at
 it. Keep the spending cap (`TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS`) low.
 
 ## Tests
