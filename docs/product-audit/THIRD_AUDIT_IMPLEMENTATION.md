@@ -4,8 +4,10 @@ December 14, 2026, on commit 06ebf64. Plan: [CLAUDE_HANDOFF.md](../../CLAUDE_HAN
 [third audit](third-audit-7586a3c/EXECUTIVE_SUMMARY.md), [coverage gaps](third-audit-7586a3c/TEST_COVERAGE_GAPS.md),
 [visual opportunities](third-audit-7586a3c/BEFORE_AFTER_OPPORTUNITIES.md). The historical reports were not edited.
 
-**Nothing is pushed or deployed. No paid provider was called (budget used: $0).** All ten items are implemented
+**Pushed to `main` as `da2f334` and `ccc53dd`; not deployed.** `da2f334` alone is missing one line in
+`evals/plan_eval.py`, which `ccc53dd` restores. No paid provider was called (budget used: $0). All ten items are implemented
 and checked locally, with scripted models and stand-in providers. None has been checked against live OpenAI or Google.
+The CI result for the push has not been checked.
 
 ## Results
 
@@ -122,7 +124,7 @@ The four extra skips are the two Trip mode tests (on both widths) that skip afte
 
 ## Suggested next steps
 
-- Review the commit before pushing it.
+- Check that the GitHub Actions run for the push is green.
 - Run the Trip mode tests before 19:00 Lisbon time.
 - Show unfinished days next to the day selector on the phone's List tab.
 - Let a saved location be corrected, not only added.
