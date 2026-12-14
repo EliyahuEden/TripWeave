@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("travel time labels never cover a stop pin when stops are close together", async ({ page }) => {
+test("travel time labels never cover a stop pin when stops are close together", async ({ page }, info) => {
   await page.request.post("/api/v1/auth/guest");
   const trip = await (await page.request.post("/api/v1/trips/sample/lisbon")).json();
   // A garden about 150 m from Belém Tower makes a tight cluster of three pins on day 1.
@@ -10,6 +10,9 @@ test("travel time labels never cover a stop pin when stops are close together", 
   } });
   expect(added.ok()).toBeTruthy();
   await page.goto(`/trips/${trip.id}/studio`);
+  if (info.project.name === "mobile") {
+    await page.getByRole("group", { name: "Studio view" }).getByRole("button", { name: "Map", exact: true }).click();
+  }
   const pins = page.locator(".street-marker");
   try {
     await expect(pins.first()).toBeVisible({ timeout: 15_000 });

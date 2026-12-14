@@ -1,5 +1,7 @@
 "use client";
 
+import { endSession } from "./private-session";
+
 import {
   ArrowDownUp, ArrowRight, BedDouble, CalendarDays, CalendarPlus, Check, ChevronRight, CircleHelp, Clock3,
   Copy, History, Lightbulb, ListPlus, LockKeyhole, LogOut, MapPin, Pencil, Plus,
@@ -24,7 +26,7 @@ import { supportsStarter } from "./trip-alternatives";
 import { StarterWorkspace } from "./starter-workspace";
 import { PlanningWorkspace } from "./planning-workspace";
 import { ItineraryChat } from "./itinerary-chat";
-import { matchesPlaceCard, TripAssistant, type PlaceCard, type ProposedStop, type StopContext } from "./trip-assistant";
+import { matchesPlaceCard, TripAssistant, type PlaceCard, type ProposedDay, type StopContext } from "./trip-assistant";
 import { DaylightLine } from "./daylight";
 import { CopyDay } from "./copy-tools";
 import { StudioBookings, StudioOverview } from "./studio-overview";
@@ -49,7 +51,7 @@ export default function Studio() {
   const [suggestion, setSuggestion] = useState<MapSuggestion>();
   const [discovery, setDiscovery] = useState<{ city: string; category: Category; sequence: number }>();
   const [references, setReferences] = useState<{ city: string; places: MapSuggestion[] }>();
-  const [proposed, setProposed] = useState<ProposedStop[]>([]);
+  const [proposed, setProposed] = useState<ProposedDay[]>([]);
   const [dayEvidence, setDayEvidence] = useState<{ key: string; values: PlanningEvidence }>();
   const [weather, setWeather] = useState<{ key: string; days: DayWeather[] }>();
   const [daylight, setDaylight] = useState<{ key: string; days: Daylight[] }>();
@@ -153,11 +155,13 @@ export default function Studio() {
     return () => { live = false; };
   }, [evidenceKey, trip?.id, day]);
 
+  const activeTrip = useRef<Pick<Trip, "id" | "revision"> | null>(null);
   const choose = useCallback((value: Trip, url?: URL, keepAddress = false) => {
     const preferredDay = url?.searchParams.get("day");
     const preferredStop = url?.searchParams.get("stop");
     const day = preferredDay && tripDays(value).includes(preferredDay) ? preferredDay : value.start_date;
     const stop = value.activities.find(row => row.day === day && row.id === preferredStop)?.id ?? null;
+    activeTrip.current = value;
     setTrip(value);
     setHistory(undefined);
     setJourneyDraft(null);
@@ -197,7 +201,7 @@ export default function Studio() {
       setCatalog(examples);
       const [listed, configured] = await Promise.all([listing, settings]);
       if (profile && "error" in listed) throw listed.error;
-      const list = profile && "value" in listed ? listed.value : [];
+      const list = profile && "value" in listed ? listed.value ?? [] : [];
       const preferences = profile && "value" in configured ? configured.value : undefined;
       setDefaultZone(preferences?.timezone ?? undefined);
       setTrips([...list]);
@@ -292,6 +296,9 @@ export default function Studio() {
   }
 
   const sync = useCallback((value: Trip) => {
+    const active = activeTrip.current;
+    if (active && (active.id !== value.id || active.revision > value.revision)) return false;
+    activeTrip.current = value;
     setTrip(value);
     setFeasibility(null);
     setProposal(null);
@@ -299,6 +306,7 @@ export default function Studio() {
     setTrips(current => current.some(entry => entry.id === value.id) ?
       current.map(entry => entry.id === value.id ? value : entry) : [value, ...current]);
     setDay(current => current >= value.start_date && current <= value.end_date ? current : value.start_date);
+    return true;
   }, []);
 
   const liveTripId = trip?.id;
@@ -618,11 +626,17 @@ export default function Studio() {
     void boot();
   }} />;
 
-  const dialog = modal && <Dialog key={modal} title={dialogTitle(modal, Boolean(editing))} onClose={() => {
+  const dialog = modal && <Dialog key={modal} title={modal === "create" && importStart ? "Create a trip for imported visits" :
+    modal === "create" && briefStart ? "Create a trip for a planning brief" : dialogTitle(modal, Boolean(editing))} onClose={() => {
+      if (creationDraft && (modal === "sign-in" || modal === "sign-up")) {
+        setSignInRequired(false);
+        open("create");
+        return;
+      }
       setModal(null);
       setError("");
       setSignInRequired(false);
-      if (modal === "create") { setCreationDraft(undefined); setImportStart(false); }
+      if (modal === "create") { setCreationDraft(undefined); setImportStart(false); setBriefStart(false); }
       const address = new URL(window.location.href);
       if (trip && (address.searchParams.has("auth") || address.searchParams.has("start"))) {
         window.history.replaceState(null, "", studioHref(trip.id, day));
@@ -630,10 +644,13 @@ export default function Studio() {
     }} busy={busy}>
       {error && <p className="message error" role="alert">{error}</p>}
       {(modal === "create" || modal === "trip") && <>
+        {modal === "create" && <p className="atlas-muted">{importStart ? "Next, preview your visits before adding them." :
+          briefStart ? "Next, choose a pace and compare drafts." : "Start with dates and add your own stops."}
+          {trip?.id.startsWith("sample") && " The sample behind this form stays separate."}</p>}
         <TripForm trip={modal === "trip" && trip ? trip : creationDraft ?? (briefStart ? {
           name: "Lisbon itinerary", destinations: ["Lisbon"], start_date: "", end_date: "", timezone: "Europe/Lisbon",
         } : undefined)} defaultZone={defaultZone} onSave={saveTrip}
-          action={modal === "trip" ? "Save trip details" : "Create trip"} busy={busy} />
+          action={modal === "trip" ? "Save trip details" : importStart ? "Continue to import" : briefStart ? "Continue to brief" : "Create trip"} busy={busy} />
         {modal === "trip" && trip?.role === "owner" && <button type="button" className="button quiet danger" disabled={busy}
           onClick={() => void run(async () => {
             sync(await request<Trip>("/trips/" + trip.id + "/archive", "POST", { revision: trip.revision }));
@@ -654,6 +671,8 @@ export default function Studio() {
           if (added) selectStop(added.id);
         })}
         onEdit={(value: ActivityDetails) => updateActivity("PUT", "/" + editing?.id, value, "Activity saved")} />}
+      {creationDraft && (modal === "sign-in" || modal === "sign-up") && <button className="button quiet"
+        type="button" disabled={busy} onClick={() => { setSignInRequired(false); open("create"); }}>Back to trip setup</button>}
       {verificationPending && <p role="status">Check your email to verify your account and set your password.</p>}
       {!verificationPending && (modal === "sign-in" || modal === "sign-up") && <AuthForm mode={modal} busy={busy}
         signInRequired={signInRequired} guest={Boolean(identity && !identity.email)} onSubmit={submitAuth}
@@ -662,9 +681,7 @@ export default function Studio() {
 
   const dayColors = Object.fromEntries(dates.map((date, index) => [date, dayColor(index)]));
   const accountButton = identity?.email ? <button className="tp-icon-button" type="button" aria-label="Sign out" onClick={() => void run(async () => {
-    await request("/auth/logout", "POST");
-    // Trip mode keeps trips for offline use; they belong to this account, so they go when it signs out.
-    if ("caches" in window) await caches.delete("tw-trips-v1").catch(() => false);
+    await endSession();
     await boot();
   })} disabled={busy} title={"Sign out " + identity.email}><LogOut size={17} aria-hidden="true" /></button> :
     <button className="tp-icon-button" type="button" aria-label={identity ? "Save account" : "Sign in"} title={identity ? "Save account" : "Sign in"}
@@ -827,8 +844,8 @@ export default function Studio() {
         place: { name: change.name, category: change.category, latitude: null, longitude: null } }, "Activity added", () => selectDay(chosenDay));
     }}>{assistantTools}</ItineraryChat>;
 
-  const assistant = !preview && <TripAssistant trip={trip} editable={timelineEditable} busy={busy} currentDay={Math.max(1, dayIndex + 1)}
-    onTrip={(value, message) => { sync(value); setNotice(message); }} onAvailability={setAiReady} onShowPlace={showAssistantPlace}
+  const assistant = !preview && <TripAssistant key={trip.id} trip={trip} editable={timelineEditable} busy={busy} currentDay={Math.max(1, dayIndex + 1)}
+    onTrip={(value, message) => { if (sync(value)) setNotice(message); }} onAvailability={setAiReady} onShowPlace={showAssistantPlace}
     onProposal={setProposed} autoPlan={autoPlan} onAutoPlanned={clearAutoPlan} fallback={localChat}>{assistantTools}</TripAssistant>;
 
 
@@ -966,7 +983,10 @@ export default function Studio() {
             {showOverview ? overview : dayView}
           </>} map={<StudioMap key={trip.id} activities={showOverview && !timelinePreview ? trip.activities : activities}
             day={day} dates={dates} overview={showOverview} allowRouting={!preview} selected={mapSelected} dayColors={dayColors}
-            suggestion={suggestion} references={nearby} proposed={proposed} onAsk={timelineEditable && aiReady ? stop => askAssistant(
+            suggestion={suggestion} references={nearby} proposed={proposed} onReview={() => {
+              setStudioView(window.matchMedia("(max-width: 1179px)").matches ? "assistant" : "all");
+              requestAnimationFrame(() => document.getElementById("pending-review")?.focus());
+            }} onAsk={timelineEditable && aiReady ? stop => askAssistant(
               `Is ${stop.place.name} on day ${Math.max(1, dayIndex + 1)} well timed? Check the travel to and from it and suggest a fix if the day is rushed`) : undefined} saved={savedCatalog} catalog={cityCatalog} commitments={commitments} legs={legs} onDay={date => {
               if (date) selectDay(date);
               else { selectStop(null); setShowOverview(true); }

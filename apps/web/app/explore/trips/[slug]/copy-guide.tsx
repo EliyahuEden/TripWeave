@@ -15,32 +15,39 @@ export function CopyGuide({ slug }: { slug: string }) {
   const [aiOn, setAiOn] = useState(false);
   useEffect(() => { void request<{ available: boolean }>("/assistant/capabilities").then(data => setAiOn(data.available), () => {}); }, []);
 
-  /** With the live AI assistant, the guide becomes the outline: a dated trip is created and the assistant fills every day
-   * with real places around these highlights. The trip starts a month out; "Choose dates" in the studio changes it. */
+  const [datesOpen, setDatesOpen] = useState(false);
+  const [start, setStart] = useState("");
+  const [people, setPeople] = useState("");
+  const key = useRef({ input: "", id: "" });
+  const guide = journeyGuides.find(item => item.slug === slug);
+  const length = guide?.days.length ?? 0;
+  const end = start && new Date(Date.parse(start) + (length - 1) * 86400000).toISOString().slice(0, 10);
+
   async function planWithAi(guide: (typeof journeyGuides)[number]) {
     const city = guideCity(guide);
-    const start = new Date(Date.now() + 30 * 86400000);
-    const end = new Date(start.getTime() + (guide.days.length - 1) * 86400000);
+    const input = JSON.stringify([slug, start, people]);
+    if (key.current.input !== input) key.current = { input, id: crypto.randomUUID() };
     const outline = guide.days.map((day, index) => `Day ${index + 1}, ${day.area}: ${day.visits.join(" and ")}.`).join(" ");
     const trip = await request<Trip>("/trips/from-brief", "POST", {
-      name: guide.title, request_key: crypto.randomUUID(), generate: false,
+      name: guide.title, request_key: key.current.id, generate: false,
       destinations: [{ name: `${city.name}, ${city.country}`, timezone: city.zone, days: guide.days.length, arrival_day: false }],
-      start_date: start.toISOString().slice(0, 10), end_date: end.toISOString().slice(0, 10),
-      brief: { pace: "balanced", travelers: 2, protect_arrival: false, interests: [], must_visit: [], places: [] },
+      start_date: start, end_date: end,
+      brief: { pace: "balanced", travelers: Number(people), protect_arrival: false, interests: [], must_visit: [], places: [] },
       preferences: { instructions: `Build each day around this outline and keep its highlights: ${outline}`.slice(0, 600) },
     });
     router.push(`/trips/${trip.id}/studio?ai=plan`);
   }
 
-  async function copy() {
+  async function copy(generate = false) {
     if (busy) return;
     const guide = journeyGuides.find(item => item.slug === slug);
     if (!guide) return;
-    const live = await request<{ available: boolean }>("/assistant/capabilities").then(data => data.available, () => false);
-    if (live) {
+    if (generate) {
       setBusy(true);
       setError("");
       try {
+        const live = await request<{ available: boolean }>("/assistant/capabilities");
+        if (!live.available) throw new Error("AI planning is unavailable. You can still save this guide as a draft.");
         try { await planWithAi(guide); }
         catch (cause) {
           if (!(cause instanceof ApiError) || cause.status !== 401) throw cause;
@@ -87,7 +94,16 @@ export function CopyGuide({ slug }: { slug: string }) {
     }
   }
   return <>{signIn ? <Link className="button primary" href={`/studio?auth=sign-in&next=${encodeURIComponent(`/explore/trips/${slug}`)}`}>Sign in to copy</Link> :
-    <button className="button primary" type="button" onClick={() => void copy()} disabled={busy}>{busy ? "Starting your trip…" : "Copy to My Trips"}</button>}
-    {aiOn && !signIn && <p className="guide-ai-note">The AI fills each day with real places, meals and travel times around these highlights.</p>}
+    <div className="journey-actions">
+      <button className="button primary" type="button" onClick={() => void copy()} disabled={busy}>Save guide as draft</button>
+      {aiOn && <button className="button secondary" type="button" disabled={busy} aria-expanded={datesOpen}
+        onClick={() => setDatesOpen(!datesOpen)}>Plan my dates</button>}
+    </div>}
+    {aiOn && datesOpen && !signIn && <form className="guide-dates" onSubmit={event => { event.preventDefault(); void copy(true); }}>
+      <label>Start date<input type="date" required value={start} onChange={event => setStart(event.target.value)} /></label>
+      <label>Travelers<input type="number" min={1} max={20} required value={people} onChange={event => setPeople(event.target.value)} /></label>
+      <small>{length} days{end && " · Ends " + end}</small>
+      <button className="button primary" disabled={busy}>{busy ? "Starting…" : "Plan with AI"}</button>
+    </form>}
     {error && <p role="alert">{error}</p>}</>;
 }

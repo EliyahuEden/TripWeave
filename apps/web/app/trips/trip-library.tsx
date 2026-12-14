@@ -118,6 +118,7 @@ export function TripShelf({ signedOut = false }: { signedOut?: boolean }) {
 /** The My trips page: filters and trip cards beside a map of their destinations. */
 export function TripLibrary() {
   const { state, trips, drafts, retry } = useTripCollection();
+  const [mapOpen, setMapOpen] = useState(false);
   const [filter, setFilter] = useState("all");
   const [layout, setLayout] = useState<"grid" | "list">("grid");
   const [sort, setSort] = useState("recent");
@@ -142,11 +143,14 @@ export function TripLibrary() {
     retry();
   }
 
-  return <PlannerShell active="trips" map={<DestinationMap points={points} label="Saved trip destinations" />}>
+  return <PlannerShell active="trips" className={mapOpen && points.length ? "library-map-open" : ""}
+    map={<DestinationMap points={points} label="Saved trip destinations" />}>
     <header className="tp-library-head">
       <div><h1 id="library-title">My trips</h1><p>Your saved journeys and drafts, with their destinations on the map.</p></div>
       <Link className="button primary" href="/plan"><Plus size={17} aria-hidden="true" /> Create a journey</Link>
     </header>
+    {!empty && points.length > 0 && <button type="button" className="button secondary library-map-toggle"
+      aria-expanded={mapOpen} onClick={() => setMapOpen(value => !value)}>{mapOpen ? "Hide map" : "Show map"}</button>}
     {state === "loading" ? <AtlasLoading>Loading your trips…</AtlasLoading> : empty ? <EmptyState state={state} onRetry={retry} /> : <>
       <div className="library-controls">
         <div className="library-filters" role="group" aria-label="Trip status">

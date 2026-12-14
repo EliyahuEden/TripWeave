@@ -297,11 +297,11 @@ def _clean_notes(turn: Turn) -> None:
         trip = db.get(Trip, turn.trip_id)
         before = trip.revision
         try:
-            itinerary_edits.apply(db, trip, turn.actor_id, stale, turn.refs)
+            turn.apply(db, trip, turn.actor_id, stale, turn.refs)
         except Exception:
             db.rollback()
             return
-        db.commit()
+        turn.commit(db, trip)
         if turn.base_revision is None:
             turn.base_revision = before
         turn.applied_revision = trip.revision
@@ -342,13 +342,13 @@ def _repair_times(turn: Turn, operations: list, edited: set[int]) -> list[str]:
     with Session(turn.engine, expire_on_commit=False) as db:
         trip = db.get(Trip, turn.trip_id)
         try:
-            itinerary_edits.apply(db, trip, turn.actor_id, [{"action": "retime", "activity_id": move["activity_id"],
+            turn.apply(db, trip, turn.actor_id, [{"action": "retime", "activity_id": move["activity_id"],
                                                              "start_time": move["start_time"]} | ({"duration_minutes": move["duration_minutes"]} if "duration_minutes" in move else {})
                                                             for move in moves], turn.refs)
         except Exception:  # a clash or a conflicting edit: leave the times as saved, the checks will still report them
             db.rollback()
             return []
-        db.commit()
+        turn.commit(db, trip)
         turn.applied_revision = trip.revision
     return [move["why"] for move in moves]
 

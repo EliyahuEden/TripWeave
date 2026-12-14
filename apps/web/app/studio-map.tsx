@@ -5,7 +5,7 @@ import { BedDouble, Footprints, Heart, Landmark, MapPin, MapPinned, Plane, Searc
 import { CoordinateMap } from "./coordinate-map";
 import type { MapDayRoute, MapPoint } from "./street-map";
 import type { MapSuggestion } from "./place-finder";
-import type { ProposedStop } from "./trip-assistant";
+import type { ProposedDay } from "./trip-assistant";
 import { dateLabel, request, type Activity, type Category, type Commitment, type PlanningEvidence, type RouteLeg, type SamplePlace } from "./types";
 import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
 import { StopPhoto, StopPhotoCredit } from "./stop-photo";
@@ -56,15 +56,15 @@ function matches(activity: Activity, filter: Filter, savedNames: Set<string>) {
 
 const MAX_AUTO_WALK_METERS = 2500;
 
-export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, references = [], proposed = [], saved, catalog, commitments, legs, dayColors, onDay, onSelect, onAdd, onDiscover, onAsk }: {
+export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, references = [], proposed = [], onReview, saved, catalog, commitments, legs, dayColors, onDay, onSelect, onAdd, onDiscover, onAsk }: {
   activities: Activity[]; day: string; dates: string[]; selected: string | null; suggestion?: MapSuggestion;
   overview: boolean;
   allowRouting: boolean;
   saved: string[]; catalog: SamplePlace[]; commitments: Commitment[]; onDay: (day: string) => void;
   legs: DayTravelLeg[];
   references?: MapSuggestion[];
-  /** Stops an AI change waiting for review would add on this day: shown as pins, never joined into the day's route. */
-  proposed?: ProposedStop[];
+  onReview?: () => void;
+  proposed?: ProposedDay[];
   dayColors?: Record<string, string>;
   onDiscover?: (category: Category) => void;
   onSelect: (id: string | null) => void; onAdd?: (place: MapSuggestion) => void;
@@ -116,11 +116,14 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   const savedIdea = requested === "Saved" && suggestion && saved.includes(suggestion.id);
   const filter = (active && !matches(active, requested, savedNames)) ||
     (isIdea && !savedIdea && suggestion?.category !== searchable[requested]) ? "All stops" : requested;
-  // While an AI change waits for review, the selected day's line follows its proposed order instead of the current one.
-  const proposedOrder = overview || filter !== "All stops" ? [] : proposed.filter(stop => stop.date === day);
-  const proposedRoute: MapDayRoute[] = proposedOrder.length > 1 ? [{ color: "#2fbdb8",
-    points: proposedOrder.map(stop => [stop.longitude, stop.latitude] as MapPoint) }] : [];
-  const routes: MapDayRoute[] = filter === "All stops" ? [...proposedRoute, ...[...byDay].filter(([date]) => !proposedRoute.length || date !== day).flatMap(([date, stops]) => {
+  const comparison = !overview && filter === "All stops" ? proposed.find(item => item.date === day) : undefined;
+  const [current, setCurrent] = useState("");
+  const [pin, setPin] = useState<string | null>(null);
+  const preview = comparison && current !== comparison.id ? comparison : undefined;
+  const proposedPoints = preview?.stops.map(stop => stop.lat == null || stop.lon == null ? null : [stop.lon, stop.lat] as MapPoint) ?? [];
+  const proposedRoute: MapDayRoute[] = proposedPoints.some((point, i) => point && proposedPoints[i + 1])
+    ? [{ color: "#147f83", points: proposedPoints }] : [];
+  const routes: MapDayRoute[] = filter === "All stops" ? [...proposedRoute, ...[...byDay].filter(() => !preview).flatMap(([date, stops]) => {
     const { points, key } = routeStops(stops);
     if (!points.some((point, index) => point && points[index + 1])) return [];
     const walk = walks[date]?.key === key && !walks[date].hidden ? walks[date].route : undefined;
@@ -135,29 +138,28 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   })] : [];
   const hasWalkingRoute = routes.some(route => route.geometry);
   const hasModes = routes.some(route => route.legs && !route.geometry);
-  const routeCaption = proposedRoute.length ? "Dashed line: the proposed order, not applied yet" : hasModes ? "Dots: walk · Solid: public transport · Grey: drive · Times: Google Maps" : hasWalkingRoute ? routes.every(route => route.geometry) ? "Walking routes are estimates" :
+  const routeCaption = proposedRoute.length ? "Dashed line: the proposed order, not applied yet" : hasModes ? "Dashed lines show stop order · Times: Google Maps" : hasWalkingRoute ? routes.every(route => route.geometry) ? "Walking routes are estimates" :
     "Solid lines show walking routes. Dashed lines show stop order." : routes.length ? "Dashed lines show stop order" : undefined;
-  const visible = activities.filter(item => matches(item, filter, savedNames));
+  const visible: Activity[] = preview ? [] : activities.filter(item => matches(item, filter, savedNames));
   const previewIds: string[] = [];
   const ideas = suggestion ? [suggestion, ...references.filter(place => place.id !== suggestion.id)] : references;
   const extra: MapSuggestion[] = filter === "Saved" ? catalog.filter(place => saved.includes(place.id)) :
     ideas.filter(place => filter === "All stops" || searchable[filter] === place.category);
-  for (const place of extra) {
+  for (const place of preview ? [] : extra) {
     if (visible.some(activity => activity.place.name === place.name)) continue;
     const id = "preview-" + place.id;
     previewIds.push(id);
     visible.push({ id, day, position: 0, start_time: null, duration_minutes: place.duration_minutes, locked: false,
       notes: "", place: { ...place, source: place.id === suggestion?.id ? suggestion.source ?? "sample" : "sample", hours_status: "unknown", recorded_at: null } });
   }
-  const shownProposed = overview || filter !== "All stops" ? [] :
-    proposed.filter(stop => stop.added && stop.date === day && !visible.some(activity => activity.place.name === stop.name));
-  for (const stop of shownProposed) {
-    const id = "preview-proposed-" + stop.name;
+  preview?.stops.forEach((stop, position) => {
+    if (stop.lat == null || stop.lon == null) return;
+    const id = `proposal-${dates.indexOf(day) + 1}-${stop.id ?? position}`;
     previewIds.push(id);
-    visible.push({ id, day, position: 0, start_time: stop.start ? stop.start + ":00" : null, duration_minutes: 60, locked: false, notes: "",
-      place: { name: stop.name, category: "Sightseeing", latitude: stop.latitude, longitude: stop.longitude, source: "sample",
+    visible.push({ id, day, position, start_time: stop.start, duration_minutes: stop.minutes ?? 0, locked: false, notes: "",
+      place: { name: stop.name, category: stop.category ?? "Other", latitude: stop.lat, longitude: stop.lon, source: "sample",
         hours_status: "unknown", recorded_at: null } as Activity["place"] });
-  }
+  });
   const pinnedPlace = selected?.startsWith("preview-") ? extra.find(place => "preview-" + place.id === selected) : undefined;
   const searchCategory = searchable[filter];
   const info = filter === "Reservations" ? commitments.filter(item => item.kind === "reservation") : [];
@@ -184,15 +186,30 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
       {filter !== "All stops" && !visible.length && <p className="studio-map-message" role="status">No {markerLabel} {overview ? "in this trip" : "on this day"}.</p>}
     </div>
     <CoordinateMap key={overview ? "overview" : day} activities={visible} previewIds={previewIds} dayColors={dayColors}
-      referenceIds={extra.filter(place => place.article_id).map(place => "preview-" + place.id)} selected={selected}
-      onSelect={onSelect} routes={routes} routeCaption={routeCaption}
-      routedLegs={!overview && legs.length > 0 && legs.every(leg => leg.routed)} />
+      referenceIds={extra.filter(place => place.article_id).map(place => "preview-" + place.id)} selected={preview ? pin : selected}
+      onSelect={preview ? setPin : onSelect} routes={routes} routeCaption={routeCaption}
+      routedLegs={!!preview || !overview && legs.length > 0 && legs.every(leg => leg.routed)} />
     <div className="tp-map-dock">
-    {(shownProposed.length > 0 || proposedRoute.length > 0) && <p className="studio-map-message tp-map-proposed" role="status">
-      <MapPin size={14} aria-hidden="true" />
-      {shownProposed.length > 0 && <>{shownProposed.length === 1 ? "1 proposed stop" : `${shownProposed.length} proposed stops`} shown as pins.</>}
-      {proposedRoute.length > 0 && " The dashed line shows the proposed order."} Not on your itinerary until you apply the change.</p>}
-    {readyForRoute && !proposedRoute.length && <div className="map-route-label" role="status">
+    {comparison && <section className="tp-comparison" aria-label="Compare itinerary">
+      <div className="tp-compare-buttons">
+        <button type="button" aria-pressed={!preview} onClick={() => setCurrent(comparison.id)}>Current</button>
+        <button type="button" aria-pressed={!!preview} onClick={() => setCurrent("")}>Proposed</button>
+        <button type="button" onClick={onReview}>Return to review</button>
+      </div>
+      {preview && <>
+        <p className="tp-map-proposed" role="status">{visible.length} proposed {visible.length === 1 ? "stop" : "stops"} shown as pins.
+          {proposedRoute.length > 0 && " The dashed line shows the proposed order."}</p>
+        <details><summary>Day {dates.indexOf(day) + 1} · {preview.stops.length} visits · {preview.removed.length} removed</summary>
+          <ol>{preview.stops.map((stop, i) => {
+            const point = visible.find(item => item.position === i);
+            return <li key={stop.id ?? i}>{point ? <button className="tp-link-button" type="button" aria-pressed={pin === point.id}
+              onClick={() => setPin(point.id)}>{stop.name}</button> : stop.name + " · No pin"} {stop.start}</li>;
+          })}</ol>
+          {preview.removed.length > 0 && <p>Removed: {preview.removed.join(", ")}</p>}
+        </details>
+      </>}
+    </section>}
+    {readyForRoute && !preview && <div className="map-route-label" role="status">
       {activeRoute ? <>
         <strong title="Follows streets for this stop order"><Footprints size={15} aria-hidden="true" /> Walking · {durationLabel(Math.ceil(activeRoute.duration_seconds / 60))} · {(activeRoute.distance_meters / 1000).toFixed(1)} km</strong>
         <button className="tp-link-button" type="button" onClick={() => setWalks(current => ({ ...current, [day]: { ...current[day], key: routeKey, hidden: true } }))}>Hide route</button>
@@ -215,7 +232,7 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
           target="_blank" rel="noreferrer">Fix the map · {route.dayLabel}</a>] : [];
       })}
     </p>}
-    {!overview && legs.length > 0 && <details className="studio-map-legs">
+    {!preview && !overview && legs.length > 0 && <details className="studio-map-legs">
       <summary>Travel between stops ({legs.some(leg => leg.routed) ? `${legs.filter(leg => leg.routed).length} live times` : `${legs.filter(leg => leg.estimate?.status === "estimated").length} current estimates`})</summary>
       <ol>{legs.map(leg => <li key={leg.to.id}>
         <button type="button" className="button quiet" onClick={() => onSelect(leg.to.id)}>
@@ -224,7 +241,7 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
         <small>{leg.routed ? `${durationLabel(leg.routed.minutes)} ${modeWords[leg.routed.mode]} · ${distanceLabel(leg.routed.meters)}${leg.routed.lines.length ? " · " + leg.routed.lines.join(", ") : ""} · Google Maps` : leg.estimate ? `${leg.estimate.minutes} min · ${leg.estimate.status === "stale" ? "Stale estimate" : "Estimated"} · ${leg.estimate.source}` : "Travel time unknown"}</small>
       </li>)}</ol>
     </details>}
-    {active && !pinnedPlace && <div className="map-stop-card" role="region" aria-label={`Selected stop: ${active.place.name}`}>
+    {!preview && active && !pinnedPlace && <div className="map-stop-card" role="region" aria-label={`Selected stop: ${active.place.name}`}>
       <StopPhoto activity={active} icon={<MapPin size={20} aria-hidden="true" />} />
       <div><strong>{active.place.name}</strong>
         <PlaceArea activity={active} />
@@ -239,7 +256,7 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
         <button className="button quiet" type="button" onClick={() => onSelect(null)}>Close</button>
       </div>
     </div>}
-    {pinnedPlace && <div className="map-idea-card">
+    {!preview && pinnedPlace && <div className="map-idea-card">
       <MapPin size={20} aria-hidden="true" /><div><strong>{pinnedPlace.name}</strong>
         <small>{pinnedPlace.category} · {pinnedPlace.duration_minutes} min suggested</small>
         {pinnedPlace.article_id && <a href={`https://en.wikipedia.org/?curid=${pinnedPlace.article_id}`} target="_blank" rel="noreferrer">Wikipedia reference</a>}

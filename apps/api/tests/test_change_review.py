@@ -49,3 +49,18 @@ def test_each_changed_day_carries_its_proposed_order():
              "a": before["a"] | {"position": 2, "start": "15:00"}}
     day = change_review.review(before, after, DATES)["days"][0]
     assert [(item["name"], item["start"]) for item in day["proposed"]] == [("Park", "09:00"), ("Garden", "12:00"), ("Castle", "15:00")]
+
+
+def test_reorder_distinguishes_insertions_and_tracks_both_sides_of_a_move():
+    first = stop("Cafe", start=None) | {"position": 0}
+    second = stop("Cafe", start=None) | {"position": 1}
+    original = {"one": first, "two": second}
+    swapped = change_review.review(original, {"one": second, "two": first}, DATES)
+    assert {item["id"] for item in swapped["days"][0]["edited"]} == {"one", "two"}
+    assert [item["id"] for item in swapped["days"][0]["proposed"]] == ["two", "one"]
+    inserted = change_review.review(original, {"new": first, "one": second, "two": second | {"position": 2}}, DATES)
+    assert not inserted["days"][0]["edited"]
+    moved = change_review.review(original, {"one": first | {"day": DATES[1].isoformat()}, "two": second}, DATES)
+    source, target = moved["days"]
+    assert source["departed"] == target["moved"] and len(target["moved"]) == 1
+    assert not source["moved"] and not target["departed"]

@@ -13,7 +13,10 @@ export function TripPlanning({ trip, onTrip, view }: {
   trip: Trip; onTrip: (value: Trip) => void; view: "planning" | "conflicts";
 }) {
   const dates = tripDays(trip);
-  const [day, setDay] = useState(dates[0]);
+  const [day, setDay] = useState(() => {
+    const date = typeof window === "undefined" ? null : new URL(location.href).searchParams.get("day");
+    return date && dates.includes(date) ? date : dates[0];
+  });
   const [preview, setPreview] = useState<ScheduleProposal>();
   const [result, setResult] = useState<Feasibility>();
   const [proposal, setProposal] = useState<ScheduleProposal>();

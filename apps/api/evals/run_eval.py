@@ -58,6 +58,7 @@ def main() -> int:
     import plan_eval
     import prompt_eval
     import quality_eval
+    import travel_outcomes
     from tripweave import assistant, place_search, prompt_model
     from tripweave.database import make_engine
 
@@ -85,12 +86,13 @@ def main() -> int:
                 cases = plan_eval.scripted_cases()
                 rows = plan_eval.run(client, engine, cases, plan_eval.ScriptedModel, lambda case: plan_eval.FakePlaces(case.far))
                 prompts = prompt_eval.score(prompt_eval.local)
+            outcomes = travel_outcomes.run(client, engine, prompt_eval.local) if not args.real else None
             quality_result = quality_eval.run()
             held_out = prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT)
             held_out_2 = prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT2)
 
     mode = "real" if args.real else "free"
-    result = {"mode": mode, "ran_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    result = {"travel_outcomes": outcomes, "mode": mode, "ran_at": datetime.now(UTC).isoformat(timespec="seconds"),
               "prompts": prompts, "prompts_held_out": held_out, "prompts_held_out_2": held_out_2, "quality": quality_result, "plans": {"summary": plan_eval.summary(rows, meals=args.real), "rows": rows}}
     out = HERE / "results" / f"{mode}.json"
     out.parent.mkdir(exist_ok=True)

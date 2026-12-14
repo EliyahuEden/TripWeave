@@ -25,7 +25,7 @@ import { ApiError, dateLabel, dateRange, request, tripDays, type Commitment, typ
 const sections = {
   overview: ["Trip overview", "See what’s planned and pick up where you left off."],
   stages: ["Route & stages", "Set which destination each date belongs to and mark travel or rest days."],
-  planning: ["AI planning workspace", "Review itinerary suggestions, evidence and the planning trace."],
+  planning: ["Schedule review", "Review itinerary suggestions, evidence and the planning trace."],
   alternatives: ["Trip alternatives", "Compare the visits and tradeoffs in each available plan."],
   conflicts: ["Schedule check", "Find timing conflicts and review possible fixes."],
   commitments: ["Commitments", "Keep track of the transfers and reservations you’ve already arranged."],
@@ -72,7 +72,8 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
       <header className={"atlas-trip-header" + (city ? " with-photo" : "") + (view === "overview" ? "" : " tool-header")}>
         {city && <Image src={city === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg"} alt="" fill sizes="(max-width: 780px) 100vw, 1000px" />}
         <div>
-          <h1>{view === "overview" ? trip.name : title}</h1>
+          <h1 className={view === "overview" && trip.name.length > 42 ? "long-trip-name" : undefined}>{view === "overview" ? trip.name : title}</h1>
+          {view === "overview" && trip.name.length > 42 && <details className="trip-full-name"><summary>Full trip name</summary>{trip.name}</details>}
           <p>{view === "overview" ? intro : trip.name}</p>
           <ul className="atlas-trip-meta">
             <li><CalendarDays size={16} aria-hidden="true" />{dateRange(trip)}</li>

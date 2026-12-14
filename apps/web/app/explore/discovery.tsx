@@ -44,7 +44,9 @@ export function Discovery({ initialPlace }: { initialPlace?: string }) {
     request<SamplePlace[]>("/sample/places").then(value => {
       if (live) setCatalog(value);
     }, () => { if (live) setError("Could not load sample places. Try again."); });
-    request<string[]>("/catalog/saved").then(async ids => {
+    request<{ signed_in: boolean }>("/auth/session").then(async session => {
+      if (!live || !session.signed_in) return;
+      const ids = await request<string[]>("/catalog/saved");
       if (!live) return;
       setSignedIn(true);
       setSaved(ids);

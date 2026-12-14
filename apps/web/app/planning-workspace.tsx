@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { ArrowUpRight, Check, History, ListChecks, MessageSquare, NotebookPen } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { dayLong, ScheduleProposalDetails, ScheduleResult } from "./planning-review";
@@ -39,7 +40,8 @@ function active(run: PlanningRun) {
 export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onApply, onInspect }: Props) {
   const path = "/trips/" + trip.id + "/planning-runs";
   const [runs, setRuns] = useState<PlanningRun[] | null>(null);
-  const [selectedId, setSelectedId] = useState("");
+  const [selectedId, setSelectedId] = useState(() =>
+    typeof window === "undefined" ? "" : new URL(location.href).searchParams.get("run") ?? "");
   const [prompt, setPrompt] = useState("");
   const [continuation, setContinuation] = useState<PlanningRun>();
   const [research, setResearch] = useState(false);
@@ -145,7 +147,9 @@ export function PlanningWorkspace({ trip, day, editable, busy, onPreview, onAppl
     data-has-run={Boolean(selected) || undefined}>
     <div className="panel-heading">
       <div><h2 id="planner-title">Planning assistant</h2>
-        <p>Schedule visits, fix overlaps, or compare a route using the trip’s evidence.</p></div>
+        <p>Schedule review · Preview timing changes before you approve them.</p>
+        {onInspect && <Link className="tp-link-button" href={`/trips/${trip.id}/planning?day=${selected?.day ?? day}${selected ? "&run=" + selected.id : ""}`}>
+          Open schedule review</Link>}</div>
       <ListChecks size={19} aria-hidden="true" />
     </div>
     <div className="planning-layout">

@@ -28,16 +28,16 @@ Travelers plan at home on a laptop, often weeks ahead and together with travel c
 
 ## Capabilities and Constraints
 
-The first studio stores private trips, destinations, dates and ordered activities. It displays fixture or manually entered coordinates. Live hours and routing remain unknown until a provider is approved. Future AI changes require deterministic validation and human approval. Purchases and booking changes require separate explicit authorization.
+TripWeave stores private trips, destinations, dates and ordered activities. Live place search and travel times depend on configured providers and spending limits. Show unknown times when evidence is missing. Keep Google travel estimates in credited text and use independent geometry on the map. Purchases and booking changes require separate explicit authorization.
 
 ## Evidence on Hand
 
-Only sample content exists today: the Lisbon and Chengdu sample trips, the local sample place catalog, and destination photos with recorded credits (`apps/web/app/place-photography.ts`). Hours, routes and timings in the samples are illustrative. There are no real users, testimonials, usage figures or pilot results to cite; do not invent them.
+Samples, local guides, credited destination photographs and local test fixtures demonstrate the flows. Treat scripted evaluations and dated live-provider results as separate evidence. Neither establishes adoption, customer satisfaction or real-world travel quality. See [evaluation](docs/evaluation.md).
 
 ## Product Principles
 
 - Plan on the map: places, days and the assistant stay in view together, and a selection in one shows up in the others.
-- The assistant proposes, the traveler decides: AI changes are previewed against the saved plan and saved only after approval.
+- Initial AI plans and small edits can save immediately. Show the result and offer undo when available. Major edits to an existing plan wait for review. Schedule review and route optimization require an explicit apply step.
 - Say what is unknown: hours, routes and travel times are labelled unknown, estimated or verified, and nothing is shown as fact without evidence.
 - Plan together, travel on a phone: shared planning on a laptop must carry over to a phone and offline use on the trip.
 

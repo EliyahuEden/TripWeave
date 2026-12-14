@@ -371,7 +371,7 @@ def _card(place: place_search.PlaceCandidate, source: str) -> dict:
 def run(engine: Engine, trip_id: str, actor_id: str, model: "assistant.ChatModel",
         places: place_search.PlacesProvider, *, charge: Callable[[], None] | None = None) -> Iterator[dict]:
     """Stream the outline: progress steps, the candidate places as soon as they are found, then the saved message."""
-    if trip_id in assistant._active_trips:
+    if trip_id in assistant._active_trips or not (owner := assistant.assistant_job.acquire(engine, trip_id)):
         yield {"type": "error", "message": "The assistant is still working on this trip. Wait for it to finish, then ask again."}
         return
     assistant._active_trips.add(trip_id)
@@ -379,6 +379,7 @@ def run(engine: Engine, trip_id: str, actor_id: str, model: "assistant.ChatModel
         yield from _run(engine, trip_id, actor_id, model, places, charge or (lambda: provider_budget.reserve(engine, assistant.CALL_COST)))
     finally:
         assistant._active_trips.discard(trip_id)
+        assistant.assistant_job.release(engine, trip_id, owner)
 
 
 def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:

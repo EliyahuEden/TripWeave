@@ -1,9 +1,7 @@
 # TripWeave
 
 [![Tests](https://github.com/EliyahuEden/TripWeave/actions/workflows/tests.yml/badge.svg)](https://github.com/EliyahuEden/TripWeave/actions/workflows/tests.yml)
-![API tests](https://img.shields.io/badge/API%20tests-492%20passing-2f7de1)
-![Browser tests](https://img.shields.io/badge/browser%20tests-208%20passing-2f7de1)
-[![AI eval](https://img.shields.io/badge/AI%20eval-18%2F18%20mistakes%20caught-1fb5a8)](docs/evaluation.md)
+[Local test results and evaluation limits](docs/evaluation.md#test-suites)
 
 TripWeave is a trip planner with an AI assistant that builds and edits real itineraries. You describe a trip in plain
 words, such as "4 days in Lisbon in May, food and viewpoints, relaxed". The assistant searches Google Places for real
@@ -129,13 +127,13 @@ it. Keep the spending cap (`TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS`) low.
 
 ```sh
 # from apps/api
-PYTHONIOENCODING=utf-8 ../../.venv/Scripts/python -m pytest -q        # 492 API tests
+PYTHONIOENCODING=utf-8 ../../.venv/Scripts/python -m pytest -q
 PYTHONPATH=. ../../.venv/Scripts/python evals/run_eval.py               # AI evaluation (free, no network)
 # from apps/web
 npx tsc --noEmit -p .
 npm run build
-npx playwright test          # 172 browser tests, no AI or Google
-npm run test:e2e:ai          # 36 AI and Google flows against local fakes
+npx playwright test          # no AI or Google
+npm run test:e2e:ai          # AI and Google flows against local fakes
 ```
 
 CI runs all of these on every push.

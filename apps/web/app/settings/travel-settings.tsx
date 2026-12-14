@@ -1,5 +1,7 @@
 "use client";
 
+import { endSession } from "../private-session";
+
 import { AtlasLoading } from "../atlas-feedback";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -73,7 +75,7 @@ export function TravelSettings() {
     setBusy(true);
     setFailure("");
     try {
-      await request<void>("/auth/logout", "POST");
+      await endSession();
       router.replace("/sign-in");
     } catch (cause) {
       setFailure(cause instanceof Error ? cause.message : "Could not sign out.");

@@ -17,6 +17,7 @@ type TimeBlock = { period: "morning" | "afternoon" | "evening"; body: string; pl
 type Section = { title: string; body: string; place_refs: string[]; day?: number | null; time_blocks?: TimeBlock[] };
 export type StopContext = { activity_id: string; intent: "nearby_food" | "alternatives" };
 type Content = {
+  replaces?: string;
   outline?: { days: OutlineDay[] };
   text: string; sections?: Section[]; suggestions?: string[]; places?: Record<string, PlaceCard>;
   changes?: string[]; warnings?: string[]; visit_checks?: string[]; step_free_check?: boolean;
@@ -29,21 +30,20 @@ type Content = {
   /** A major change held on a private copy: the trip itself is unchanged until it is applied. */
   preview?: { status: "waiting" | "refined" | "dropped" | "applied"; base_revision: number };
 };
-type ReviewStop = { name: string; start: string | null; lat?: number | null; lon?: number | null };
+type ReviewStop = { id?: string; category?: Category; minutes?: number; name: string; start: string | null; lat?: number | null; lon?: number | null };
 type ChangeReview = { size: "small" | "major"; reasons: string[]; days: {
   day: number | null; date: string; added: ReviewStop[]; removed: ReviewStop[]; kept_locked: string[]; proposed?: ReviewStop[];
+  edited?: { id: string; name: string; details: string[] }[];
+  departed?: { name: string; to_day: number }[];
   moved: { name: string; from_day: number | null; from: string | null; to_day: number | null; to: string | null }[] }[] };
-/** A stop a held change would add, with where it is: the studio map shows these before the change is applied. */
-export type ProposedStop = { name: string; date: string; start: string | null; latitude: number; longitude: number;
-  /** New with this change; the others are stops the day keeps, listed so the proposed order can be drawn. */
-  added: boolean };
+export type ProposedDay = { id: string; date: string; stops: ReviewStop[]; removed: string[] };
 
-function proposedStops(messages: AssistantMessage[]): ProposedStop[] {
-  const last = [...messages].reverse().find(item => item.role === "assistant");
-  if (last?.content.preview?.status !== "waiting" || !last.content.review) return [];
-  return last.content.review.days.flatMap(day => (day.proposed ?? day.added).flatMap(stop => stop.lat == null || stop.lon == null ? [] :
-    [{ name: stop.name, date: day.date, start: stop.start, latitude: stop.lat, longitude: stop.lon,
-      added: day.added.some(item => item.name === stop.name) }]));
+function proposedStops(messages: AssistantMessage[]): ProposedDay[] {
+  const held = [...messages].reverse().find(item => item.content.preview?.status === "waiting");
+  return held?.content.review?.days.map(day => ({
+    id: held.id, date: day.date, stops: day.proposed ?? day.added,
+    removed: [...day.removed, ...(day.departed ?? [])].map(stop => stop.name),
+  })) ?? [];
 }
 
 export type AssistantMessage = {
@@ -98,7 +98,10 @@ async function* readEvents(response: Response): AsyncGenerator<StreamEvent> {
       buffer = buffer.slice(newline + 1);
       if (line) yield JSON.parse(line) as StreamEvent;
     }
-    if (done) return;
+    if (done) {
+      if (buffer.trim()) yield JSON.parse(buffer) as StreamEvent;
+      return;
+    }
   }
 }
 
@@ -182,7 +185,9 @@ function ChangeReviewList({ review, visits, onMap }: { review: ChangeReview; vis
     {review.days.map(day => <section key={day.date} aria-label={`Changes on day ${day.day ?? day.date}`}>
       <h4>Day {day.day ?? day.date}</h4>
       <ul>
-        {day.added.map(item => <li key={"a" + item.name} data-kind="added"><span>Added</span> {item.name}{at(item.start)}{mapButton(item.name, day.date, item)}</li>)}
+        {day.edited?.map(item => <li key={item.id}>{item.name} · {item.details.join(", ")}</li>)}
+        {day.departed?.map((item, i) => <li key={"out" + i}>{item.name} moved to day {item.to_day}</li>)}
+        {day.added.map(item => <li key={"a" + (item.id ?? item.name)} data-kind="added"><span>Added</span> {item.name}{at(item.start)}{mapButton(item.name, day.date, item)}</li>)}
         {day.moved.map(item => <li key={"m" + item.name} data-kind="moved"><span>Moved</span> {item.name}:
           {item.from_day !== item.to_day ? ` day ${item.from_day}${at(item.from)} → day ${item.to_day}${at(item.to)}` : `${at(item.from)} →${at(item.to)}`}
           {mapButton(item.name, day.date)}</li>)}
@@ -301,7 +306,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
   onAvailability?: (available: boolean) => void;
   onShowPlace: (card: PlaceCard, day: string) => void;
   /** Called with the stops a change waiting for review would add (empty when nothing waits). */
-  onProposal?: (stops: ProposedStop[]) => void;
+  onProposal?: (stops: ProposedDay[]) => void;
   /** Opened from "Plan with AI": ask for a full plan built from the trip's preferences, once. */
   autoPlan?: boolean;
   onAutoPlanned?: () => void;
@@ -314,6 +319,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
   const [steps, setSteps] = useState<string[]>([]);
   const [working, setWorking] = useState(false);
   const [prompt, setPrompt] = useState("");
+  const [unfinished, setUnfinished] = useState<number[]>([]);
   const [problem, setProblem] = useState("");
   const [saving, setSaving] = useState(false);
   const [pool, setPool] = useState<Pool | null>(null);
@@ -364,8 +370,25 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     return () => window.removeEventListener("tripweave:ask", listener);
   }, []);
 
-  const refresh = useCallback(async () => onTrip(await request<Trip>(`/trips/${tripId}`), "Itinerary updated by AI"), [onTrip, tripId]);
+  const refreshQueue = useRef<{ active?: Promise<void>; again: boolean }>({ again: false });
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
+  function refresh() {
+    const queue = refreshQueue.current;
+    queue.again = true;
+    if (!queue.active) queue.active = (async () => {
+      while (queue.again && mounted.current) {
+        queue.again = false;
+        const saved = await request<Trip>(`/trips/${tripId}`);
+        if (mounted.current && saved.id === tripId) onTrip(saved, "Itinerary updated by AI");
+      }
+    })().finally(() => { queue.active = undefined; });
+    return queue.active;
+  }
   const busyRef = useRef(false);
 
   /** Sends one request and resolves true when the assistant answered without an error. */
@@ -378,7 +401,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
   /** Runs one assistant stream (a chat request or the trip outline) and shows its progress. */
   async function stream(path: string, body: object | null, stopContext?: StopContext, onAnswer?: (message: AssistantMessage) => void,
     onEvent?: (event: StreamEvent) => void): Promise<boolean> {
-    if (!editable || !available) return false;
+    if (!mounted.current || !editable || !available) return false;
     if (busyRef.current || saving || busy) {
       if (stopContext) setProblem("Wait for the current change to finish, then try again.");
       return false;
@@ -391,9 +414,12 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     setSteps([]);
     setPool(null);
     let changed = false;
+    let terminal = false;
+    const batch = path.endsWith("/plan-days");
+    const original = body && "text" in body && typeof body.text === "string" ? body.text : "";
     try {
       const response = await fetch(path, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
+        method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify({ ...body, request_key: crypto.randomUUID() }) : undefined,
       });
       if (!response.ok || !response.body) {
         const body = await response.json().catch(() => ({}));
@@ -401,6 +427,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       }
       for await (const event of readEvents(response)) {
         onEvent?.(event);
+        if (batch ? event.type === "done" : event.type === "message" || event.type === "error") terminal = true;
         if (event.type === "user") setMessages(current => [...current, event.message]);
         else if (event.type === "step") setSteps(current => [...current, event.day ? `Day ${event.day}: ${event.label}` : event.label]);
         else if (event.type === "itinerary") {
@@ -409,18 +436,33 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
           setSteps(current => [...current, readyLabel(event.changes ?? [])]);
         }
         else if (event.type === "pool") setPool({ places: event.places, count: event.count, areas: event.areas });
-        else if (event.type === "message") { setMessages(current => [...current, event.message]); onAnswer?.(event.message); }
+        else if (event.type === "message") {
+          const replacement = event.message.content.replaces;
+          setMessages(current => [...current.map(item => item.id === replacement && item.content.preview ?
+            { ...item, content: { ...item.content, preview: { ...item.content.preview, status: "refined" as const } } } : item), event.message]);
+          onAnswer?.(event.message);
+        }
         else if (event.type === "error") { failed = true; setProblem(event.message); }
       }
+      if (!terminal && !failed) throw new Error("Incomplete response");
     } catch (cause) {
       failed = true;
-      setProblem(cause instanceof ApiError ? cause.message : "The connection to the assistant was lost. Your itinerary is saved; check it before trying again.");
+      const [history, saved] = await Promise.allSettled([request<Status>(`/trips/${tripId}/assistant`), refresh()]);
+      if (history.status === "fulfilled") setMessages(history.value.messages);
+      setProblem(cause instanceof ApiError ? cause.message : saved.status === "fulfilled" && history.status === "fulfilled"
+        ? "The response was interrupted. Check the refreshed trip before sending again."
+        : "The response was interrupted. Reload to check what was saved before trying again.");
     } finally {
+      if (changed) await refresh().catch(() => {
+        failed = true;
+        setProblem("Could not refresh your trip. Reload before making another change.");
+      });
+      if (failed && original) setPrompt(current => current || original);
       busyRef.current = false;
       setWorking(false);
       setSteps([]);
       setPool(null);
-      if (changed) void refresh().catch(() => {});
+
     }
     return !failed;
   }
@@ -437,7 +479,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       // A trip of several days is laid out first, one area per day, from the city's most popular places, so the days
       // don't zigzag across the city. If that fails, the days are still planned, each on its own.
       let outline: OutlineDay[] = [];
-      if (days.length > 1 && status?.live_places) {
+      if (!trip.activities.length && days.length > 1 && status?.live_places) {
         setProgress({ day: 0, total: days.length });
         await stream(`/api/v1/trips/${tripId}/assistant/outline`, null, undefined, message => { outline = message.content.outline?.days ?? []; });
       }
@@ -445,7 +487,13 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       // The model can run out of rounds before a day is full; ask once more for each day still empty.
       const fillEmpty = async (numbers: number[]) => {
         const saved = await request<Trip>(`/trips/${tripId}`).catch(() => null);
-        const filled = new Set(saved?.activities.map(item => item.day) ?? []);
+        if (!saved) { setProblem("Could not check the saved days. Reload your trip."); return false; }
+        const filled = new Set(saved.activities.filter(item => item.place.category !== "Stay").map(item => item.day));
+        for (const stage of saved.stages) {
+          if (stage.kind !== "stay") for (const date of days) {
+            if (date >= stage.start_date && date <= stage.end_date) filled.add(date);
+          }
+        }
         for (const number of numbers.filter(number => saved && !filled.has(days[number - 1]))) {
           setProgress({ day: number, total: days.length, title: outline.find(day => day.day === number)?.title });
           if (!await send(emptyDayRequest(trip, number, days.length))) return false;
@@ -454,17 +502,33 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       };
       if (outline.length && requests.length > 1) {
         // With an outline every day already has its area and places, so the days are planned side by side.
-        let ready = 0;
+        const ready = new Set<number>();
         setProgress({ day: 0, total: days.length, ready: true });
-        await stream(`/api/v1/trips/${tripId}/assistant/plan-days`, { days: requests.map(item => ({ day: item.numbers[0], text: item.text })) },
-          undefined, undefined, event => { if (event.type === "day_done") setProgress({ day: ++ready, total: days.length, ready: true }); });
-        await fillEmpty(requests.map(item => item.numbers[0]));
+        const complete = await stream(`/api/v1/trips/${tripId}/assistant/plan-days`, { days: requests.map(item => ({ day: item.numbers[0], text: item.text })) },
+          undefined, undefined, event => {
+            if (event.type === "day_done" && event.day && event.ok) ready.add(event.day);
+            else if (event.type === "done") {
+              ready.clear();
+              for (const [day, ok] of Object.entries(event.days)) if (ok) ready.add(Number(day));
+            } else return;
+            setProgress({ day: ready.size, total: days.length, ready: true });
+          });
+        const missing = requests.map(item => item.numbers[0]).filter(n => !ready.has(n));
+        if (complete && !missing.length) await fillEmpty(requests.map(item => item.numbers[0]));
+        else if (missing.length) setProblem(current => current + " Check unfinished days: " + missing.join(", ") + ".");
       } else {
         for (const { text, numbers } of requests) {
           setProgress({ day: numbers[0], total: days.length, title: outline.find(day => day.day === numbers[0])?.title });
           if (!await send(text) || !await fillEmpty(numbers)) break;
         }
       }
+      const latest = await request<Trip>(`/trips/${tripId}`).catch(() => null);
+      if (latest) setUnfinished(days.flatMap((day, index) => {
+        if (latest.stages.some(stage => stage.kind !== "stay" && day >= stage.start_date && day <= stage.end_date)) return [];
+        const visits = latest.activities.filter(item => item.day === day && item.place.category !== "Stay");
+        return visits.some(item => item.place.category !== "Food") ? [] : [index + 1];
+      }));
+      else setProblem("Reload your trip to check which days were saved.");
       setProgress(null);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -548,7 +612,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
 
   const recent = [...messages].reverse();
   const last = recent.find(item => item.role === "assistant");
-  const held = recent.find(item => item.role === "assistant")?.content.preview?.status === "waiting" ? recent.find(item => item.role === "assistant") : undefined;
+  const held = recent.find(item => item.content.preview?.status === "waiting");
   const pending = held ?? recent.find(item => item.state === "applied" && item.applied_revision === trip.revision);
   const starters = [
     `Plan every day of my trip with plenty to do`,
@@ -585,6 +649,22 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
           </ol>
           {pool ? <PoolPreview pool={pool} /> : <div className="ta-skeleton" aria-hidden="true"><span /><span /><span /></div>}
         </div>}
+      {!progress && unfinished.length > 0 && <div className="ta-problem">
+        <p>These days have no visits beyond meals or lodging.</p>
+        {unfinished.map(number => <button key={number} type="button" className="button secondary"
+          disabled={working || busy || saving || !editable} onClick={async () => {
+            const saved = await request<Trip>(`/trips/${tripId}`).catch(() => null);
+            if (!saved) { setProblem("Reload to check this day before trying again."); return; }
+            const hasVisits = (value: Trip) => value.activities.some(item => item.day === days[number - 1] &&
+              !["Food", "Stay"].includes(item.place.category));
+            if (!hasVisits(saved)) {
+              if (!await send(`Complete day ${number} only. Keep existing stops and leave all other days alone.`)) return;
+              const updated = await request<Trip>(`/trips/${tripId}`).catch(() => null);
+              if (!updated || !hasVisits(updated)) { setProblem("Check this day and any waiting proposal."); return; }
+            }
+            setUnfinished(current => current.filter(day => day !== number));
+          }}>Retry day {number}</button>)}
+      </div>}
       {problem && <p role="alert" className="ta-problem"><CircleAlert size={15} aria-hidden="true" /> {problem}</p>}
       {suggestions.length > 0 && <ul className="tp-chat-suggestions ta-suggestions" aria-label="Suggested requests">
         {suggestions.map(text => <li key={text}><button type="button" disabled={locked || !editable} onClick={() => void send(text)}>
@@ -592,7 +672,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       </ul>}
       {children}
     </div>
-    {pending && pending.content.review?.size === "major" && (held || !pending.content.preview) ? <div className="ta-decision" data-major="" role="region" aria-label="Review the AI's changes">
+    {pending && pending.content.review?.size === "major" && (held || !pending.content.preview) ? <div className="ta-decision" id="pending-review" tabIndex={-1} data-major="" role="region" aria-label="Review the AI's changes">
       <p><strong>Review these changes</strong> {pending.content.review.reasons.join(", ")}. {held
         ? "Your itinerary stays as it is until you apply them."
         : "Your itinerary shows them now."}</p>

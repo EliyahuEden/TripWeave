@@ -61,6 +61,7 @@ class Case:
     expect: str | tuple[str, ...] | Callable[[dict], bool] | None = None
     far: bool = False  # the places provider answers with a place in Kyoto
     locked_lunch: bool = False  # the trip starts with a locked lunch stop
+    outcome: Callable[[list], dict] | None = None
     loops: bool = False  # the model never replies
 
 
@@ -275,6 +276,8 @@ def run_case(client: TestClient, engine, case: Case, model, places) -> dict:
     lunch, dinner = _meals(final["activities"], planned)
     return {
         "id": case.id,
+        "request": case.request,
+        **({"outcome": case.outcome(final["activities"])} if case.outcome else {}),
         "caught": _caught(case, text, final),
         "stops": len(final["activities"]),
         "grounded": all(stop["place"]["provider_place_id"] in places.ids for stop in found),

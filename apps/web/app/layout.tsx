@@ -1,3 +1,4 @@
+import { SessionBoundary } from "./private-session";
 import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/newsreader";
@@ -19,5 +20,5 @@ export const viewport: Viewport = { themeColor: "#245fd8" };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   // suppressHydrationWarning: the home page marks <html> with a class before paint (see page.tsx).
-  return <html lang="en" suppressHydrationWarning><body>{children}</body></html>;
+  return <html lang="en" suppressHydrationWarning><body><SessionBoundary />{children}</body></html>;
 }

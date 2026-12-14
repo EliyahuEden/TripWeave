@@ -256,16 +256,20 @@ TRIPWEAVE_ENV_FILE=.env.local TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS=5000000 PYTHON
   ../../.venv/Scripts/python evals/run_eval.py --real --yes-spend
 ```
 
+## Independent travel checks
+
+The free run now includes three frozen request paraphrases and one scripted Lisbon trip. The new scorer reads persisted visits on Monday and Tuesday, checks for distinct places, a morning visit and lunch each day, and checks that Wednesday stayed open. Only the listed request fields are scored. The script supplies the candidate stops. These cases become regression fixtures once seen.
+
+To compare two reports from this version with matching cases, run these commands from `apps/api` in separate steps.
+
+```sh
+python evals/travel_outcomes.py compare first.json second.json review
+# After a reviewer has filled in review/ballot.json
+python evals/travel_outcomes.py score first.json second.json review
+```
+
+Give the reviewer only `ballot.json`. Keep `key.json` private. For each side, list the unique YYYY-MM-DD dates in `accepted_dates` that the reviewer would use without edits. Consider the request, suitable visits, pacing, meals, repetition and travel feasibility. Leave uncertain dates out. Use the original reports in the same order for scoring. The result includes median and p95 case times and total reserved micros divided by accepted days, including the cost of failures. Zero accepted days yields null. Reservations may differ from invoiced cost. The ballot contains the saved stop summaries and prompt only. Verify hours and transit separately before accepting a plan for travel.
+
 ## Test suites
 
-These counts are from the same day:
-
-| Suite | Result |
-|---|---:|
-| API tests (pytest, SQLite) | 492 passed |
-| Browser tests without AI or Google (Playwright, Chrome) | 172 passed, 4 skipped |
-| AI and Google browser flows against local fakes | 36 passed |
-
-The 4 skipped browser tests depend on the time of day in Lisbon and skip themselves late in the evening. The TypeScript
-check and the production build also pass. CI runs all of these on every push
-(`.github/workflows/tests.yml`).
+The preceding results describe historical runs. The [implementation record](product-audit/IMPLEMENTATION.md) tracks the local audit fixes against baseline `7883412` on December 14, 2026. CI status is linked in the README. Browser skips depend on the project, local clock and access to map tiles.

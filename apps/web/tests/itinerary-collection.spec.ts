@@ -64,7 +64,7 @@ test("opens a complete Explore itinerary and copies it into Planner", async ({ p
   await expect(page.getByRole("link", { name: /Rome.*3 days/i })).toBeVisible();
   await page.getByRole("link", { name: /Rome.*3 days/i }).click();
   await expect(page.getByRole("heading", { name: /Day 3/ })).toBeVisible();
-  await page.getByRole("button", { name: "Copy to My Trips" }).click();
+  await page.getByRole("button", { name: "Save guide as draft" }).click();
   await expect(page.getByRole("navigation", { name: "Trip days" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Colosseum/ }).first()).toBeVisible();
   await page.goto("/trips");

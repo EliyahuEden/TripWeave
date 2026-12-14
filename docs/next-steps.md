@@ -1,5 +1,9 @@
 # Next steps for TripWeave
 
+## December 14, 2026
+
+See the [audit implementation and verification record](product-audit/IMPLEMENTATION.md) for TW01–TW23. Upgrade the database through Alembic revision 0027 before running this version against an existing database. Rehearse worker takeover with the deployment database and run a human review of matched itinerary reports before making quality claims. The earlier snapshots below predate this work.
+
 Read [AGENTS.md](../AGENTS.md) first for the layout, commands and rules. Updated December 10, 2026, before moving to a
 new computer, and again December 11 (the UI review, one-day AI planning and the dish check). Check `git log` and
 `git status` to see which of the December 11 work has been committed.

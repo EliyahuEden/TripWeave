@@ -21,6 +21,7 @@ def snapshot(db: Session, trip_id: str) -> dict[str, dict]:
     rows = db.execute(select(Activity, Place).join(Place, Place.id == Activity.place_id).where(Activity.trip_id == trip_id)).all()
     return {activity.id: {"name": place.name, "category": place.category, "day": activity.day.isoformat(),
                           "start": activity.start_time.strftime("%H:%M") if activity.start_time else None,
+                          "minutes": activity.duration_minutes, "notes": activity.notes,
                           "locked": activity.locked, "lat": place.latitude, "lon": place.longitude, "position": activity.position}
             for activity, place in rows}
 
@@ -32,11 +33,18 @@ def review(before: dict[str, dict], after: dict[str, dict], dates: list[date]) -
     days: dict[str, dict] = {}
 
     def entry(day: str) -> dict:
-        return days.setdefault(day, {"day": number.get(day), "date": day, "added": [], "removed": [], "moved": [], "kept_locked": []})
+        return days.setdefault(day, {"day": number.get(day), "date": day, "added": [], "removed": [], "moved": [], "kept_locked": [], "departed": [], "edited": []})
 
+    # Inserting or deleting a stop shifts positions without reordering the remaining stops.
+    shared = {key for key in before.keys() & after.keys() if before[key]["day"] == after[key]["day"]}
+    def ranks(plan):
+        ordered = sorted(shared, key=lambda key: (plan[key]["day"], plan[key].get("position", 0), key))
+        return {key: index for index, key in enumerate(ordered)}
+
+    old_rank, new_rank = ranks(before), ranks(after)
     for key, stop in after.items():
         if key not in before:
-            entry(stop["day"])["added"].append({"name": stop["name"], "start": stop["start"], "lat": stop["lat"], "lon": stop["lon"]})
+            entry(stop["day"])["added"].append({"id": key, "name": stop["name"], "start": stop["start"], "lat": stop["lat"], "lon": stop["lon"]})
     for key, stop in before.items():
         if key not in after:
             entry(stop["day"])["removed"].append({"name": stop["name"], "start": stop["start"]})
@@ -44,19 +52,33 @@ def review(before: dict[str, dict], after: dict[str, dict], dates: list[date]) -
             moved = {"name": stop["name"], "from_day": number.get(stop["day"]), "from": stop["start"],
                      "to_day": number.get(after[key]["day"]), "to": after[key]["start"]}
             entry(after[key]["day"])["moved"].append(moved)
+            if stop["day"] != after[key]["day"]:
+                entry(stop["day"])["departed"].append(moved)
+        if key in after:
+            edits = []
+            if stop.get("minutes") != after[key].get("minutes"):
+                edits.append(f'{stop.get("minutes")} → {after[key].get("minutes")} min')
+            if stop.get("notes") != after[key].get("notes"):
+                edits.append("Notes changed")
+            if key in shared and old_rank[key] != new_rank[key] and stop["start"] == after[key]["start"]:
+                edits.append(f'Stop {stop["position"] + 1} → {after[key]["position"] + 1}')
+            if edits:
+                entry(after[key]["day"])["edited"].append({"id": key, "name": stop["name"], "details": edits})
     if not days:
         return None
     # The day as it would be, in order, so the page can draw the proposed route before the change is applied.
     for day, item in days.items():
-        item["proposed"] = [{"name": stop["name"], "start": stop["start"], "lat": stop["lat"], "lon": stop["lon"]}
-                            for stop in sorted((stop for stop in after.values() if stop["day"] == day),
-                                               key=lambda stop: (stop.get("position", 0), stop["start"] or ""))]
+        ordered = sorted(((key, stop) for key, stop in after.items() if stop["day"] == day),
+                         key=lambda pair: (pair[1].get("position", 0), pair[1]["start"] or ""))
+        item["proposed"] = [{"id": key, "name": stop["name"], "start": stop["start"], "lat": stop["lat"],
+                             "lon": stop["lon"], "category": stop["category"], "minutes": stop.get("minutes")}
+                            for key, stop in ordered]
     for key, stop in before.items():
         if stop["locked"] and stop["day"] in days and key in after and after[key]["start"] == stop["start"]:
             days[stop["day"]]["kept_locked"].append(stop["name"])
     removed = sum(len(item["removed"]) for item in days.values())
     moved = sum(len(item["moved"]) for item in days.values())
-    reworked = [day for day, item in days.items() if day in planned_before and (item["removed"] or item["moved"])]
+    reworked = [day for day, item in days.items() if day in planned_before and (item["removed"] or item["moved"] or item["departed"] or item["edited"])]
     stays = [stop for stop in before.values() if stop["category"] == "Stay" and stop["day"] in days] and any(
         key not in after for key, stop in before.items() if stop["category"] == "Stay")
     reasons = []

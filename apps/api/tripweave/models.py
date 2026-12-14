@@ -57,6 +57,9 @@ class LoginSession(Base):
 
 
 class Trip(Base):
+    planning_owner: Mapped[str | None] = mapped_column(String(36))
+    planning_until: Mapped[datetime | None]
+    planning_keys: Mapped[list | None] = mapped_column(JSON)
     __tablename__ = "trips"
     __table_args__ = (CheckConstraint("end_date >= start_date"),
                       CheckConstraint("(start_date IS NULL) = (end_date IS NULL)", name="ck_trip_date_pair"))

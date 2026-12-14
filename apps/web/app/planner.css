@@ -1088,3 +1088,38 @@ button.tp-trip-dates:hover:not(:disabled) { background: var(--tp-hover); color: 
 .tp-leg-map-toggle { margin-left: 20px; min-height: 44px; border: 0; background: none; padding: 0; color: var(--tp-blue); text-decoration: underline; cursor: pointer; font: inherit; font-size: .8125rem; }
 .tp-leg-map { flex-basis: 100%; width: 100%; height: 260px; border: 0; border-radius: 10px; }
 .tp-map-proposed { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.tp-comparison { background: var(--tp-panel); padding: 10px; border-radius: 12px; max-height: 35dvh; overflow: auto; font-size: 13px; }
+.tp-compare-buttons { display: flex; gap: 4px; flex-wrap: wrap; }
+.tp-compare-buttons button { padding: 7px 9px; border: none; border-radius: 8px; background: var(--tp-wash); color: var(--tp-ink); font: inherit; font-weight: 650; cursor: pointer; }
+.tp-compare-buttons button[aria-pressed=true] { background: var(--tp-night); color: white; }
+.tp-comparison summary { padding: 6px 0; cursor: pointer; }
+.tp-comparison .tp-map-proposed { margin: 8px 0; }
+
+.guide-dates { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-top: 16px; padding: 16px;
+  background: var(--tp-panel, white); color: var(--tp-ink, #101a2c); border-radius: 12px; }
+.guide-dates label { display: grid; gap: 4px; font-size: 14px; font-weight: 650; min-width: 0; flex: 1 1 140px; }
+.guide-dates input { width: 100%; min-width: 0; min-height: 42px; }
+.guide-dates small { align-self: center; }
+.tp-start .library-map-toggle, .trip-full-name { display: none; }
+@media (max-width: 1100px) {
+  .tp-start[data-view="trips"] .tp-start-map { display: none; order: 0; }
+  .tp-start[data-view="trips"].library-map-open .tp-start-map { display: block; grid-row: 2; order: 0; }
+  .tp-start[data-view="trips"] .tp-start-panel { display: contents; }
+  .tp-start[data-view="trips"] .tp-start-header { grid-row: 1; }
+  .tp-start[data-view="trips"] .tp-start-main { grid-row: 3; }
+  .tp-start[data-view="trips"] { align-content: start; grid-template-rows: auto auto auto; }
+  .tp-start .library-map-toggle { display: inline-flex; margin-block: 8px; }
+}
+@media (max-width: 720px) {
+  .atlas-frame:has(.tool-header) .atlas-primary, .atlas-frame:has(.tool-header) .atlas-breadcrumb,
+  .atlas-frame:has(.tool-header) .atlas-trip-meta, .atlas-frame:has(.tool-header) .atlas-page-intro,
+  .atlas-frame[data-view="overview"] .atlas-breadcrumb { display: none; }
+  .atlas-frame .atlas-trip-header.tool-header { padding: 12px; min-height: 0; margin: 0 0 10px; gap: 8px; }
+  .atlas-frame .atlas-trip-header.tool-header h1 { font-size: 1.35rem; }
+  .atlas-frame .atlas-trip-header.tool-header p { margin: 3px 0; overflow-wrap: anywhere; }
+  .atlas-frame .atlas-trip-header .long-trip-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .atlas-frame .trip-full-name { display: block; overflow-wrap: anywhere; }
+  .trip-full-name summary { padding: 6px 0; }
+  .tp-start .tp-library-head p { display: none; }
+}

@@ -229,11 +229,11 @@ def _fill_holes(turn: Turn) -> list[str]:
         trip = db.get(Trip, turn.trip_id)
         before = trip.revision
         try:
-            changes, _ = itinerary_edits.apply(db, trip, turn.actor_id, operations, turn.refs)
+            changes, _ = turn.apply(db, trip, turn.actor_id, operations, turn.refs)
         except Exception:  # a clash or a conflicting edit: the gap stays, and the traveller can still ask for a stop
             db.rollback()
             return []
-        db.commit()
+        turn.commit(db, trip)
         if turn.base_revision is None:
             turn.base_revision = before
         turn.applied_revision = trip.revision
@@ -342,11 +342,11 @@ def _fix_meals(turn: Turn) -> list[str]:
         trip = db.get(Trip, turn.trip_id)
         before = trip.revision
         try:
-            changes, _ = itinerary_edits.apply(db, trip, turn.actor_id, operations, turn.refs)
+            changes, _ = turn.apply(db, trip, turn.actor_id, operations, turn.refs)
         except Exception:  # a clash or a conflicting edit: the meal check in the reply still reports the gap
             db.rollback()
             return []
-        db.commit()
+        turn.commit(db, trip)
         if turn.base_revision is None:
             turn.base_revision = before
         turn.applied_revision = trip.revision
@@ -407,11 +407,11 @@ def _add_hotel(turn: Turn) -> list[str]:
         trip = db.get(Trip, turn.trip_id)
         before = trip.revision
         try:
-            changes, _ = itinerary_edits.apply(db, trip, turn.actor_id, operations, turn.refs)
+            changes, _ = turn.apply(db, trip, turn.actor_id, operations, turn.refs)
         except Exception:
             db.rollback()
             return []
-        db.commit()
+        turn.commit(db, trip)
         if turn.base_revision is None:
             turn.base_revision = before
         turn.applied_revision = trip.revision

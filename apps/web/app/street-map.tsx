@@ -10,17 +10,14 @@ export type MapPoint = [number, number];
 export type MapDayRoute = {
   color?: string; points: (MapPoint | null)[]; geometry?: MapPoint[];
   walkingMinutes?: number[]; dayLabel?: string;
-  /** How each leg (points[i] to points[i + 1]) is travelled, from Google Maps times. Drawn as a styled straight line, never Google's path. */
+  /** How each leg (points[i] to points[i + 1]) is travelled, from Google Maps times. Used for labels only. */
   legs?: ({ mode: "walk" | "transit" | "drive"; text: string } | null)[];
 };
 
-/** Line styles per leg kind, so walking, public transport and driving read apart at a glance (dots, thick solid, grey). */
+// Provider times are text only. Only the independent walking service supplies geometry.
 const LINE_KINDS = {
   route: { width: 4 },
   line: { width: 3, dash: [1.2, 1.6] },
-  walk: { width: 4, dash: [0, 1.8] },
-  transit: { width: 5.5 },
-  drive: { width: 3.5, color: "#5b6576" },
 } as const;
 
 /** Keeps fitted stops clear of the floating chips at the top and the caption and attribution at the bottom. */
@@ -122,8 +119,9 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
       button.className = "street-marker";
       if (point.color) button.style.setProperty("--marker", point.color);
       if (point.preview) button.dataset.preview = "true";
-      button.textContent = point.preview ? "•" : String(point.position + 1);
-      button.setAttribute("aria-label", point.preview ? `Preview ${point.name} suggestion` : `Show ${point.name} on itinerary, stop ${point.position + 1}`);
+      const proposed = point.id.startsWith("proposal-");
+      button.textContent = point.preview && !proposed ? "•" : String(point.position + 1);
+      button.setAttribute("aria-label", proposed ? `Proposed day ${point.id.split("-")[1]}, stop ${point.position + 1}: ${point.name}` : point.preview ? `Preview ${point.name} suggestion` : `Show ${point.name} on itinerary, stop ${point.position + 1}`);
       button.addEventListener("click", () => handlers.current.onSelect(point.id));
       entries.set(point.id, new module.Marker({ element: button }).setLngLat(point.coordinates).addTo(instance));
       bounds.extend(point.coordinates);
@@ -154,7 +152,7 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
       return day.points.slice(1).flatMap((to, index) => {
         const from = day.points[index];
         return from && to ? [{ type: "Feature" as const, geometry: { type: "LineString" as const, coordinates: [from, to] },
-          properties: { color, kind: day.legs?.[index]?.mode ?? "line" } }] : [];
+          properties: { color, kind: "line" } }] : [];
       });
     }) };
     const source = instance.getSource<GeoJSONSource>("tripweave-routes");
@@ -164,7 +162,7 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
       for (const [kind, style] of Object.entries(LINE_KINDS)) {
         instance.addLayer({ id: "tripweave-" + kind, type: "line", source: "tripweave-routes",
           filter: ["==", ["get", "kind"], kind], layout: { "line-cap": "round", "line-join": "round" },
-          paint: { "line-color": "color" in style ? style.color : ["get", "color"], "line-opacity": 0.9, "line-width": style.width,
+          paint: { "line-color": ["get", "color"], "line-opacity": 0.9, "line-width": style.width,
             ...("dash" in style ? { "line-dasharray": [...style.dash] } : {}) } });
       }
     }

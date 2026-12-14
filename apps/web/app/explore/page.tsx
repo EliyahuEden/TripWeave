@@ -9,7 +9,7 @@ import { exploreGuides, guideCity } from "../journey-guides";
 export default function ExplorePage() {
   return <AtlasPage active="explore">
     <header className="explore-heading">
-      <div><h1>Explore trips</h1><p>Pick a city to see three days of highlights. Copy a trip and the AI plans each day around them, with places to eat and travel times.</p></div>
+      <div><h1>Explore trips</h1><p>Pick a city to see three days of highlights. Save a draft, then choose your dates and make it yours.</p></div>
     </header>
     <ul className="explore-collection" aria-label="Ready-to-copy itineraries">
       {exploreGuides.map((guide, index) => {

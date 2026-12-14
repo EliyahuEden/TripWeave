@@ -25,6 +25,7 @@ class RefCounter:
     """Place refs (P1, P2, ...) shared by turns that run at the same time, so two days never give one ref two places."""
 
     def __init__(self, start: int):
+        self.revision: int | None = None
         self._next = start
         self._lock = threading.Lock()
 
@@ -63,6 +64,24 @@ class Turn:
         self.reported: set[str] = set()  # check messages already shown this turn, so each is raised once, not every round
         self.use_outline = True  # the outline run itself plans from scratch and must not resolve old outline places
         self.counter: RefCounter | None = None
+        self.owner: str | None = None
+        self.expected_revision: int | None = None
+
+    def apply(self, db, trip, actor, operations, refs, **checks):
+        # All repair and gap-fill writes share the same fence as model-initiated changes.
+        if self.trip_id == self.home_id and self.owner:
+            db.info["planning_owner"] = self.owner
+            expected = self.counter.revision if self.counter else self.expected_revision
+            if expected is not None and expected != trip.revision:
+                raise itinerary_edits.EditError("The trip changed during planning. Review the saved days before continuing.")
+        return itinerary_edits.apply(db, trip, actor, operations, refs, **checks)
+
+    def commit(self, db, trip):
+        revision = trip.revision
+        db.commit()
+        self.expected_revision = revision
+        if self.counter:
+            self.counter.revision = revision
 
     def remember(self, card: dict, ref_value: itinerary_edits.PlaceRef) -> str:
         for ref, existing in self.cards.items():

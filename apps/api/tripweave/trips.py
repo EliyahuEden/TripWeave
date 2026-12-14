@@ -214,6 +214,8 @@ def bump(
         TripMember.trip_id == trip.id, TripMember.user_id == user_id, TripMember.role.in_(roles),
     ).exists()
     conditions = [Trip.id == trip.id, Trip.revision == revision, authorized]
+    if owner := db.info.get("planning_owner"):
+        conditions.extend([Trip.planning_owner == owner, Trip.planning_until > now()])
     if not allow_archived:
         conditions.append(Trip.archived.is_(False))
     result = db.execute(update(Trip).where(*conditions).values(revision=revision + 1))

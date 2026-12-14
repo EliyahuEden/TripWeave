@@ -1,5 +1,7 @@
 "use client";
 
+import { endSession } from "../private-session";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -70,7 +72,7 @@ export function JoinTrip() {
               router.replace(studioHref(joined.trip_id));
             })}>Accept invitation</button>
             <button className="button quiet" disabled={busy} type="button" onClick={() => void run(async () => {
-              await request("/auth/logout", "POST");
+              await endSession();
               setProfile(null);
               setMode("login");
             })}>Use another account</button>

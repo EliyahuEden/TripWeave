@@ -10,7 +10,7 @@ const TRIP_DATA = /^\/api\/v1\/trips\/[a-z0-9-]+(\/(commitments|forecast|weather
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", event => event.waitUntil((async () => {
-  for (const name of await caches.keys()) if (![STATIC, TRIPS, TILES].includes(name)) await caches.delete(name);
+  for (const name of await caches.keys()) if (/^tw-(static|trips|tiles)-v\d+$/.test(name) && ![STATIC, TRIPS, TILES].includes(name)) await caches.delete(name);
   await self.clients.claim();
 })()));
 
@@ -18,25 +18,59 @@ function fromTripMode(request) {
   try { return TRIP_MODE.test(new URL(request.referrer).pathname); } catch { return false; }
 }
 
+let generation = 0;
+let blocked = false;
+
+async function forgetTrips() {
+  ++generation;
+  blocked = true;
+  await caches.delete(TRIPS).catch(() => {});
+}
+
+self.addEventListener("message", event => {
+  if (event.data === "forget-trips") event.waitUntil(forgetTrips());
+});
+
+async function notifyStorageFailure() {
+  for (const client of await self.clients.matchAll()) client.postMessage("offline-unavailable");
+}
+
 async function networkFirst(request, cacheName) {
-  const cache = await caches.open(cacheName);
+  const current = generation;
+  const store = await caches.open(cacheName).catch(() => null);
+  const privateData = cacheName === TRIPS;
+  let response;
   try {
-    const response = await fetch(request);
-    if (response.ok) await cache.put(request, response.clone());
-    return response;
+    response = await fetch(request);
   } catch (error) {
-    const saved = await cache.match(request, { ignoreSearch: request.mode === "navigate" });
-    if (saved) return saved;
+    const saved = await store?.match(request, { ignoreSearch: request.mode === "navigate" });
+    if (saved && (!privateData || (!blocked && current === generation))) return saved;
     throw error;
   }
+  if (privateData && current !== generation) return new Response(null, { status: 401 });
+  if (privateData && response.status === 401) await forgetTrips();
+  if (privateData && [403, 404].includes(response.status)) await store?.delete(request).catch(() => {});
+  if (!response.ok) return response;
+  if (privateData && TRIP_DATA.test(new URL(request.url).pathname)) blocked = false;
+  try {
+    if (!store) throw new Error();
+    if (privateData || await tripModeOpen()) await store.put(request, response.clone());
+    if (!privateData) {
+      const keys = await store.keys();
+      for (const old of keys.slice(0, Math.max(0, keys.length - MAX_TILES))) await store.delete(old);
+    }
+  } catch {
+    await notifyStorageFailure().catch(() => {});
+  }
+  return response;
 }
 
 async function cacheFirst(request) {
-  const cache = await caches.open(STATIC);
-  const saved = await cache.match(request);
+  const cache = await caches.open(STATIC).catch(() => null);
+  const saved = await cache?.match(request).catch(() => null);
   if (saved) return saved;
   const response = await fetch(request);
-  if (response.ok) await cache.put(request, response.clone());
+  if (response.ok) await cache?.put(request, response.clone()).catch(() => {});
   return response;
 }
 
@@ -47,28 +81,20 @@ async function tripModeOpen() {
   return windows.some(client => { try { return TRIP_MODE.test(new URL(client.url).pathname); } catch { return false; } });
 }
 
-async function mapFile(request) {
-  const cache = await caches.open(TILES);
-  try {
-    const response = await fetch(request);
-    if (response.ok && await tripModeOpen()) {
-      await cache.put(request, response.clone());
-      const keys = await cache.keys();
-      for (const old of keys.slice(0, Math.max(0, keys.length - MAX_TILES))) await cache.delete(old);
-    }
-    return response;
-  } catch (error) {
-    const saved = await cache.match(request);
-    if (saved) return saved;
-    throw error;
-  }
-}
-
 self.addEventListener("fetch", event => {
   const { request } = event;
   const url = new URL(request.url);
+  if (url.origin === self.location.origin && request.method === "POST" &&
+      /^\/api\/v1\/auth\/(logout|login|signup|guest|complete\/.+)$/.test(url.pathname)) {
+    event.respondWith((async () => {
+      const result = await fetch(request);
+      if (result.ok) await forgetTrips();
+      return result;
+    })());
+    return;
+  }
   if (request.method === "GET" && url.hostname === MAP_HOST) {
-    event.respondWith(mapFile(request));
+    event.respondWith(networkFirst(request, TILES));
     return;
   }
   if (request.method !== "GET" || url.origin !== self.location.origin) return;

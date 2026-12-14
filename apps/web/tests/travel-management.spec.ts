@@ -232,7 +232,7 @@ test("uses the trip's dedicated planning and schedule inspector routes", async (
   await expect(page.getByText("Partially verified", { exact: true })).toBeVisible();
   // The planning page has no menu entry (the studio carries the same planner), but its address still works.
   await page.goto("/trips/" + trip.id + "/planning");
-  await expect(page.getByRole("heading", { name: "AI planning workspace" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Schedule review" })).toBeVisible();
   await page.getByLabel("What should TripWeave check or change?").fill("Check the schedule");
   await page.getByRole("button", { name: "Run planner" }).click();
   await expect(page.getByText("Partially verified", { exact: true })).toBeVisible();
@@ -302,6 +302,8 @@ test("reviews a sourced intercity order before saving it and assigning dates", a
   expect((await (await page.request.get(base)).json()).stages.map((stage: Trip["stages"][number]) => stage.destination)).toEqual(ordered);
 
   const transfers = page.getByRole("region", { name: "Fixed transfers" });
+  await expect(transfers.getByText(/Time unconfirmed/)).toHaveCount(2);
+  await expect(transfers.getByRole("link", { name: "Review travel estimates" })).toHaveAttribute("href", "#intercity-heading");
   await transfers.getByRole("link", { name: "Open commitments" }).click();
   await page.getByText("Add a fixed commitment", { exact: true }).click();
   await page.getByLabel("Commitment name").fill("Rail departure");
@@ -318,6 +320,7 @@ test("reviews a sourced intercity order before saving it and assigning dates", a
   await stages.click();
   await expect(transfers.getByText("Rail departure", { exact: true })).toBeVisible();
   await expect(transfers.getByText(/65 min/)).toBeVisible();
+  await expect(transfers.getByText(/Time unconfirmed/)).toHaveCount(1);
 });
 
 

@@ -240,6 +240,14 @@ test("shows the stops a held change would add on the map before it is applied", 
   const note = page.locator(".tp-map-proposed");
   await expect(note).toContainText("2 proposed stops shown as pins");
   await expect(note).toContainText("The dashed line shows the proposed order.");
+  const comparison = page.getByRole("region", {name:"Compare itinerary"});
+  await expect(page.getByRole("button", {name:/Proposed day 1, stop 1:/})).toBeVisible();
+  await comparison.getByRole("button", {name:"Current"}).click();
+  await expect(note).toHaveCount(0);
+  await comparison.getByRole("button", {name:"Proposed"}).click();
+  await expect(note).toBeVisible();
+  await comparison.getByRole("button", {name:"Return to review"}).click();
+  await expect(review).toBeFocused();
   expect(await stops(page, trip.id)).toEqual(["2027-05-10 Alfama walk", "2027-05-10 Tram 28 ride"]);
   if (await view.isVisible()) await view.getByRole("button", { name: "AI", exact: true }).click();
   await review.getByRole("button", { name: "Keep my current plan" }).click();
@@ -327,7 +335,11 @@ test("shows a daily limit notice alongside fallback travel estimates", async ({ 
 
 test("copies an Explore trip and lets the AI plan it around the guide's highlights", async ({ page }) => {
   await page.goto("/explore/trips/rome");
-  await page.getByRole("button", { name: "Copy to My Trips" }).click();
+  await page.getByRole("button", { name: "Plan my dates" }).click();
+  await page.getByLabel("Start date").fill("2027-05-10");
+  await page.getByLabel("Travelers").fill("4");
+  await expect(page.getByText(/Ends 2027-05-12/)).toBeVisible();
+  await page.getByRole("button", { name: "Plan with AI" }).click();
   await expect(page).toHaveURL(/\/trips\/[^/]+\/studio/);
   const log = page.getByRole("log", { name: "Conversation" });
   await expect(log).toContainText("Build each day around this outline and keep its highlights: Day 1, Ancient Rome: Colosseum and Roman Forum.");
@@ -443,4 +455,14 @@ test("finds live places in the Ideas search, adds one to the day, and asks the A
   const otherName = (await other.locator("strong").textContent())!;
   await other.getByRole("button", { name: `Ask AI about ${otherName}` }).click();
   await expect(page.getByRole("region", { name: "AI trip assistant" }).getByText(`Does ${otherName} fit day 1?`, { exact: false })).toBeVisible();
+});
+
+test("a truncated stream restores the question after reconciliation", async ({page}) => {
+  const trip = await newTrip(page);
+  await page.goto(`/trips/${trip.id}/studio`);
+  await page.route("**/assistant/messages", route => route.fulfill({body: JSON.stringify({type:"step",label:"Working"}) + "\n"}));
+  const panel = await ask(page, "Move lunch later");
+  await expect(panel.getByRole("alert")).toContainText("interrupted");
+  await expect(panel.getByLabel("Message the AI assistant")).toHaveValue("Move lunch later");
+  expect(await stops(page,trip.id)).toEqual([]);
 });

@@ -1033,6 +1033,7 @@ def test_plans_days_side_by_side_without_sharing_refs_or_places(app, monkeypatch
         events = plan_days(client, trip["id"], [1, 2, 3])
         assert events[-1] == {"type": "done", "days": {"1": True, "2": True, "3": True}}
         assert all("day" in event for event in events[:-1])
+        assert sorted(e["day"] for e in events if e["type"] == "day_done") == [1, 2, 3]
         answers = [event["message"] for event in events if event["type"] == "message"]
         assert sorted(answer["content"]["text"] for answer in answers) == [f"Day {day} is planned." for day in (1, 2, 3)]
         # One ref is one place across all three answers, though they were numbered at the same time.
@@ -1127,3 +1128,59 @@ def test_one_planned_day_can_be_put_back_without_touching_the_others(app, monkey
         refused = undo(2, moved.json()["revision"])
         assert refused.status_code == 409 and "changed after it was planned" in refused.json()["detail"]
         assert ("2027-05-11", "Cervejaria Ramiro") in stops()
+
+
+def test_duration_saved_and_clarification_keeps_proposal(app, monkeypatch):
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        root = "/api/v1/trips/" + trip["id"]
+        for name in ("Garden", "Tower"):
+            trip = client.post(root + "/activities", json=dict(revision=trip["revision"], day=trip["start_date"],
+                               place=dict(name=name, category="Nature"), duration_minutes=60,
+                               start_time="10:00" if name == "Garden" else None)).json()
+        garden = next(a for a in trip["activities"] if a["place"]["name"] == "Garden")
+        edit = add(None, day=None, start="10:00", activity_id=garden["id"], action="retime") | {"duration_minutes": 95}
+        use(monkeypatch, FakeModel([call("update_itinerary", {"operations": [edit]})], [reply()]))
+        answer = ask(client, trip["id"], "Extend Garden to 95 minutes")[-1]["message"]
+        assert answer["applied_revision"]
+        assert next(a for a in client.get(root).json()["activities"] if a["id"] == garden["id"])["duration_minutes"] == 95
+        assert plan_days(client, trip["id"], [1])[-1]["type"] == "error"
+        use(monkeypatch, FakeModel([call("update_itinerary", {"operations": [add(None, action="clear_day", start=None)]})],
+                                   [reply()], [reply("No changes")]))
+        held = ask(client, trip["id"], "Clear day 1")[-1]["message"]
+        ask(client, trip["id"], "Why?")
+        previous = next(m for m in client.get(root + "/assistant").json()["messages"] if m["id"] == held["id"])
+        assert previous["content"]["preview"]["status"] == "waiting"
+        assert len(client.get(root).json()["activities"]) == 2
+        assert client.post(root + "/assistant/messages/" + held["id"] + "/discard").status_code == 200
+
+
+def test_repeated_job_key_does_not_run_model_twice(app, monkeypatch):
+    use(monkeypatch, FakeModel([reply()]))
+    with TestClient(app) as client:
+        root = "/api/v1/trips/" + start_trip(client)["id"] + "/assistant"
+        payload = {"text": "Hello", "request_key": "same-request"}
+        for _ in range(2):
+            assert client.post(root + "/messages", json=payload).status_code == 200
+        assert len(client.get(root).json()["messages"]) == 2
+
+
+def test_job_lease_survives_stale_release_across_connections(app):
+    from tripweave import assistant_job
+    from tripweave.database import make_engine
+
+    with TestClient(app) as client:
+        trip_id = start_trip(client)["id"]
+        first, second = (make_engine(os.environ["DATABASE_URL"]) for _ in range(2))
+        try:
+            abandoned = assistant_job.acquire(first, trip_id, "old", seconds=-1)
+            current = assistant_job.acquire(second, trip_id, "new")
+            assert abandoned and current
+            assistant_job.release(first, trip_id, abandoned)
+            assert assistant_job.acquire(first, trip_id, "third") is None
+            assistant_job.release(second, trip_id, current)
+            assert assistant_job.acquire(first, trip_id, "new") is None
+            assert assistant_job.acquire(first, trip_id, "third")
+        finally:
+            first.dispose()
+            second.dispose()

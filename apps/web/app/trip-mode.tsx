@@ -133,6 +133,8 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay, on
     timed.find(row => !done.has(row.id) && (!today || Date.parse(trip.activity_starts[row.id]) >= nowMinute));
   const ordered = [...rows].sort((a, b) => a.position - b.position);
   const before = lastDone ?? (next ? ordered[ordered.findIndex(row => row.id === next.id) - 1] : undefined);
+  const flexible = ordered.filter(row => !row.start_time && !done.has(row.id));
+  const first = flexible[0];
   const fixed = commitments.filter(item => item.active_days.includes(day));
   const mapped = ordered.filter(row => row.place.latitude !== null && row.place.longitude !== null);
   const place = next?.place;
@@ -164,12 +166,20 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay, on
         {place && place.latitude !== null && place.longitude !== null && <a className="button quiet"
           href={`https://www.openstreetmap.org/?mlat=${place.latitude}&mlon=${place.longitude}#map=17/${place.latitude}/${place.longitude}`}
           target="_blank" rel="noreferrer"><Navigation size={15} /> Open location</a>}
-      </div> : <p>{rows.length ? "There are no upcoming scheduled stops." : "There are no activities planned for this day."}</p>}
+      </div> : first ? <div className="created-link next-stop-card">
+        <h3>{flexible.length} flexible {flexible.length === 1 ? "visit" : "visits"}</h3>
+        <strong>{first.place.name}</strong>
+        <div className="journey-actions">
+          {first.place.latitude !== null && first.place.longitude !== null && <a className="button secondary" target="_blank"
+            rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${first.place.latitude}&mlon=${first.place.longitude}#map=17/${first.place.latitude}/${first.place.longitude}`}>Open location</a>}
+          <a href="#day-visits">See all visits</a>
+        </div>
+      </div> : <p>{rows.length && rows.every(row => done.has(row.id)) ? "All visits complete." : rows.length ? "There are no upcoming scheduled stops." : "There are no activities planned for this day."}</p>}
       {mapped.length > 0 && !mapOff && <section className="trip-day-map" aria-label="Map of this day">
         <StreetMap key={day} activities={mapped} selected={next?.id ?? null} previewIds={[]} routes={[]}
           onSelect={() => {}} onUnavailable={() => setMapOff(true)} />
       </section>}
-      {!!rows.length && <ul className="access-list">{rows.map(row => <li key={row.id} data-done={done.has(row.id) || undefined}>
+      {!!rows.length && <ul id="day-visits" className="access-list">{rows.map(row => <li key={row.id} data-done={done.has(row.id) || undefined}>
         {today && <button type="button" className="done-toggle" aria-pressed={done.has(row.id)} onClick={() => toggle(row.id)}
           aria-label={`Done at ${row.place.name}`}><Check size={16} aria-hidden="true" /></button>}
         <span>{row.start_time?.slice(0, 5) ?? "Any time"} · {row.place.name}

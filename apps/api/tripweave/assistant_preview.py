@@ -28,7 +28,7 @@ def has_plan(db: Session, trip_id: str) -> bool:
 
 def copy_trip(db: Session, trip: Trip, actor_id: str) -> tuple[str, dict[str, str]]:
     """The copy's id, and its stops' ids mapped to the trip's."""
-    copy = Trip(**_columns(trip, TRIP_FIELDS), sample=False, archived=False, preview_of=trip.id)
+    copy = Trip(**_columns(trip, TRIP_FIELDS), sample=False, archived=False, preview_of=trip.preview_of or trip.id)
     db.add(copy)
     db.flush()
     db.add(TripMember(trip_id=copy.id, user_id=actor_id, role="owner"))

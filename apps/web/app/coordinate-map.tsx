@@ -129,11 +129,11 @@ export function CoordinateMap({ activities, selected, onSelect, previewIds = [],
       {points.length === 0 && <div className="map-empty"><MapPin size={22} /><span>Add a place with coordinates to see it here.</span></div>}
       {points.map(point => <button key={point.id} type="button" className="map-pin" ref={selected === point.id ? selectedPin : null}
         data-preview={previewIds.includes(point.id) || undefined}
-        aria-label={previewIds.includes(point.id) ? `Preview ${point.place.name} suggestion` : `Show ${point.place.name} on itinerary, stop ${point.position + 1}`}
+        aria-label={point.id.startsWith("proposal-") ? `Proposed day ${point.id.split("-")[1]}, stop ${point.position + 1}: ${point.place.name}` : previewIds.includes(point.id) ? `Preview ${point.place.name} suggestion` : `Show ${point.place.name} on itinerary, stop ${point.position + 1}`}
         aria-pressed={selected === point.id} onClick={() => onSelect(point.id)}
         style={{ ...(dayColors?.[point.day] ? { "--marker": dayColors[point.day] } as CSSProperties : {}), left: `calc(${50 + (point.x - xMid) / xScale * 56 * zoom}% + ${pan.x}px)`,
           top: `calc(${46 - (point.y - yMid) / yScale * 49 * zoom}% + ${pan.y}px)` }}>
-        {previewIds.includes(point.id) ? <MapPin size={16} aria-hidden="true" /> : point.position + 1}
+        {previewIds.includes(point.id) && !point.id.startsWith("proposal-") ? <MapPin size={16} aria-hidden="true" /> : point.position + 1}
       </button>)}
       <div className="map-scale">{maps.length ? <a href="https://www.openstreetmap.org/copyright"
         onPointerDown={event => event.stopPropagation()}>{String.fromCharCode(169)} OpenStreetMap contributors</a> : "Coordinate view"}</div>

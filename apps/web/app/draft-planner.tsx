@@ -410,8 +410,7 @@ export function DraftPlanner({ initial, onConfirmed }: { initial: JourneyDraft; 
     </div>
     <section className="timeline-panel tp-day" aria-labelledby="draft-day-title" style={{ "--day": color } as CSSProperties}>
       <div className="panel-heading tp-day-head">
-        <div><h2 id="draft-day-title">Day {day} · {current.name}{displayed.length > 0 &&
-          <span className="tp-day-names"> · {displayed.map(stop => stop.name).join(" · ")}</span>}</h2>
+        <div><h2 id="draft-day-title">Day {day} · {current.name}</h2>
           <p>{current.protected ? "Travel day" : `${displayed.length} ${displayed.length === 1 ? "visit" : "visits"}`} · Draft days get dates when you choose them</p></div>
       </div>
       {editable && <div className="tp-day-tools">

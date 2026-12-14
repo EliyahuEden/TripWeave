@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 # The assistant's parts live in assistant_*.py. Some names are imported here only so that callers and tests can keep
 # using them as assistant.X.
-from . import assistant_preview, change_review, day_routes, itinerary_edits, place_search, provider_budget, trips
+from . import assistant_job, assistant_preview, change_review, day_routes, itinerary_edits, place_search, provider_budget, trips
 from .assistant_fill import NO_FILL, PACE_WORDING, _add_hotel, _fill_holes, _fix_meals, _usable_for_hole
 from .assistant_model import CALL_COST, ChatModel, MAX_REPLY_BYTES, OpenAIChat, Usage, configured
 from .assistant_prompt import DAY_PERIODS, INSTRUCTIONS, TOOLS
@@ -162,29 +162,32 @@ def parallel_days() -> int:
 
 def run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: ChatModel,
              places: place_search.PlacesProvider | None, *, charge: Callable[[], None] | None = None,
-             routes: day_routes.RoutesProvider | None = None, context: StopContext | None = None) -> Iterator[dict]:
+             routes: day_routes.RoutesProvider | None = None, context: StopContext | None = None,
+             request_key: str | None = None) -> Iterator[dict]:
     """One turn at a time per trip: two overlapping turns plan the same days twice and repeat places."""
-    if trip_id in _active_trips:
+    if trip_id in _active_trips or not (owner := assistant_job.acquire(engine, trip_id, request_key, 300)):
         yield {"type": "error", "message": "The assistant is still working on this trip. Wait for it to finish, then ask again."}
         return
     _active_trips.add(trip_id)
     try:
         yield from _run_turn(engine, trip_id, actor_id, text, model, places, charge=charge, routes=routes, context=context,
-                             preview=True)
+                             preview=True, owner=owner)
     finally:
         _active_trips.discard(trip_id)
+        assistant_job.release(engine, trip_id, owner)
 
 
 def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[int, str]], model: ChatModel,
               places: place_search.PlacesProvider | None, *, charge: Callable[[], None] | None = None,
-              routes: day_routes.RoutesProvider | None = None, workers: int | None = None) -> Iterator[dict]:
+              routes: day_routes.RoutesProvider | None = None, workers: int | None = None,
+              request_key: str | None = None) -> Iterator[dict]:
     """Plan several days side by side, each as its own turn, and stream their events tagged with the day.
 
     A trip that has an outline already knows each day's area and places, so its days no longer depend on each other and
     need not wait in line. Every turn reads the conversation as it was before the batch, so a day does not see its
     siblings' half-finished requests. Their saves interleave, so the usual undo (back to the version before) is off; each
     answer records the days it changed instead, and undo-day puts back just those. Ends with {"type": "done", "days": {day: ok}}."""
-    if trip_id in _active_trips:
+    if trip_id in _active_trips or not (owner := assistant_job.acquire(engine, trip_id, request_key, 2100)):
         yield {"type": "error", "message": "The assistant is still working on this trip. Wait for it to finish, then ask again."}
         return
     _active_trips.add(trip_id)
@@ -202,14 +205,23 @@ def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[
             last = remaining == 0
         if last:
             _active_trips.discard(trip_id)
+            assistant_job.release(engine, trip_id, owner)
 
     try:
         before = trips.now()
         with Session(engine) as db:
             probe = Turn(engine, trip_id, actor_id, places, routes)
             probe.load_history(db, before)
-            dates = itinerary_edits.trip_days(db, db.get(Trip, trip_id))
-        counter = RefCounter(probe.next_ref)
+            trip = db.get(Trip, trip_id)
+            counter = RefCounter(probe.next_ref)
+            counter.revision = trip.revision
+            dates = itinerary_edits.trip_days(db, trip)
+            if assistant_preview.has_plan(db, trip_id):
+                yield {"type": "error", "message": "This trip already has stops. Ask the assistant to review a change instead."}
+                return
+            if any(day < 1 or day > len(dates) for day, _ in requests):
+                yield {"type": "error", "message": "Choose days within this trip."}
+                return
 
         def work(day: int, text: str) -> None:
             ok = False
@@ -217,7 +229,7 @@ def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[
                 if stop.is_set():
                     return
                 turn = _run_turn(engine, trip_id, actor_id, text, model, places, charge=charge, routes=routes,
-                                 history_before=before, counter=counter, undoable=False,
+                                 history_before=before, counter=counter, undoable=False, owner=owner,
                                  planned_day=dates[day - 1] if 1 <= day <= len(dates) else None, dates=dates)
                 for event in turn:
                     events.put(event | {"day": day})
@@ -243,8 +255,7 @@ def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[
             event = events.get()
             if event["type"] == "day_done":
                 results[event["day"]] = event["ok"]
-            else:
-                yield event
+            yield event
         yield {"type": "done", "days": results}
     finally:
         # A visitor who leaves stops the days not yet started; the trip unlocks when the running ones have stopped.
@@ -290,12 +301,13 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
               routes: day_routes.RoutesProvider | None = None, context: StopContext | None = None,
               history_before: datetime | None = None, counter: RefCounter | None = None,
               undoable: bool = True, planned_day: date | None = None, dates: list[date] = (),
-              preview: bool = False) -> Iterator[dict]:
+              preview: bool = False, owner: str | None = None) -> Iterator[dict]:
     """Yield progress events ({\"type\": \"step\"}) and finally {\"type\": \"message\"} or {\"type\": \"error\"}.
 
     With `preview`, a trip that already has stops is edited through a private copy (assistant_preview): a small change is
     copied onto the trip at the end, a major one waits for the traveller to apply it."""
     turn = Turn(engine, trip_id, actor_id, places, routes)
+    turn.owner = owner
     turn.context = context
     turn.request_text = text
     turn.counter = counter
@@ -304,8 +316,9 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
     charge = charge or (lambda: provider_budget.reserve(engine, CALL_COST))
     with Session(engine, expire_on_commit=False) as db:
         history = turn.load_history(db, history_before)
-        before = change_review.snapshot(db, trip_id)
         base = db.get(Trip, trip_id).revision
+        turn.expected_revision = base
+        before = change_review.snapshot(db, trip_id)
         work = _working_copy(db, trip_id, actor_id, base) if preview else None
         question = AssistantMessage(trip_id=trip_id, actor_id=actor_id, role="user", content={"text": text},
                                     created_at=trips.now())
@@ -430,6 +443,15 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
         content["planned_days"] = sorted({planned_day.isoformat()} | {dates[number - 1].isoformat()
                                          for number in turn.touched_days if 1 <= number <= len(dates)})
     with Session(engine, expire_on_commit=False) as db:
+        if held and work.get("previous"):
+            previous = db.get(AssistantMessage, work["previous"])
+            if previous and previous.content["preview"]["status"] == "waiting":
+                set_preview(previous, "refined")
+                assistant_preview.drop(db, previous.content["preview"]["copy"])
+                content["replaces"] = previous.id
+            else:
+                assistant_preview.drop(db, work["copy"])
+                content = {"text": "The proposal changed. Review the latest itinerary.", "changes": []}
         answer = save_answer(db, trip_id, actor_id, content, turn.base_revision, turn.applied_revision, undoable=undoable)
         db.commit()
     yield {"type": "message", "message": view(answer)}
@@ -439,7 +461,7 @@ def waiting_previews(db: Session, trip_id: str) -> list[AssistantMessage]:
     """Answers whose change is held on a copy, waiting for the traveller."""
     rows = db.scalars(select(AssistantMessage).where(AssistantMessage.trip_id == trip_id, AssistantMessage.role == "assistant",
                                                      AssistantMessage.state.is_(None))
-                      .order_by(AssistantMessage.created_at.desc()).limit(20))
+                      .order_by(AssistantMessage.created_at.desc()))
     return [row for row in rows if ((row.content or {}).get("preview") or {}).get("status") == "waiting"]
 
 
@@ -462,11 +484,10 @@ def _working_copy(db: Session, trip_id: str, actor_id: str, base: int) -> dict |
     for row in waiting:
         held = row.content["preview"]
         if held.get("base_revision") == base and db.get(Trip, held.get("copy")) is not None:
-            set_preview(row, "refined")
-            if db.get(TripMember, (held["copy"], actor_id)) is None:
-                db.add(TripMember(trip_id=held["copy"], user_id=actor_id, role="owner"))
-            db.flush()
-            return {"copy": held["copy"], "ids": held["ids"]}
+            # Questions and failed refinements must leave the actionable proposal intact.
+            copy, mapping = assistant_preview.copy_trip(db, db.get(Trip, held["copy"]), actor_id)
+            ids = {key: held["ids"][old] for key, old in mapping.items() if old in held["ids"]}
+            return {"copy": copy, "ids": ids, "previous": row.id, "initial": change_review.snapshot(db, copy)}
         assistant_preview.drop(db, held.get("copy") or "")
         set_preview(row, "dropped")
     if not assistant_preview.has_plan(db, trip_id):
@@ -481,19 +502,25 @@ def _settle_copy(engine: Engine, turn: Turn, work: dict, before: dict, base: int
     with Session(engine, expire_on_commit=False) as db:
         trip = db.get(Trip, turn.home_id)
         ids = work["ids"]
-        after = {ids.get(key, key): stop for key, stop in change_review.snapshot(db, work["copy"]).items()}
+        raw = change_review.snapshot(db, work["copy"])
+        after = {ids.get(key, key): stop for key, stop in raw.items()}
         found = change_review.review(before, after, itinerary_edits.trip_days(db, trip)) if turn.applied_revision else None
         turn.trip_id, turn.base_revision, turn.applied_revision = turn.home_id, None, None
-        if found is None:
+        if found is None or raw == work.get("initial"):
+            if content.get("changes"):
+                content.update(changes=[], text="No changes were saved.")
             assistant_preview.drop(db, work["copy"])
             db.commit()
             return False, None
         content["review"] = found
-        if found["size"] == "major":
+        if found["size"] == "major" or work.get("previous"):
+            found["size"] = "major"
             content["preview"] = {"status": "waiting", "copy": work["copy"], "ids": ids, "base_revision": base}
             db.commit()
             return True, None
         try:
+            if turn.owner:
+                db.info["planning_owner"] = turn.owner
             assistant_preview.apply(db, trip, work["copy"], ids, base, turn.actor_id)
         except HTTPException as error:
             db.rollback()
@@ -572,4 +599,6 @@ def find_card(db: Session, trip_id: str, ref: str, message_id: str | None = None
 def history(db: Session, trip_id: str) -> list[MessageView]:
     rows = db.scalars(select(AssistantMessage).where(AssistantMessage.trip_id == trip_id)
                       .order_by(AssistantMessage.created_at.desc(), AssistantMessage.id).limit(60))
-    return [view(row) for row in reversed(list(rows))]
+    recent = list(rows)
+    recent.extend(row for row in waiting_previews(db, trip_id) if row not in recent)
+    return [view(row) for row in reversed(recent)]

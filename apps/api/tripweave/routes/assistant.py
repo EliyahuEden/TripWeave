@@ -5,6 +5,7 @@ import os
 from datetime import date
 from typing import Annotated
 
+import anyio
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -15,10 +16,29 @@ from .context import AppContext
 from ..models import AssistantMessage
 
 
+class AssistantStream(StreamingResponse):
+    def __init__(self, events):
+        self.events = events
+        lines = (json.dumps(event, default=lambda value: value.model_dump(mode="json")) + "\n" for event in events)
+        super().__init__(lines, media_type="application/x-ndjson",
+                         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # On disconnect, release the job outside GC, which can run inside an unrelated write transaction.
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(self.events.close)
+
+
 def register(app: FastAPI, ctx: AppContext) -> None:
     engine, redis, DB, Actor, finish = ctx.engine, ctx.redis, ctx.DB, ctx.Actor, ctx.finish
 
-    class AssistantAsk(schemas.Payload):
+    class JobRequest(schemas.Payload):
+        request_key: str | None = Field(default=None, min_length=1, max_length=80)
+
+    class AssistantAsk(JobRequest):
         text: Annotated[str, Field(min_length=1, max_length=2000)]
         stop_context: assistant.StopContext | None = None
 
@@ -52,20 +72,15 @@ def register(app: FastAPI, ctx: AppContext) -> None:
             raise HTTPException(503, "The AI assistant is not set up on this server yet.")
         operations.rate_limit(redis, "assistant", actor)
         events = assistant.run_turn(engine, trip_id, actor, data.text.strip(), model, place_search.configured(),
-                                  routes=day_routes.configured(), context=data.stop_context)
+                                  routes=day_routes.configured(), context=data.stop_context, request_key=data.request_key)
 
-        def lines():
-            for event in events:
-                yield json.dumps(event, default=lambda value: value.model_dump(mode="json")) + "\n"
-
-        return StreamingResponse(lines(), media_type="application/x-ndjson",
-                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+        return AssistantStream(events)
 
     class DayAsk(schemas.Payload):
         day: Annotated[int, Field(ge=1, le=366)]
         text: Annotated[str, Field(min_length=1, max_length=2000)]
 
-    class PlanDays(schemas.Payload):
+    class PlanDays(JobRequest):
         days: Annotated[list[DayAsk], Field(min_length=1, max_length=31)]
 
     @app.post("/api/v1/trips/{trip_id}/assistant/plan-days")
@@ -81,14 +96,9 @@ def register(app: FastAPI, ctx: AppContext) -> None:
             raise HTTPException(503, "The AI assistant is not set up on this server yet.")
         operations.rate_limit(redis, "assistant", actor)
         events = assistant.plan_days(engine, trip_id, actor, [(ask.day, ask.text.strip()) for ask in data.days], model,
-                                     place_search.configured(), routes=day_routes.configured())
+                                     place_search.configured(), routes=day_routes.configured(), request_key=data.request_key)
 
-        def lines():
-            for event in events:
-                yield json.dumps(event, default=lambda value: value.model_dump(mode="json")) + "\n"
-
-        return StreamingResponse(lines(), media_type="application/x-ndjson",
-                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+        return AssistantStream(events)
 
     @app.post("/api/v1/trips/{trip_id}/assistant/outline")
     def outline_trip(trip_id: str, user: Actor, db: DB):
@@ -104,12 +114,7 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         operations.rate_limit(redis, "assistant", actor)
         events = trip_outline.run(engine, trip_id, actor, model, places)
 
-        def lines():
-            for event in events:
-                yield json.dumps(event, default=lambda value: value.model_dump(mode="json")) + "\n"
-
-        return StreamingResponse(lines(), media_type="application/x-ndjson",
-                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+        return AssistantStream(events)
 
     @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/undo")
     def undo_assistant_edit(trip_id: str, message_id: str, data: schemas.Revision, user: Actor, db: DB) -> schemas.TripView:

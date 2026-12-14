@@ -8,12 +8,15 @@ const settle = <T,>(promise: Promise<T>): Settled<T> => promise.then(value => ({
 function bootRequests(address: URL) {
   const target = studioTarget(address);
   const own = target && target !== "sample" && target !== "sample-lisbon";
+  const session = own ? Promise.resolve(true) :
+    request<{ signed_in: boolean }>("/auth/session").then(result => result.signed_in);
+  const account = <T,>(path: string) => settle(session.then(signedIn => signedIn ? request<T>(path) : null));
   return {
     href: address.href,
-    me: settle(request<Identity>("/auth/me")),
+    me: account<Identity>("/auth/me"),
     places: settle(request<SamplePlace[]>("/sample/places")),
-    listing: settle(request<TripSummary[]>("/trips")),
-    settings: settle(request<{ timezone: string | null }>("/settings")),
+    listing: account<TripSummary[]>("/trips"),
+    settings: account<{ timezone: string | null }>("/settings"),
     ownTrip: own ? settle(request<Trip>("/trips/" + target)) : undefined,
     sample: target === "sample-lisbon" ? settle(request<Trip>("/sample/lisbon")) : target === "sample" ? settle(request<Trip>("/sample")) : undefined,
   };

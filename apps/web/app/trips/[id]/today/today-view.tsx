@@ -13,17 +13,20 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
   const [trip, setTrip] = useState<Trip>();
   const [failure, setFailure] = useState<"auth" | "access" | "offline">();
   const [retry, setRetry] = useState(0);
+  const [storageFailed, setStorageFailed] = useState(false);
   const [online, setOnline] = useState(true);
 
   useEffect(() => {
     // Production only: in development the app's files change on every edit, so a kept copy would go stale.
     if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator)
       navigator.serviceWorker.register("/trip-mode-sw.js").catch(() => { /* trip mode still works online */ });
+    const storage = (event: MessageEvent) => { if (event.data === "offline-unavailable") setStorageFailed(true); };
+    navigator.serviceWorker?.addEventListener("message", storage);
     const update = () => setOnline(navigator.onLine);
     update();
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
-    return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
+    return () => { navigator.serviceWorker?.removeEventListener("message", storage); window.removeEventListener("online", update); window.removeEventListener("offline", update); };
   }, []);
 
   useEffect(() => {
@@ -57,6 +60,7 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
   return <AtlasPage active="today" tripId={trip.id} canManage={trip.role !== "viewer"}>
     <div className="today-view">
     <AtlasBreadcrumb tripName={trip.name}>Trip mode</AtlasBreadcrumb>
+    {storageFailed && <p role="alert">Offline saving failed. Download a copy before you go.</p>}
     {!online && <p className="today-offline" role="status">You are offline. This is the copy saved on this device the last time trip mode was opened, so recent changes may be missing.</p>}
     <div className={"atlas-trip-header today-view-header" + (city ? " with-photo" : "")}>
       {city && <Image src={city === "lisbon" ? "/lisbon.webp" : "/chengdu.jpg"} alt="" fill sizes="(max-width: 720px) 100vw, 760px" />}

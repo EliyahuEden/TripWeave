@@ -72,7 +72,7 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
         visit_checks: dict[str, list[str]] = {}
         step_free = turn.step_free or args.get("check_step_free") is True or traveller_style(db, trip, turn.request_text, turn.home_id).step_free
         try:
-            changes, warnings = itinerary_edits.apply(
+            changes, warnings = turn.apply(
                 db, trip, turn.actor_id, operations, turn.refs, long_travel=long_travel,
                 review=visit_checks, step_free=step_free,
             )
@@ -83,7 +83,7 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
             db.rollback()
             detail = getattr(exc, "detail", None)
             return {"error": detail if isinstance(detail, str) else "The change could not be saved.", "applied": False}
-        db.commit()
+        turn.commit(db, trip)
         if turn.base_revision is None:
             turn.base_revision = before
         turn.applied_revision = trip.revision
