@@ -31,8 +31,8 @@ MALL = re.compile(r"\b(mall|lumine|parco|marui|station|building|plaza|outlet|t-?
 # A bookable tour or class is an activity to arrange, not a place to be at a time.
 TOUR = re.compile(r"\b(tours?|classes|class|workshops?|cruises?|rentals?|experiences?)\b", re.IGNORECASE)
 # A part of a bigger place that is already a stop, or a street named for the one beside it: not a visit of its own.
-SUB_PLACE = re.compile(r"\b(corridor|central) street\b|\b\d{1,2}f\b|\b\d+ plaza\b|\b(south|north|east|west) (gate|exit|entrance)\b",
-                       re.IGNORECASE)
+SUB_PLACE = re.compile(r"\b(corridor|central) street\b|\b\d{1,2}f\b|\b\d+ plaza\b|\b(south|north|east|west) (gate|exit|entrance)\b|"
+                       r"\b(entrance|exit)\s*$", re.IGNORECASE)  # a way in or out is never the visit itself
 ENTRANCE = re.compile(r"\b(gate|approach|entrance|torii|statue)\b", re.IGNORECASE)
 # Places that commonly sell timed tickets. The note only tells the traveller to check; it states no rule.
 TICKETED = re.compile(
@@ -393,6 +393,11 @@ def same_complex(a: dict, b: dict) -> bool:
     return bool(first and second and first.group().casefold() == second.group().casefold())
 
 
+def _name_key(name: str) -> str:
+    """Letters and digits only, so spacing, hyphens and accents do not hide one name inside another."""
+    return re.sub(r"[\W_]+", "", planning_style.plain(name))
+
+
 def same_landmark(a: dict, b: dict) -> bool:
     """One name inside the other and the two within 700 m: "Tokyo Skytree" and "Tokyo Skytree Town" are one visit."""
     if any(place.get("latitude") is None or place.get("longitude") is None for place in (a, b)):
@@ -404,10 +409,14 @@ def same_landmark(a: dict, b: dict) -> bool:
     squares = [bool(SQUARE.search(place["name"])) for place in (a, b)]
     if meters <= 150 and squares.count(True) == 1 and not any(place.get("category") in ("Food", "Stay") for place in (a, b)):
         return True
-    short, long = sorted((a["name"].casefold().strip(), b["name"].casefold().strip()), key=len)
-    if len(short) < 8 or short not in long:
+    short, long = sorted((a, b), key=lambda place: len(_name_key(place["name"])))
+    inner, outer = _name_key(short["name"]), _name_key(long["name"])
+    if not inner or inner not in outer:
         return False
-    return meters <= 700
+    # A gate or statue carrying its sight's name ("Senso-ji Hozomon Gate") is part of that visit, however short the name.
+    if len(inner) >= 5 and ENTRANCE.search(long["name"]):
+        return meters <= SAME_VISIT_METERS
+    return len(inner) >= 8 and meters <= 700
 
 
 def book_ahead(names: list[str]) -> list[str]:

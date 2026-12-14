@@ -1,3 +1,4 @@
+import pytest
 import json
 from datetime import date
 
@@ -1219,3 +1220,42 @@ def test_the_assistant_answers_on_a_trip_without_dates_and_asks_for_dates_before
     assert saved.get("applied") is not True, saved
     assert seen["trip"]["destinations"] == ["Bucharest"] and seen["days"] == []
     assert seen["dates_needed"] is True
+
+
+def spot(name, north=0.0, category="Sightseeing"):
+    return {"name": name, "latitude": 35.7 + north / 111_320, "longitude": 139.8, "category": category}
+
+
+def test_spacing_accents_and_a_named_gate_do_not_hide_a_second_visit():
+    # Both pairs were saved as two stops in a live Tokyo run.
+    assert day_checks.same_landmark(spot("Matsuchiyama Shoden"), spot("Matsuchiyamashoden Park", 60, "Nature"))
+    assert day_checks.same_landmark(spot("Sensō-ji"), spot("Senso-ji Hozomon Gate", 80))
+    assert not day_checks.same_landmark(spot("Sensō-ji"), spot("Senso-ji Hozomon Gate", 900))
+    assert not day_checks.same_landmark(spot("Sensō-ji"), spot("Asakusa Shrine", 80))
+    assert not day_checks.same_landmark(spot("Sensō-ji"), spot("Sensoji Museum", 80))  # not a gate: the name is too short
+
+
+@pytest.mark.parametrize("name,refused", [
+    ("Kenninji Temple main entrance", True), ("Old Fort Exit", True),
+    ("Brandenburg Gate", False), ("The Entrance Gallery", False),
+])
+def test_a_way_in_is_not_a_visit_but_a_famous_gate_is(name, refused):
+    assert bool(day_checks.SUB_PLACE.search(name)) is refused
+
+
+@pytest.mark.parametrize("order", [("Sensō-ji", "Senso-ji Hozomon Gate"), ("Senso-ji Hozomon Gate", "Sensō-ji")])
+def test_of_a_sight_and_its_gate_added_together_the_gate_is_left_out(tmp_path, monkeypatch, order):
+    from types import SimpleNamespace
+
+    from sqlalchemy import create_engine
+    from tripweave import assistant_review
+    from tripweave.models import Base
+
+    engine = create_engine(f"sqlite:///{(tmp_path / 'gate.sqlite3').as_posix()}")
+    Base.metadata.create_all(engine)
+    refs = {f"P{n}": SimpleNamespace(name=name, kind="attraction", category="Sightseeing") for n, name in enumerate(order)}
+    cards = {f"P{n}": {"latitude": 35.7148, "longitude": 139.7967} for n in range(2)}
+    turn = SimpleNamespace(engine=engine, trip_id="t", request_text="Plan day 1", refs=refs, cards=cards)
+    reason, op = assistant_review._same_landmark(turn, [{"action": "add", "place_ref": ref} for ref in refs])
+    engine.dispose()
+    assert refs[op["place_ref"]].name == "Senso-ji Hozomon Gate" and "same visit" in reason

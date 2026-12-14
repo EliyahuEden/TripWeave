@@ -5,8 +5,8 @@ December 14, 2026, on commit 06ebf64. Plan: [CLAUDE_HANDOFF.md](../../CLAUDE_HAN
 [visual opportunities](third-audit-7586a3c/BEFORE_AFTER_OPPORTUNITIES.md). The historical reports were not edited.
 
 **Pushed to `main` as `da2f334` and `ccc53dd`; not deployed.** `da2f334` alone is missing one line in
-`evals/plan_eval.py`, which `ccc53dd` restores. No paid provider was called (budget used: $0). All ten items are implemented
-and checked locally, with scripted models and stand-in providers. None has been checked against live OpenAI or Google.
+`evals/plan_eval.py`, which `ccc53dd` restores. All ten items are implemented and checked locally, with scripted models and
+stand-in providers. One paid run with real OpenAI and Google followed, with the owner's approval (see "Live run").
 The CI result for the push has not been checked.
 
 ## Results
@@ -37,7 +37,7 @@ The four extra skips are the two Trip mode tests (on both widths) that skip afte
   result classes, refusals and time. Unobserved values are `null` or listed as missing. A case that crashes stays in the
   report with its cost, and the command exits 1. New `--out` option.
 - **Tests:** `test_evals.py` (help, refused paid run, stand-in multi-day run, failing case).
-- **Risk:** the paid path has only run against stand-ins.
+- **Live:** the paid path ran all seven cases with no errored case.
 
 ### T09 · Empty and wrong-date outcomes are counted — done
 - **Changed:** `evals/{plan_eval,travel_outcomes}.py`, `docs/evaluation.md`. Rubric is now `saved-days-v3`.
@@ -52,8 +52,9 @@ The four extra skips are the two Trip mode tests (on both widths) that skip afte
   stops. If the model gives up without trying to save, it gets one fresh read of the day (at most one per turn, so one extra
   model call). The server log records each tool's result class and whether day rules were in context.
 - **Tests:** six-day Bucharest Friday with four searches, no market and a locked stop (`test_day_requirements.py`).
-- **Risk:** the original live refusal was never reproduced with a real model. The reply schema gained a required
-  `needs_answer` field that has not been sent to the real API.
+- **Risk:** the original live refusal was never reproduced with a real model. In the live run Friday saved on the first
+  try without the extra read, so that path is still tested only with a scripted model. The API accepted the new
+  `needs_answer` field.
 
 ### T03 · A saved change is not a finished day — done
 - **Changed:** new `day_requirements.py`, `assistant.py`.
@@ -114,10 +115,38 @@ The four extra skips are the two Trip mode tests (on both widths) that skip afte
 - **Screens:** [phone](third-audit-implementation-screens/locate-390.png) ·
   [desktop](third-audit-implementation-screens/locate-1440.png) (before: [audit](third-audit-7586a3c/screens/locations-390.jpg))
 
+## Live run
+
+December 14, 2026, real OpenAI and Google Places, the seven `REAL_CASES` once each:
+[results](live-run-2026-12-14/real.json). Reserved $2.93 at the configured maximum prices; no invoice was checked.
+
+| Measure | Third audit | This run |
+|---|---:|---:|
+| Requested days with visits | 6 of 7 | 7 of 7 |
+| Both meals where asked | 5 of 5 | 5 of 5 |
+| Hard schedule conflicts | 0 | 0 |
+| Verdicts | 4 pass, 2 review, 1 empty | 4 pass, 3 review |
+| Visits saved | 41 | 47 |
+
+One run of each request shows what happens, not a rate, and the rubric changed, so no quality gain is claimed.
+
+Seen working live: the original Bucharest Friday saved (it failed twice before), the missing Kyoto garden was named, and
+Tokyo Skytree came back as a sight, not nature.
+
+Flaws in the saved days, outside T01–T10:
+- **Fixed:** Tokyo had one place twice, "Matsuchiyama Shoden" and "Matsuchiyamashoden Park". Name matching now ignores
+  spacing, hyphens and accents.
+- **Fixed:** parts of a sight were saved as their own stops (Senso-ji's Hozomon Gate, "Kenninji Temple main entrance"). A
+  gate or statue carrying its sight's name now counts as that visit, and a stop named as an entrance or exit is refused.
+- **Not fixed:** Lisbon and Tokyo zig-zag (3.8 km where 2.0 would do; 4.4 where 3.2 would do).
+
+The two fixes are tested with stand-ins (565 API tests pass), not with another paid run.
+
+The run does not record day outcomes or exercise the panel, retry or map changes; those rest on the local tests.
+
 ## Still to check outside this machine
 
-1. A paid run with the repaired harness, after approving a budget. Repeat matched requests, including the Bucharest Friday,
-   and have two people score blinded ballots. No quality gain is claimed yet.
+1. Repeat the matched requests several times and have two people score blinded ballots.
 2. A disposable deployment database: worker takeover, simultaneous edits, restart while saving.
 3. A service-worker upgrade between two builds.
 4. A real phone (keyboard, screen reader, the pinned panel), account linking and inbox flows.

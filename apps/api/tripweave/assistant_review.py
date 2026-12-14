@@ -256,7 +256,12 @@ def _same_landmark(turn: Turn, operations: list) -> tuple[str, dict] | None:
             select(Place.name, Place.latitude, Place.longitude, Place.category)
             .join(Activity, Activity.place_id == Place.id).where(Activity.trip_id == turn.trip_id)) if cat not in ("Food", "Stay")]
     asked = turn.request_text.casefold()
-    for op in operations:
+    # Gates and entrances are looked at last, so of a sight and its gate added together it is the gate that is left out.
+    def is_part(op) -> bool:
+        ref = turn.refs.get(str(op.get("place_ref"))) if isinstance(op, dict) else None
+        return bool(ref and day_checks.ENTRANCE.search(ref.name))
+
+    for op in sorted(operations, key=is_part):
         # Only adds: a replace may swap the very twin out.
         ref = turn.refs.get(str(op.get("place_ref"))) if isinstance(op, dict) and op.get("action") == "add" else None
         if ref is None or ref.kind == "hotel" or ref.category in ("Food", "Stay") or ref.name.casefold() in asked:
