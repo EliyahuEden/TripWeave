@@ -187,6 +187,7 @@ class RecordingModel:
 
     def _observe(self, items):
         outputs = [item.get("output") for item in items if item.get("type") == "function_call_output"]
+        for raw in outputs[self._read:]:
             name = self.waiting.pop(0) if self.waiting else "unknown"
             try:
                 result = json.loads(raw)
