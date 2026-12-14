@@ -22,7 +22,7 @@ class StarterBrief(Payload):
     protect_arrival: bool = False
     interests: list[Category] = Field(default_factory=list, max_length=6)
     must_visit: list[str] = Field(default_factory=list, max_length=3)
-    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)] = ""
+    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] = ""  # as long as a trip request
     places: list[DraftPlace] = Field(default_factory=list, max_length=30)
 
 

@@ -170,6 +170,8 @@ class TripSummary(BaseModel):
     role: Literal["owner", "editor", "viewer"]
     daily_limit_minutes: int | None = None
     preferred_daily_minutes: int | None = None
+    # The app chose these dates for a flexible request; left out once the traveller has chosen.
+    placeholder_dates: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class TripCard(TripSummary):
@@ -217,6 +219,17 @@ class TripNotesUpdate(Revision):
     notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
 
 
+class ChooseDates(Revision):
+    start_date: date
+
+
+class Retimed(BaseModel):
+    activity_id: str
+    name: str
+    old_start_time: time
+    start_time: time
+
+
 class TripView(TripSummary):
     preferences: TripPreferences | None = None
     stages: list[TripStage] = Field(default_factory=list)
@@ -224,6 +237,9 @@ class TripView(TripSummary):
     activities: list[ActivityView]
     notes: str = ""
     travel_time_status: Literal["unknown", "estimated", "partially_estimated", "stale"] = "unknown"
+    # Set only by a move: the times it changed to keep the day in order, or why it left them as they were.
+    retimed: list[Retimed] | None = Field(default=None, exclude_if=lambda value: value is None)
+    time_note: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SamplePlace(PlaceInput):

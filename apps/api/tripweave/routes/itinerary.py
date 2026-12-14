@@ -5,7 +5,7 @@ from datetime import date, time
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import select
 
-from .. import assistant, itinerary_edits, schemas, trip_copy, trips
+from .. import assistant, day_order, itinerary_edits, schemas, trip_copy, trips
 from ..catalog import CATALOG
 from .context import AppContext
 from ..models import Activity, Place
@@ -77,10 +77,17 @@ def register(app: FastAPI, ctx: AppContext) -> None:
             for index, row in enumerate(row for row in trips.activity_rows(db, trip_id, old_day) if row.id != activity_id):
                 row.position = index
         activity.day = data.day
-        target.insert(data.position, activity)
+        position = data.position
+        if old_day != data.day and position == len(target):
+            # "Move to another day" lands at the end; a stop whose time is free there keeps it and takes its place.
+            position = day_order.slot(db, trip, data.day, activity, target)
+        target.insert(position, activity)
         for index, row in enumerate(target):
             row.position = index
-        return finish(db, trip, role)
+        retimed, note = day_order.apply(db, trip, data.day, target)
+        view = finish(db, trip, role)
+        view.retimed, view.time_note = retimed or None, note
+        return view
 
     @app.post("/api/v1/trips/{trip_id}/days/swap")
     def swap_days(trip_id: str, data: schemas.SwapDays, user: Actor, db: DB) -> schemas.TripView:

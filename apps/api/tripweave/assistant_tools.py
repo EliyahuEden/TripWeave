@@ -104,20 +104,21 @@ def _get_itinerary(turn: Turn) -> dict:
                         for day, stops in by_day.items() for stop in stops
                         if turn.context and stop["activity_id"] == turn.context.activity_id and day in days), None)
         style = traveller_style(db, trip, turn.request_text, turn.home_id)
+        chosen = bool(trip.start_date) and not trip.placeholder_dates
         return {
             "trip": {"name": trip.name, "destinations": destinations, "timezone": trip.timezone, "revision": trip.revision,
                      "start_date": str(trip.start_date) if trip.start_date else None,
                      "end_date": str(trip.end_date) if trip.end_date else None, "days": len(days),
                      "preferences": trip.preferences or {}, "brief": {k: v for k, v in brief.items() if k in (
                          "pace", "interests", "themes", "companions", "budget", "notes", "travelers")},
-                     "stages": trip.stages or [], **({"traveller_wishes": wishes} if (wishes := planning_style.summary(style)) else {}),
+                     "stages": trip.stages or [], **({"sample_dates": True} if trip.placeholder_dates else {}), **({"traveller_wishes": wishes} if (wishes := planning_style.summary(style)) else {}),
                      # Places the traveller named that no day has yet: plan each on a day near it, or say why not.
                      **({"must_see_not_planned": missing} if (missing := [name for name in style.must_see if not any(
                          planning_style.mentions(stop["name"], (name,)) for stops in by_day.values() for stop in stops)]) else {})},
             "days": _with_outline(turn, db, trip.preferences or {}, _with_rules(style, trip.preferences or {}, brief, [
-                {"day": index + 1, "date": str(day), "weekday": day.strftime("%A") if trip.start_date else None, "city": city,
-                 **({"sunset": dusk} if (dusk := _sunset(city, day, trip.timezone)) else {}),
-                 **({"weather": sky} if (sky := _weather(city, day, trip.timezone)) else {}), "stops": by_day.get(day, [])}
+                {"day": index + 1, "date": str(day), "weekday": day.strftime("%A") if chosen else None, "city": city,
+                 **({"sunset": dusk} if chosen and (dusk := _sunset(city, day, trip.timezone)) else {}),
+                 **({"weather": sky} if chosen and (sky := _weather(city, day, trip.timezone)) else {}), "stops": by_day.get(day, [])}
                 for index, (day, city) in enumerate(zip(days, _day_cities(destinations, trip.stages, days)))])),
             "fixed_commitments": [
                 {"title": row.title, "from": row.start_zone and f"{row.starts_at.replace(tzinfo=UTC).astimezone(ZoneInfo(row.start_zone)):%Y-%m-%d %H:%M}",
@@ -160,6 +161,8 @@ def _with_rules(style: planning_style.Style, preferences: dict, brief: dict, day
 
 def trip_weather(db: Session, trip: Trip, role: str) -> list[dict]:
     """The forecast for each trip day MET covers, in the city the day is in: the same figures the AI plans with."""
+    if trip.placeholder_dates:
+        return []
     destinations = trips.destination_names(db, trip)
     days = itinerary_edits.trip_days(db, trip)
     return [{"date": str(day), "city": city, **sky}
@@ -169,6 +172,8 @@ def trip_weather(db: Session, trip: Trip, role: str) -> list[dict]:
 
 def trip_daylight(db: Session, trip: Trip, role: str) -> list[dict]:
     """Sunrise and sunset for every trip day, in the city the day is in and its local time. Worked out, not fetched."""
+    if trip.placeholder_dates:
+        return []
     destinations = trips.destination_names(db, trip)
     days = itinerary_edits.trip_days(db, trip)
     zones = trips.stage_zones(trip.stages)

@@ -43,6 +43,7 @@ def summary(db: Session, trip: Trip, role: str) -> TripSummary:
         end_date=trip.end_date, timezone=trip.timezone, revision=trip.revision,
         sample=trip.sample, archived=trip.archived, role=role,
         daily_limit_minutes=trip.daily_limit_minutes, preferred_daily_minutes=trip.preferred_daily_minutes,
+        placeholder_dates=trip.placeholder_dates,
     )
 
 
@@ -67,7 +68,8 @@ def detail(db: Session, trip: Trip, role: str) -> TripView:
             place=PlaceView(name=place.name, category=place.category, latitude=place.latitude,
                             longitude=place.longitude, source=place.source, provider_place_id=place.provider_place_id,
                             recorded_at=place.recorded_at.replace(tzinfo=UTC).isoformat(),
-                            **place_search.cached_visit_details(place.provider_place_id, activity.day.strftime("%A")),
+                            **({} if trip.placeholder_dates else  # a weekday's hours mean nothing on a date nobody chose
+                               place_search.cached_visit_details(place.provider_place_id, activity.day.strftime("%A"))),
                             hours_status="unknown" if hours is None else
                             "estimated" if hours.expires_at > checked_at and hours.timezone == zones.get(activity.day, trip.timezone) else "stale"),
         )

@@ -133,6 +133,8 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         trip, role = trips.trip_access(db, trip_id, user.id)
         if not trip.start_date <= day <= trip.end_date:
             raise HTTPException(422, "Choose a day within the trip dates.")
+        if trip.placeholder_dates:
+            return None
         contact = os.getenv("TRIPWEAVE_MET_WEATHER_CONTACT", "")
         if not contact or not weather.supported_day(trips.summary(db, trip, role).destinations, trip.stages or [], day):
             return None

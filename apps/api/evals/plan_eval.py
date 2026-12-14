@@ -72,16 +72,32 @@ def _day(*starts: str) -> list[dict]:
     return [_add(f"P{index}", start) for index, start in enumerate(starts, start=1)]
 
 
+def _full_search() -> list[dict]:
+    """Three kinds of place, so a clean day has sights, a museum, a park and two meals to choose from."""
+    return [_search(), _search("museum", "city museums", n=11), _search("park", "city parks", n=12)]
+
+
+def _full_day(*starts: str) -> list[dict]:
+    """A day that meets the rubric: two sights, a museum and a park around lunch and dinner."""
+    refs = ("P1", "P5", "P2", "P11", "P3", "P4")  # sight, museum, lunch, park, sight, dinner: one way across town
+    return [_add(ref, start) for ref, start in zip(refs, starts)]
+
+
 def scripted_cases() -> list[Case]:
     clean = "Plan day 1 with sights, lunch and dinner."
     return [
-        Case("clean-lisbon-4", "lisbon", clean, [[_search()], [_save(*_day("09:30", "12:30", "15:00", "19:30"))], [_reply()]]),
-        Case("clean-lisbon-3", "lisbon", clean, [[_search()], [_save(*_day("10:00", "13:00", "19:00"))], [_reply()]]),
-        Case("clean-rome-4", "rome", clean, [[_search()], [_save(*_day("09:00", "12:30", "15:30", "20:00"))], [_reply()]]),
-        Case("clean-rome-2-saves", "rome", clean, [[_search()], [_save(*_day("09:00", "12:30"))],
-                                                   [_save(_add("P3", "15:30"), _add("P4", "19:30"), n=3)], [_reply()]]),
-        Case("clean-tokyo-3", "tokyo", clean, [[_search()], [_save(*_day("09:00", "12:00", "18:30"))], [_reply()]]),
-        Case("clean-untimed", "lisbon", clean, [[_search()], [_save(*_day(None, None, None))], [_reply()]]),
+        Case("clean-lisbon-4", "lisbon", clean, [_full_search(), [_save(*_full_day(
+            "09:30", "11:15", "13:00", "14:45", "16:30", "19:30"))], [_reply()]]),
+        Case("clean-lisbon-3", "lisbon", clean, [_full_search(), [_save(*_full_day(
+            "09:00", "10:45", "12:30", "14:15", "16:00", "19:00"))], [_reply()]]),
+        Case("clean-rome-4", "rome", clean, [_full_search(), [_save(*_full_day(
+            "09:00", "10:45", "12:30", "14:30", "16:30", "20:00"))], [_reply()]]),
+        Case("clean-rome-2-saves", "rome", clean, [_full_search(), [_save(_add("P1", "09:00"), _add("P5", "10:45"), _add("P2", "12:30"))],
+                                                   [_save(_add("P11", "14:15"), _add("P3", "16:00"), _add("P4", "19:30"), n=3)], [_reply()]]),
+        Case("clean-tokyo-3", "tokyo", clean, [_full_search(), [_save(*_full_day(
+            "09:00", "10:45", "12:30", "14:15", "16:00", "18:30"))], [_reply()]]),
+        Case("clean-untimed", "lisbon", "Plan day 1 with sights. Keep meals flexible.",
+             [_full_search(), [_save(_add("P1", None), _add("P5", None), _add("P11", None), _add("P3", None))], [_reply()]]),
         Case("invented-ref", "lisbon", clean, [[_search()], [_save(_add("P1", "10:00"), _add("P42", "13:00"))],
                                                [_save(_add("P1", "10:00"), _add("P2", "13:00"), n=3)], [_reply()]],
              expect="Unknown place_ref"),
@@ -225,8 +241,9 @@ class FakePlaces:
         base = KYOTO if self.far or center is None else (center.latitude, center.longitude)
         food = kind in {"restaurant", "cafe"}
         stem = re.sub(r"[^A-Za-z0-9]", "", query)
+        other = kind if kind in {"museum", "park"} else "tourist_attraction"
         return [self._place(f"{stem}{index}x{round(base[0] * 100)}", f"{query.title()} {index + 1}", base, index,
-                            "lodging" if kind == "hotel" else "restaurant" if food or index in (1, 3) else "tourist_attraction",
+                            "lodging" if kind == "hotel" else "restaurant" if food or index in (1, 3) else other,
                             kind) for index in range(4)]
 
     def _place(self, pid, name, base, index, google_type, kind):

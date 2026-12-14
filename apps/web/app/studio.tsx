@@ -12,6 +12,7 @@ import { useRouter } from "next/navigation";
 import { AtlasLoading } from "./atlas-feedback";
 import { atlasCity } from "./atlas-shell";
 import { StudioMenu } from "./studio-menu";
+import { SampleDates } from "./sample-dates";
 import { PhotoCredit } from "./public-shell";
 import { sampleHref, studioHref, studioTarget, tripReturn } from "./journey-routes";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
@@ -79,6 +80,8 @@ export default function Studio() {
   const [verificationPending, setVerificationPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
+  const [expired, setExpired] = useState(false);
+  const interrupted = useRef<(() => void) | null>(null); // the edit a lapsed session stopped, run again after sign-in
   const dragId = useRef<string | null>(null);
   const [dropDate, setDropDate] = useState("");
   const [error, setError] = useState("");
@@ -295,6 +298,13 @@ export default function Studio() {
       await operation();
       return true;
     } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401 && identity && modal !== "sign-in" && modal !== "sign-up") {
+        interrupted.current = () => void run(operation, refresh, reportError);
+        setExpired(true);
+        setSignInRequired(true);
+        open("sign-in");
+        return false;
+      }
       reportError(cause instanceof Error ? cause.message : "Unable to save. Try again.");
       if (refresh && trip && cause instanceof ApiError && cause.status === 409) {
         try { sync(await request<Trip>("/trips/" + trip.id)); }
@@ -339,6 +349,7 @@ export default function Studio() {
           if (active) { sync(updated); setNotice("Trip updated"); }
         }
       } catch (cause) {
+        if (active && cause instanceof ApiError && cause.status === 401) setExpired(true);
         if (active && cause instanceof ApiError && cause.status === 404) {
           setTrips(rows => rows.filter(row => row.id !== liveTripId));
           setTrip(null);
@@ -421,7 +432,9 @@ export default function Studio() {
       if (result.verification_required) { setVerificationPending(true); return; }
       setIdentity(result);
       setSignInRequired(false);
+      setExpired(false);
       setModal(null);
+      if (interrupted.current) return; // stay on this trip; the stopped edit runs next
       const address = new URL(window.location.href);
       const next = tripReturn(address.searchParams.get("next"));
       if (next) {
@@ -431,6 +444,11 @@ export default function Studio() {
       if (address.searchParams.has("auth")) window.history.replaceState(null, "", "/studio");
       await boot();
       if (creationDraft) setModal("create");
+    }).then(signedIn => {
+      if (!signedIn) return;
+      const again = interrupted.current;
+      interrupted.current = null;
+      again?.();
     });
   }
 
@@ -648,6 +666,7 @@ export default function Studio() {
       setModal(null);
       setError("");
       setSignInRequired(false);
+      interrupted.current = null;
       if (modal === "create") { setCreationDraft(undefined); setImportStart(false); setBriefStart(false); }
       const address = new URL(window.location.href);
       if (trip && (address.searchParams.has("auth") || address.searchParams.has("start"))) {
@@ -670,6 +689,20 @@ export default function Studio() {
             setNotice("Trip archived");
           }, true)}>Archive trip</button>}
       </>}
+      {trip && modal === "dates" && <form onSubmit={event => {
+        event.preventDefault();
+        const start_date = String(new FormData(event.currentTarget).get("start"));
+        void run(async () => {
+          sync(await request<Trip>("/trips/" + trip.id + "/dates", "POST", { start_date, revision: trip.revision }));
+          setHistory(undefined);
+          setModal(null);
+          setNotice("Dates saved");
+        }, true);
+      }}>
+        <p className="atlas-muted">Every stop keeps its day number. The trip stays {tripDays(trip).length} days long.</p>
+        <label>Start date<input type="date" name="start" required /></label>
+        <button className="button primary form-submit" disabled={busy}>Use these dates</button>
+      </form>}
       {trip && <TripPanel modal={modal} trip={trip} editable={editable} busy={busy} onTrip={sync} onBusy={setBusy}
         onLimits={limits => void run(async () => {
           sync(await request<Trip>("/trips/" + trip.id + "/planning-limits", "PUT", { revision: trip.revision, ...limits }));
@@ -711,7 +744,7 @@ export default function Studio() {
       {editable && menuAction("trip", "Trip details", Pencil)}
       {editable && menuAction("history", "Trip history", History)}
       {editable && trip.role === "owner" && menuAction("access", "People & sharing", Share2)}
-      {trip.activities.length > 0 && <a href={`/api/v1/trips/${trip.id}/calendar`} download
+      {trip.activities.length > 0 && !trip.placeholder_dates && <a href={`/api/v1/trips/${trip.id}/calendar`} download
         onClick={event => (event.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open")}>
         <CalendarPlus size={16} aria-hidden="true" /><span>Add to calendar</span></a>}
     </nav>}
@@ -769,8 +802,12 @@ export default function Studio() {
       {editable ? <button type="button" className="tp-trip-dates" onClick={() => open("trip")} disabled={busy} title="Edit trip dates">
         <CalendarDays size={15} aria-hidden="true" />{dateRange(trip)}</button> :
         <span className="tp-trip-dates"><CalendarDays size={15} aria-hidden="true" />{dateRange(trip)}</span>}
+      {trip.placeholder_dates && <><SampleDates />{editable &&
+        <button type="button" className="tp-link-button" disabled={busy} onClick={() => open("dates")}>Choose dates</button>}</>}
       {trip.destinations.length > 0 && <span className="tp-trip-places"><MapPin size={14} aria-hidden="true" /><span>{trip.destinations.join(" · ")}</span></span>}
-      <span className="tp-save-state" role="status" data-notice={notice ? "" : undefined}>{notice ? <><Check size={14} aria-hidden="true" /> {notice}</> :
+      <span className="tp-save-state" role="status" data-notice={notice || expired ? "" : undefined}>{expired ?
+        <>Signed out · <button type="button" className="tp-link-button" onClick={() => { setSignInRequired(true); open("sign-in"); }}>Sign in again</button></> :
+        notice ? <><Check size={14} aria-hidden="true" /> {notice}</> :
         preview ? "Sample itinerary" : trip.archived ? "Archived trip" : <><span className="status-dot" /> {trip.role === "viewer" ? "Viewer access" : trip.role === "editor" ? "Editor access" : "Saved"}</>}</span>
     </div>
   </>;
@@ -781,7 +818,7 @@ export default function Studio() {
     {editable && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("trip")} aria-label="Trip details" title="Trip details"><Pencil size={16} aria-hidden="true" /></button>}
     {editable && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("history")} aria-label="Trip history" title="Trip history"><History size={17} aria-hidden="true" /></button>}
     {editable && trip.role === "owner" && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("access")} aria-label="People & sharing" title="People & sharing"><Share2 size={17} aria-hidden="true" /></button>}
-    {!preview && trip.activities.length > 0 && <a className="tp-icon-button" href={`/api/v1/trips/${trip.id}/calendar`} download
+    {!preview && trip.activities.length > 0 && !trip.placeholder_dates && <a className="tp-icon-button" href={`/api/v1/trips/${trip.id}/calendar`} download
       aria-label="Add to calendar" title="Add to calendar"><CalendarPlus size={17} aria-hidden="true" /></a>}
     {trip.archived && trip.role === "owner" && <button className="button secondary" disabled={busy}
       onClick={() => void run(async () => {
@@ -934,12 +971,18 @@ export default function Studio() {
       {timelineEditable && <button className="button secondary tp-add" onClick={() => open("activity")} disabled={busy}><Plus size={15} aria-hidden="true" /> Add activity</button>}
     </div>
     {inlineComparison && (planningError ? <p className="message error" role="alert">{planningError}</p> :
-      (proposal?.route?.day === day || (proposal?.unavailable && !proposal.route)) && proposalReview)}
+      proposal && (proposal.route?.day === day || (!proposal.route && (!proposal.changes.length ||
+        proposal.changes.some(change => activities.some(activity => activity.id === change.activity_id))))) && proposalReview)}
     {!!commitments.length && <section className="studio-fixed-items" aria-label="Fixed commitments for this day">
       {commitments.map(item => <div key={item.id}><LockKeyhole size={14} aria-hidden="true" />
         <span><strong>{item.title}</strong><small>{item.trip_day === day ?
           item.start.time.slice(0, 5) + " · " + item.start.timezone : "Continues today"} · {item.category ?? item.kind}</small></span></div>)}
     </section>}
+    {(trip.retimed || trip.time_note) && <p className="tp-travel-notice tp-retimed" role="status">
+      {trip.time_note ?? "New times for the new order: " + trip.retimed!.map(item => `${item.name} ${item.start_time.slice(0, 5)}`).join(", ") + "."}
+      {trip.retimed && history?.revision === trip.revision && <button type="button" className="tp-link-button" disabled={busy}
+        onClick={() => restoreEdit("past")}><Undo2 size={14} aria-hidden="true" /> Undo</button>}
+    </p>}
     {currentRoutes === "daily-limit" && <p className="tp-travel-notice" role="status">Live travel times paused until tomorrow. Showing estimates.</p>}
     {activities.length > 0 && <p id="stop-keys" className="sr-only">Up and Down arrows go between stops. Left and Right reach
       the directions and photo credit links.{timelineEditable && " Alt with Up or Down moves the stop earlier or later."}</p>}

@@ -183,7 +183,7 @@ export function StarterWorkspace({ trip, catalog, onTrip, onRevision, busy, stan
           <details><summary>Group details</summary>
             <label>Travelers<input type="number" min="1" max="20" required value={brief.travelers}
               onChange={event => setBrief({ ...brief, travelers: event.target.valueAsNumber })} /></label>
-            <label>Notes for your trip editors<textarea value={brief.notes} rows={2} maxLength={400}
+            <label>Notes for your trip editors<textarea value={brief.notes} rows={2} maxLength={600}
               onChange={event => setBrief({ ...brief, notes: event.target.value })} /></label>
             <small>Group size and notes are saved for reference. This starter uses the pace, dates and place choices above.</small>
           </details>

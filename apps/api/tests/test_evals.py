@@ -41,6 +41,9 @@ def test_every_scripted_planning_mistake_is_caught_and_saved_days_hold_up(tmp_pa
     assert 0 < result["grounded"] <= result["covered"] < 24
     assert all(not row["grounded"] for row in rows if not row["stops"])
     assert all(row["grounded"] for row in rows if row["id"].startswith("clean-"))
+    # The rubric's false alarms: a plan with nothing wrong in it has to pass.
+    clean = {row["id"]: row["diagnostics"] for row in rows if row["id"].startswith("clean-") and row["verdict"] != "pass"}
+    assert not clean
 
 
 def test_reading_trip_requests_does_not_get_worse():

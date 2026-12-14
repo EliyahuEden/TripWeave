@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { SampleDates } from "../../../sample-dates";
 import { Printer } from "lucide-react";
 import { useEffect, useState } from "react";
 import { commitmentLabel } from "../../../journey-details";
@@ -37,7 +38,7 @@ export function PrintView({ id }: { id: string }) {
     </div>
     <header>
       <h1>{trip.name}</h1>
-      <p>{trip.destinations.join(" · ")} · {dateRange(trip)}</p>
+      <p>{trip.destinations.join(" · ")} · {dateRange(trip)}{trip.placeholder_dates && <> <SampleDates /></>}</p>
     </header>
     {tripDays(trip).map((day, index) => {
       const stops = trip.activities.filter(stop => stop.day === day).sort((a, b) => a.position - b.position);

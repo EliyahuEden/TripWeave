@@ -7,11 +7,11 @@ import { JourneyDetails } from "./journey-details";
 import { DailyLimitsForm, type Limits } from "./studio-forms";
 import type { Trip } from "./types";
 
-export type StudioModal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "history";
+export type StudioModal = "journey" | "import" | "create" | "trip" | "activity" | "sign-in" | "sign-up" | "limits" | "access" | "history" | "dates";
 
 const TITLES: Record<Exclude<StudioModal, "activity">, string> = {
   journey: "Commitments", import: "Import an itinerary", create: "Create a trip", trip: "Trip details", limits: "Daily planning limits",
-  access: "People & sharing", history: "Trip history", "sign-up": "Create an account", "sign-in": "Sign in",
+  access: "People & sharing", history: "Trip history", dates: "Choose travel dates", "sign-up": "Create an account", "sign-in": "Sign in",
 };
 
 export function dialogTitle(modal: StudioModal, editing: boolean) {

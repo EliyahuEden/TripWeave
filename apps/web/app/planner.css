@@ -1165,3 +1165,5 @@ button.tp-trip-dates:hover:not(:disabled) { background: var(--tp-hover); color: 
   .trip-full-name summary { padding: 6px 0; }
   .tp-start .tp-library-head p { display: none; }
 }
+.tp-studio .tp-retimed .tp-link-button { margin-inline-start: 8px; }
+.tp-sample-dates { display: inline-block; flex: none; padding: 1px 8px; border: 1px solid #e7841b; border-radius: 999px; color: #8a4a06; font-size: 12px; font-weight: 600; white-space: nowrap; }

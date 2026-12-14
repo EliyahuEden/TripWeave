@@ -5,10 +5,12 @@ import { CalendarDays, Globe2, MapPin } from "lucide-react";
 import { useEffect, useState } from "react";
 import { LinkShell, linkToken, watchLinkChange } from "../link-shell";
 import { ApiError, dateLabel, dateRange, request, tripDays } from "../types";
+import { SampleDates } from "../sample-dates";
 
 type Snapshot = {
   name: string; destinations: string[]; start_date: string; end_date: string; timezone: string; published_at: string;
   day_timezones?: Record<string, string>;
+  placeholder_dates?: boolean;
   activities: { day: string; name: string; category: string; duration_minutes: number; start_time: string | null; unresolved_start?: boolean }[];
 };
 
@@ -48,7 +50,7 @@ export function SharedItinerary() {
       <div className="banner-content">
         <span className="destination"><MapPin size={16} />{trip.destinations.join(" · ")}</span>
         <h1 id="shared-title">{trip.name}</h1>
-        <div className="trip-meta"><span><CalendarDays size={16} />{dateRange(trip)}</span>
+        <div className="trip-meta"><span><CalendarDays size={16} />{dateRange(trip)}{trip.placeholder_dates && <> <SampleDates /></>}</span>
           <span><Globe2 size={16} />{trip.timezone}</span></div>
       </div>
     </section>

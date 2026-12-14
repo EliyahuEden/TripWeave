@@ -14,6 +14,8 @@ plans and edits itineraries from real place, route and weather data.
   - `place_search.py`: Google Places API (New). `day_routes.py`: Google Routes API travel times per leg, with each
     transit ride's line and stops. See `docs/routes-and-transit.md` for the walking server and the Maps Embed key.
   - `optimizer.py` + `proposals.py`: the existing "Optimize route" day reordering. `feasibility.py`: schedule checks.
+  - `day_order.py`: retimes a day after a manual reorder and orders untimed days. `trip_dates.py`: moves a flexible trip from
+    its placeholder dates to chosen ones; while `placeholder_dates` is set, nothing may rely on those dates.
   - `trip_prompt.py`: reads a free-text trip request (dates, group size, pace, interests).
   - `planning_style.py`: the traveller's wishes (a day's focus, kinds to avoid, parts of the day kept free, meals, mornings)
     turned into each day's soft `plan_rules`. The checks, the server's gap filling and the model all read them; hard rules

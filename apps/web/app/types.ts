@@ -40,6 +40,8 @@ export type TripInput = {
 
 export type TripSummary = TripInput & {
   id: string;
+  /** The app chose the dates for a flexible request; the traveller has not yet. */
+  placeholder_dates?: boolean;
   revision: number;
   sample: boolean;
   archived: boolean;
@@ -87,7 +89,12 @@ export type TripStage = {
   destination: string; start_date: string; end_date: string; kind: "stay" | "travel" | "rest"; notes: string; timezone: string | null;
 };
 
+/** A time a move changed to keep the day in order. */
+export type Retimed = { activity_id: string; name: string; old_start_time: string; start_time: string };
 export type Trip = TripSummary & {
+  /** Present only in the answer to a move. */
+  retimed?: Retimed[];
+  time_note?: string;
   stages: TripStage[];
   activity_starts: Record<string, string>;
   activities: Activity[];
@@ -264,7 +271,8 @@ export type StarterVariant = {
 
 /** True when this browser has a session. Pages use it to skip account requests that would only fail for visitors. */
 export function signedIn(): Promise<boolean> {
-  return request<{ signed_in: boolean }>("/auth/session").then(value => value.signed_in, () => false);
+  // A failed request rejects: an API outage must not look like being signed out.
+  return request<{ signed_in: boolean }>("/auth/session").then(value => value.signed_in);
 }
 
 /** One day's forecast from MET Norway (high, low, rain between 08:00 and 20:00). */

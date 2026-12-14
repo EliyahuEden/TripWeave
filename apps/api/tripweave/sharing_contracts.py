@@ -91,3 +91,4 @@ class PublicItinerary(SharedView):
     timezone: str
     activities: list[PublicStop]
     day_timezones: dict[date, str] = Field(default_factory=dict)
+    placeholder_dates: bool = False

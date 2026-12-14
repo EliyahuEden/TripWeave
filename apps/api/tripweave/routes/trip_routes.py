@@ -5,7 +5,7 @@ from datetime import UTC
 from fastapi import FastAPI, HTTPException, Response
 from sqlalchemy import func, select
 
-from .. import commitments, intercity, itinerary_versions, schemas, sharing, sharing_contracts, travel_management, trip_calendar, trip_copy, trips
+from .. import commitments, intercity, itinerary_versions, schemas, sharing, sharing_contracts, travel_management, trip_calendar, trip_copy, trip_dates, trips
 from .context import AppContext
 from ..models import Activity, AuditEvent, Trip, TripMember, User
 
@@ -67,6 +67,8 @@ def register(app: FastAPI, ctx: AppContext) -> None:
     @app.get("/api/v1/trips/{trip_id}/calendar")
     def trip_calendar_file(trip_id: str, user: Actor, db: DB) -> Response:
         trip, _ = trips.trip_access(db, trip_id, user.id)
+        if trip.placeholder_dates:
+            raise HTTPException(409, "Choose your travel dates before adding this trip to a calendar.")
         return Response(trip_calendar.build(db, trip, trips.now().replace(tzinfo=UTC)), media_type="text/calendar; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{trip_calendar.filename(trip)}"'})
 
@@ -119,6 +121,8 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         trips.protect_activity_times(db, trip, data.timezone, zones)
         commitments.require_covered(db, trip.id, commitments.calendar(data.start_date, data.end_date, data.timezone, zones))
         trips.update_calendar(db, trip, data)
+        if (data.start_date, data.end_date) != (trip.start_date, trip.end_date):
+            trip.placeholder_dates = False  # the traveller has now chosen
         if trip.intercity_estimates:
             trip.intercity_estimates = intercity.keep_for_destinations(trip.intercity_estimates, data.destinations)
         for key in ("name", "start_date", "end_date", "timezone"):
@@ -126,6 +130,17 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         if "preferences" in data.model_fields_set:
             trip.preferences = data.preferences.model_dump() if data.preferences is not None else None
         return finish(db, trip, role)
+
+    @app.post("/api/v1/trips/{trip_id}/dates")
+    def choose_dates(trip_id: str, data: schemas.ChooseDates, user: Actor, db: DB) -> schemas.TripView:
+        """Replace placeholder dates: every stop keeps its day number."""
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        if not trip.placeholder_dates:
+            raise HTTPException(409, "This trip already has your dates. Change them in Trip details.")
+        closed = trip_dates.choose(db, trip, data, user.id)
+        view = finish(db, trip, role)
+        view.time_note = closed
+        return view
 
     @app.post("/api/v1/trips/{trip_id}/archive")
     def archive(trip_id: str, data: schemas.Revision, user: Actor, db: DB, archived: bool = True) -> schemas.TripView:

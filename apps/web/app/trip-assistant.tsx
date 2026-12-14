@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftRight, Check, CircleAlert, ExternalLink, Hotel, Landmark, LoaderCircle, MapPin, Moon, Plus, Send, Sparkles, Star, Sun, Sunrise, Undo2, Utensils } from "lucide-react";
+import { ArrowLeftRight, Check, CircleAlert, ExternalLink, Hotel, Landmark, LoaderCircle, MapPin, Moon, Plus, Send, Sparkles, Square, Star, Sun, Sunrise, Undo2, Utensils } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { UnfinishedDays, type Unfinished } from "./assistant-unfinished";
 import { placePhoto } from "./place-photography";
@@ -209,10 +209,10 @@ function ChangeReviewList({ review, message, onLocate }: {
   </div>;
 }
 
-function Answer({ onLocate, message, days, visits, editable, busy, onAdd, onMap, onReplace, onUndoDay }: {
+function Answer({ onLocate, message, days, visits, editable, busy, onAdd, onMap, onReplace, onUndoDay, onUndo }: {
   message: AssistantMessage; days: string[]; visits: Activity[]; editable: boolean; busy: boolean;
   onAdd: (card: PlaceCard, day: string) => void; onMap: (card: PlaceCard, day: string) => void; onReplace: (card: PlaceCard) => void;
-  onLocate: SelectProposal; onUndoDay: () => void;
+  onLocate: SelectProposal; onUndoDay: () => void; onUndo?: () => void;
 }) {
   const { content } = message;
   const places = content.places ?? {};
@@ -238,6 +238,8 @@ function Answer({ onLocate, message, days, visits, editable, busy, onAdd, onMap,
       {content.planned_days && message.state !== "undone" && editable &&
         <button type="button" className="button quiet ta-undo-day" disabled={busy} onClick={onUndoDay}>
           <Undo2 size={14} aria-hidden="true" /> Undo {dayNumbers(days, content.planned_days)}</button>}
+      {onUndo && editable && <button type="button" className="button quiet ta-undo-day" disabled={busy} onClick={onUndo}>
+        <Undo2 size={14} aria-hidden="true" /> Return to previous version</button>}
     </div>}
     {content.review?.size === "major" && message.state !== "undone" && content.preview?.status !== "dropped" && content.preview?.status !== "refined" &&
       <ChangeReviewList review={content.review} message={message} onLocate={onLocate} />}
@@ -431,6 +433,14 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     return queue.active;
   }
   const busyRef = useRef(false);
+  const inFlight = useRef<AbortController | null>(null);
+  const stopped = useRef(false); // Stop also ends the rest of a whole-trip plan
+  function stop() {
+    stopped.current = true;
+    inFlight.current?.abort();
+  }
+  // The newest answer when a request starts: from then on its undo lives on the message, not in the bar.
+  const [superseded, setSuperseded] = useState<string>();
   const retries = useRef(new Map<string, string>());
 
   /** Sends one request and resolves true when the assistant answered without an error. */
@@ -449,6 +459,8 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       return false;
     }
     busyRef.current = true;
+    const controller = inFlight.current = new AbortController();
+    setSuperseded(messages.at(-1)?.id);
     let failed = false;
     setPrompt("");
     setProblem("");
@@ -475,6 +487,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       try { sessionStorage.setItem(slot, key); } catch { /* memory fallback */ }
       const response = await fetch(path, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify({ ...body, request_key: key }) : undefined,
+        signal: controller.signal,
       });
       if (!response.ok || !response.body) {
         const body = await response.json().catch(() => ({}));
@@ -518,7 +531,13 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       failed = true;
       const [history, saved] = await Promise.allSettled([request<Status>(`/trips/${tripId}/assistant`), refresh()]);
       if (history.status === "fulfilled") setMessages(history.value.messages);
-      setProblem(cause instanceof ApiError ? cause.message : saved.status === "fulfilled" && history.status === "fulfilled"
+      // A stopped request is over: asking the same thing again is a new request.
+      if (controller.signal.aborted) {
+        retries.current.delete(slot);
+        try { sessionStorage.removeItem(slot); } catch { /* memory fallback */ }
+      }
+      setProblem(controller.signal.aborted ? "Stopped. Anything already saved is kept." :
+        cause instanceof ApiError ? cause.message : saved.status === "fulfilled" && history.status === "fulfilled"
         ? "The response was interrupted. Check the refreshed trip before sending again."
         : "The response was interrupted. Reload to check what was saved before trying again.");
     } finally {
@@ -542,6 +561,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
   useEffect(() => {
     if (!autoPlan || planned.current || !available || !editable || busy || saving) return;
     planned.current = true;
+    stopped.current = false;
     onAutoPlanned?.();
     // A long trip is planned a few days at a time, so each request finishes and no day (or city) is left empty.
     void (async () => {
@@ -552,6 +572,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
         setProgress({ day: 0, total: days.length });
         await stream(`/api/v1/trips/${tripId}/assistant/outline`, null, undefined, message => { outline = message.content.outline?.days ?? []; });
       }
+      if (stopped.current) { setProgress(null); return; }
       const requests = planRequests(trip, days.length);
       if (outline.length && requests.length > 1) {
         // With an outline every day already has its area and places, so the days are planned side by side.
@@ -569,7 +590,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
             setProgress({ day: ready.size, total: days.length, ready: true });
           });
         const missing = requests.map(item => item.numbers[0]).filter(n => !ready.has(n));
-        if (!complete && missing.length) setProblem(current => current + " Check unfinished days: " + missing.join(", ") + ".");
+        if (!complete && missing.length && !stopped.current) setProblem(current => current + " Check unfinished days: " + missing.join(", ") + ".");
       } else {
         for (const { text, numbers } of requests) {
           setProgress({ day: numbers[0], total: days.length, title: outline.find(day => day.day === numbers[0])?.title });
@@ -698,7 +719,8 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
   const recent = [...messages].reverse();
   const last = recent.find(item => item.role === "assistant");
   const held = recent.find(item => item.content.preview?.status === "waiting");
-  const pending = held ?? recent.find(item => item.state === "applied" && item.applied_revision === trip.revision);
+  const newest = messages.at(-1);
+  const pending = held ?? (newest?.state === "applied" && newest.applied_revision === trip.revision && newest.id !== superseded ? newest : undefined);
   const starters = [
     `Plan every day of my trip with plenty to do`,
     `Find great local food near day ${currentDay}’s stops`,
@@ -728,7 +750,9 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
           ? <p key={message.id} className="ta-question">{message.content.text}</p>
           : <Answer onLocate={onLocate} key={message.id} message={message} days={days} visits={trip.activities} editable={editable}
             busy={locked} onAdd={(card, day) => void addPlace(card, day, message.id)} onMap={onShowPlace}
-            onReplace={card => void replacePlace(card, message.id)} onUndoDay={() => void undoDay(message)} />)}
+            onReplace={card => void replacePlace(card, message.id)} onUndoDay={() => void undoDay(message)}
+            onUndo={message.id !== pending?.id && message.state === "applied" && message.applied_revision === trip.revision
+              ? () => void decide(message, false) : undefined} />)}
       </div>
       {/* Outside the log: its live region would read out every place tile. The status line says the step instead. */}
       {working && <div className="ta-progress" aria-label="Assistant is working">
@@ -775,8 +799,10 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       <label><span className="sr-only">Message the AI assistant</span>
         <input placeholder={editable ? "Ask for places or changes" : "Only trip editors can use the assistant"} required maxLength={2000}
           ref={composer} value={prompt} disabled={!editable} onChange={event => setPrompt(event.target.value)} /></label>
-      <button className="tp-send" type="submit" disabled={locked || !editable || !prompt.trim()} aria-label="Send message">
-        {working ? <LoaderCircle size={16} className="ta-spin" aria-hidden="true" /> : <Send size={16} aria-hidden="true" />}</button>
+      {working ? <button key="stop" className="tp-send" type="button" onClick={stop} aria-label="Stop" title="Stop">
+        <Square size={14} aria-hidden="true" /></button> :
+        <button key="send" className="tp-send" type="submit" disabled={locked || !editable || !prompt.trim()} aria-label="Send message">
+          <Send size={16} aria-hidden="true" /></button>}
     </form>
   </section>;
 }

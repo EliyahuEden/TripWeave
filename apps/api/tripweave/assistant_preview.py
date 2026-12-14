@@ -13,7 +13,8 @@ from .models import (Activity, AuditEvent, Destination, HoursEstimate, Itinerary
                      TripCommitment, TripDay, TripMember)
 
 TRIP_FIELDS = ("name", "start_date", "end_date", "timezone", "revision", "daily_limit_minutes", "preferred_daily_minutes",
-               "starter_brief", "preferences", "stages", "draft", "intercity_estimates", "budget", "budget_revision", "notes")
+               "starter_brief", "preferences", "stages", "draft", "intercity_estimates", "budget", "budget_revision", "notes",
+               "placeholder_dates")
 ACTIVITY_FIELDS = ("day", "position", "duration_minutes", "start_time", "locked", "notes")
 PLACE_FIELDS = ("name", "category", "latitude", "longitude", "source", "recorded_at", "provider_place_id")
 

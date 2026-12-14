@@ -151,6 +151,7 @@ class CreateFromBrief(Payload):
     preferences: TripPreferences | None = None
     generate: bool = True
     request_key: UUID
+    placeholder_dates: bool = False  # the traveller was flexible and the page picked the dates
 
     @model_validator(mode="after")
     def validate_route(self):

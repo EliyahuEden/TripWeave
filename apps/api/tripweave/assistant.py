@@ -394,7 +394,7 @@ def _planned_dates(db: Session, turn: Turn, planned_day: date | None) -> dict[st
     free = _free_dates(trip, dates)
     return {day.isoformat(): day_requirements.requirements(turn.request_text, day_requirements.day_rules_for(
         style, trip.preferences or {}, trip.starter_brief or {}, dates.index(day) + 1, len(dates),
-        day.strftime("%A") if trip.start_date else "")) for day in wanted if day in dates and day not in free}
+        day.strftime("%A") if trip.start_date and not trip.placeholder_dates else "")) for day in wanted if day in dates and day not in free}
 
 
 def _named_dates(db: Session, turn: Turn, planned_day: date | None) -> set[str]:

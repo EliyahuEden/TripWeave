@@ -17,6 +17,7 @@ import { JourneyTransfers } from "../../../journey-transfers";
 import { JourneyDetails } from "../../../journey-details";
 import { studioHref, type TripViewName } from "../../../journey-routes";
 import { PhotoCredit } from "../../../public-shell";
+import { SampleDates } from "../../../sample-dates";
 import { TripPlanning } from "../../../trip-planning";
 import { TripStages } from "../../../trip-stages";
 import { TripBudget } from "../../../trip-budget";
@@ -76,7 +77,7 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
           {view === "overview" && trip.name.length > 42 && <details className="trip-full-name"><summary>Full trip name</summary>{trip.name}</details>}
           <p>{view === "overview" ? intro : trip.name}</p>
           <ul className="atlas-trip-meta">
-            <li><CalendarDays size={16} aria-hidden="true" />{dateRange(trip)}</li>
+            <li><CalendarDays size={16} aria-hidden="true" />{dateRange(trip)}{trip.placeholder_dates && <> <SampleDates /></>}</li>
             <li><MapPin size={16} aria-hidden="true" />{trip.destinations.join(" · ")}</li>
           </ul>
         </div>

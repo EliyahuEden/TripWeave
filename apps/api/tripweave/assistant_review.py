@@ -18,6 +18,10 @@ GAP_MINUTES = 60
 LATE_FIRST_STOP = "10:30"  # a planned day that starts later than this leaves the morning empty
 
 
+def _day_label(day: dict) -> str:
+    return f"Day {day['day']} ({day['weekday']})" if day["weekday"] else f"Day {day['day']}"
+
+
 def _gaps(turn: Turn) -> list[str]:
     """Free stretches over an hour between timed stops, and days that end before the evening, so the model can fill them."""
     plan = _get_itinerary(turn)
@@ -27,7 +31,7 @@ def _gaps(turn: Turn) -> list[str]:
                        key=lambda stop: stop["start_time"])
         wanted = day_checks.rules(day)
         if timed and timed[0]["start_time"] > max(LATE_FIRST_STOP, wanted["start"]):
-            found.append(f"Day {day['day']} ({day['weekday']}): first stop {timed[0]['name']} is not until "
+            found.append(f"{_day_label(day)}: first stop {timed[0]['name']} is not until "
                          f"{timed[0]['start_time']}; add morning sights before it")
         if not wanted["fill_gaps"]:
             continue  # free time the traveller asked for is not a gap to fill
@@ -37,7 +41,7 @@ def _gaps(turn: Turn) -> list[str]:
             hours, minutes = map(int, after["start_time"].split(":"))
             gap = hours * 60 + minutes - end
             if gap > GAP_MINUTES:
-                found.append(f"Day {day['day']} ({day['weekday']}): {gap // 60} h {gap % 60:02d} min free between "
+                found.append(f"{_day_label(day)}: {gap // 60} h {gap % 60:02d} min free between "
                              f"{before['name']} and {after['name']}")
     return found[:14]
 

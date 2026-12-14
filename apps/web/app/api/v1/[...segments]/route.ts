@@ -48,7 +48,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ segments
     }
     const upstream = await fetch(url, {
       method, headers, body,
-      signal: AbortSignal.timeout(patience),
+      // A traveller who stops the assistant closes this request; passing that on stops the work behind it.
+      signal: streaming ? AbortSignal.any([request.signal, AbortSignal.timeout(patience)]) : AbortSignal.timeout(patience),
       cache: "no-store",
       redirect: photo ? "manual" : "error",
     });

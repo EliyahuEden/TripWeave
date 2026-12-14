@@ -5,9 +5,10 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import evidence, itinerary_import, route_planning, starter, trips
+from . import day_order, evidence, itinerary_import, route_planning, starter, trips
 from .feasibility import Stop, validate
 from .generator import Pace, build_schedule
+from .optimizer import Optimization
 from .models import Place, PlanProposal, Trip
 from .repair import propose_schedule
 from .schemas import AppliedSchedule, CompareSavedDay, DayFocus, RouteComparison, SavedDayOption, ScheduleChange, ScheduleProposal
@@ -30,6 +31,7 @@ def draft(
     route_source = None
     unavailable = None
     remaining = []
+    ordering = False  # the proposal puts the day in time order, before any route can be compared
     if build_pace is not None:
         candidate, remaining = build_schedule(plan, build_day, build_pace)
         if remaining and build_day in plan.protected_days:
@@ -49,6 +51,12 @@ def draft(
         stops = tuple(stop for stop in plan.stops if stop.day == route_day)
         matrix, places = route_planning.day_matrix(db, plan, stops)
         optimized = route_planning.reorder(plan, stops, route_day, matrix, places)
+        # With no route to offer for a day that has untimed or out-of-order stops, offer to put it in order instead.
+        ordering = bool(optimized.unavailable) and len(stops) > 1 and route_day not in plan.protected_days \
+            and not day_order.is_ordered(stops)
+        if ordering:
+            busy = day_order.busy_minutes(plan.rules.commitments, route_day, plan.zone_for(route_day))
+            optimized = Optimization(day_order.tidy(stops, busy))
         candidate = tuple(stop for stop in plan.stops if stop.day < route_day) + optimized.stops + tuple(
             stop for stop in plan.stops if stop.day > route_day)
         unavailable = optimized.unavailable
@@ -60,7 +68,10 @@ def draft(
     changes = schedule_changes(plan, candidate)
     view = ScheduleProposal(revision=trip.revision, result=result, changes=changes, route=route, unavailable=unavailable,
                             route_source=route_source, unscheduled_ids=remaining)
-    if not changes or result.status == "infeasible" or (build_pace is not None and not any(
+    # Putting a day in order is worth offering even when an older conflict remains, as long as it adds none.
+    blocked = _conflicts(result) - _conflicts(validate(plan.stops, plan.zone, **plan.options())) if ordering else (
+        result.status == "infeasible")
+    if not changes or blocked or (build_pace is not None and not any(
         change.old_start_time is None and change.start_time is not None for change in changes
     )):
         return ScheduleDraft(view, None, candidate)
@@ -70,6 +81,10 @@ def draft(
         build_day=build_day, build_pace=build_pace,
     )
     return ScheduleDraft(view, row, candidate)
+
+
+def _conflicts(result) -> set[tuple]:
+    return {(item.code, frozenset(item.activity_ids)) for item in result.diagnostics if item.severity == "conflict"}
 
 
 def schedule_changes(plan: evidence.PlanningSnapshot, candidate: tuple[Stop, ...]):

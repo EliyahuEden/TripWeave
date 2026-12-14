@@ -7,6 +7,7 @@ import { CalendarDays, Check, Clock3, Download, LockKeyhole, Navigation, Printer
 import { useEffect, useState } from "react";
 import { TripForecast } from "./trip-forecast";
 import { LeaveBy } from "./leave-by";
+import { SampleDates } from "./sample-dates";
 import { RunningLate } from "./running-late";
 import { useDoneStops } from "./done-stops";
 import { DaylightLine } from "./daylight";
@@ -150,6 +151,7 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay, on
     </div>
     <section id={standalone ? "travel-day" : undefined}>
       <h2>{today ? "Today · " : ""}{dateLabel(day, longDay)}</h2>
+      {trip.placeholder_dates && <p><SampleDates /> Choose your dates in the planning studio.</p>}
       <p>{stage && stage.destination + " / "}{stage?.kind === "travel" ? "Travel day / " :
         stage?.kind === "rest" ? "Rest day / " : ""}Times shown in {timezoneForDay(trip, day)}</p>
       <DaylightLine day={daylight?.tripId === trip.id ? daylight.days.find(item => item.date === day) : undefined} />

@@ -303,7 +303,7 @@ export function PromptPlanner({ structured = false, initialDestination, signedOu
       request<{ model_assistance: boolean }>("/trip-briefs/capabilities").then(data => {
         if (live) setCanUseModel(data.model_assistance);
       }, () => {});
-    });
+    }, () => {});
     return () => { live = false; };
   }, [resumeKey, structured]);
 
@@ -445,11 +445,12 @@ export function PromptPlanner({ structured = false, initialDestination, signedOu
       name: (shortNames(names).join(" · ").slice(0, 115) + " trip").trim(),
       destinations: confirmations,
       ...(flexibleAi ? placeholderDates(draftLength) : { start_date: brief.start_date, end_date: brief.end_date }),
+      placeholder_dates: flexibleAi,
       brief: {
         pace: brief.pace ?? "balanced", travelers: brief.travelers ?? 1, protect_arrival: brief.protect_arrival,
         interests: brief.interests, must_visit: brief.must_visit.filter(id => cityPlaces.some(place => place.id === id)),
         // The request itself, so the planner keeps to day wishes the form has no field for ("leave Friday evening free").
-        notes: prompt.trim().slice(0, 400),
+        notes: prompt.trim(),
         places: places.filter(place => names.includes(place.destination)),
       },
       preferences,

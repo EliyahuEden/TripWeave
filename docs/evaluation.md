@@ -20,7 +20,7 @@ would give: destinations, dates, length, group size, pace and interests. The sco
 
 **Planning a day.** There are 24 cases. Each one plans a single day through the real assistant loop: the tool calls,
 the save checks, the database writes and the schedule check. In the free run, a scripted model stands in for the AI and
-fake places stand in for Google. Six cases are clean plans. In the other 18, the model makes one known mistake:
+fake places stand in for Google. Six cases are clean plans, and each must pass the plan rubric. In the other 18, the model makes one known mistake:
 
 | Mistake | Cases |
 |---|---:|

@@ -151,7 +151,7 @@ def publish(db: Session, trip: Trip, actor_id: str, revision: int) -> CreatedSha
     token = token_hex(32)
     at = trips.now()
     public = PublicItinerary(
-        published_at=at.replace(tzinfo=UTC), name=view.name, destinations=view.destinations,
+        published_at=at.replace(tzinfo=UTC), name=view.name, placeholder_dates=view.placeholder_dates, destinations=view.destinations,
         start_date=view.start_date, end_date=view.end_date, timezone=view.timezone,
         day_timezones={day: name for day, name in trips.stage_zones(trip.stages).items() if name != trip.timezone},
         activities=[PublicStop(day=row.day, name=row.place.name, category=row.place.category,

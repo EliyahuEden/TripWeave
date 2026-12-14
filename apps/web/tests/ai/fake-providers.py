@@ -9,6 +9,7 @@ import json
 from datetime import UTC, datetime, timedelta
 import re
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LISBON = (38.7139, -9.1394)
@@ -58,7 +59,15 @@ def day_section(day, title, blocks):
 def script(request: str, round_number: int):
     """The next model output for this request, after `round_number` rounds of tool results."""
     text = request.casefold()
-    if "find alternatives to" in text:
+    if "save slowly" in text:
+        # Two saves with a pause between them, so a test can stop the request after the first.
+        steps = [tool("search_places", {"query": "top sights", "kind": "attraction", "destination": None}, 1),
+                 tool("update_itinerary", {"operations": [op("add", 1, "P1", "10:00")]}, 2),
+                 tool("update_itinerary", {"operations": [op("add", 1, "P2", "14:00")]}, 3),
+                 answer("Both are saved.")]
+        if round_number == 2:
+            time.sleep(4)
+    elif "find alternatives to" in text:
         steps = [tool("get_itinerary", {}, 1),
                  tool("search_places", {"query": "top sights", "kind": "attraction", "destination": None}, 2),
                  answer("Here are some nearby alternatives.", ["P1", "P2"])]

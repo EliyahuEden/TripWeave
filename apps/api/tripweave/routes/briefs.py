@@ -88,6 +88,7 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         trip = trips.create_trip(db, user.id, spec, trip_id=trip_id)
         trip.stages = [stage.model_dump(mode="json") for stage in data.itinerary_stages()]
         trip.starter_brief = data.brief.model_dump(mode="json")
+        trip.placeholder_dates = data.placeholder_dates
         candidates = starter.trip_catalog(db, trip, data.brief)
         if candidates or data.brief.must_visit:
             starter.validate_brief(candidates, data.start_date, data.end_date, data.brief)
