@@ -10,7 +10,7 @@ import { categoryIcons } from "./planner-theme";
 import { StopPhoto, StopPhotoCredit } from "./stop-photo";
 import type { DayTravelLeg } from "./studio-map";
 import type { StopContext } from "./trip-assistant";
-import { placePriceLevels, type Activity, type PlanningEvidence, type RouteLeg, type RouteStep, type Trip } from "./types";
+import { placePriceLevels, type Activity, type DayCheck, type PlanningEvidence, type RouteLeg, type RouteStep, type Trip } from "./types";
 import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
 
 /** What a stop card can ask the studio to do. */
@@ -27,16 +27,20 @@ export type StopActions = {
 
 /** One stop of the studio's day timeline: the travel leg from the stop before, the card, and its details when open. */
 export function StudioStop({ activity, index, activities, leg, routedSource, hours, active, day, dayIndex, dates, trip,
-  canEdit, timelineEditable, busy, aiReady, preview, timelinePreview, dragId, actions }: {
+  canEdit, timelineEditable, busy, aiReady, preview, timelinePreview, dragId, actions, checks }: {
   activity: Activity; index: number; activities: Activity[]; leg?: DayTravelLeg; routedSource: string;
   hours?: PlanningEvidence["hours"][number]; active: boolean; day: string; dayIndex: number; dates: string[]; trip: Trip;
   canEdit: boolean; timelineEditable: boolean; busy: boolean; aiReady: boolean; preview: boolean; timelinePreview: boolean;
-  dragId: MutableRefObject<string | null>; actions: StopActions;
+  dragId: MutableRefObject<string | null>; actions: StopActions; checks: DayCheck[];
 }) {
   const Icon = categoryIcons[activity.place.category];
   const transit = leg?.estimate;
   const real = leg?.routed;
   const rough = index > 0 && !transit ? walkEstimate(activities[index - 1].place, activity.place) : null;
+  // A routed time beats the straight-line guess: say nothing when it fits, and quote it when it does not.
+  const transfer = checks.find(item => item.kind === "transfer" && item.other_id === activities[index - 1]?.id);
+  const routedFits = Boolean(real && transfer?.gap_minutes != null && real.minutes <= transfer.gap_minutes);
+  const meal = checks.find(item => item.kind === "second_meal");
   return <li key={activity.id} data-active={active} data-stop={activity.id}
     onDragOver={event => { if (canEdit && dragId.current) event.preventDefault(); }}
     onDrop={event => { if (canEdit) actions.drop(event, day, activity.position); }}>
@@ -45,6 +49,9 @@ export function StudioStop({ activity, index, activities, leg, routedSource, hou
       <span>{transit ? <>{transit.minutes} min · {transit.status === "stale" ? "Stale estimate" : "Estimated from previous stop"}<small>{transit.source}</small></> :
         rough ? <>About {rough.minutes} min walk · {distanceLabel(rough.meters)}<small title="Straight-line distance with a detour allowance">estimate</small></> : "Travel time unknown"}</span>
     </div>)}
+    {transfer && !routedFits && <p className="tp-stop-check" data-kind="transfer">{real
+      ? `${transfer.gap_minutes} min free for a ${durationLabel(real.minutes)} trip (${routedSource}). Start later or pick somewhere closer.`
+      : transfer.message}</p>}
     <div className="activity-row tp-stop">
       <span className="activity-number tp-stop-index" aria-hidden="true">{activity.position + 1}</span>
       <div className="tp-stop-card">
@@ -76,6 +83,11 @@ export function StudioStop({ activity, index, activities, leg, routedSource, hou
         </span>}
       </div>
     </div>
+    {meal && <div className="tp-stop-check" data-kind="meal"><p>{meal.message}</p>
+      {timelineEditable && aiReady && !activity.locked && <button type="button" className="button quiet" disabled={busy}
+        onClick={() => actions.ask(`Find alternatives to ${activity.place.name} on day ${dayIndex + 1}.`,
+          { intent: "alternatives", activity_id: activity.id })}><ArrowLeftRight size={14} aria-hidden="true" /> Find something else</button>}
+    </div>}
     {active && <div className="activity-detail">
       {activity.notes && <p>{activity.notes}</p>}
       {!preview && !timelinePreview && activity.start_time && !trip.activity_starts[activity.id] &&

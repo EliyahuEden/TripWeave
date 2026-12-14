@@ -43,6 +43,24 @@ def register(app: FastAPI, ctx: AppContext) -> None:
             setattr(activity, key, value)
         return finish(db, trip, role)
 
+    @app.put("/api/v1/trips/{trip_id}/activities/{activity_id}/location")
+    def locate_activity(trip_id: str, activity_id: str, data: schemas.ActivityLocation,
+                        user: Actor, db: DB) -> schemas.TripView:
+        """Give a visit that has no coordinates its place on the map. Its schedule, notes and lock stay as they are."""
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        trips.bump(db, trip, data.revision, user.id, "activity.located")
+        activity = trips.get_activity(db, trip_id, activity_id)
+        place = db.get(Place, activity.place_id)
+        if place.latitude is not None:
+            raise HTTPException(422, "This visit already has a location.")
+        # Another visit may point at the same saved place; only the one asked about is changed.
+        if db.scalar(select(Activity.id).where(Activity.place_id == place.id, Activity.id != activity.id).limit(1)):
+            place = trips.save_place(db, trip_id, {"name": place.name, "category": place.category}, place.source)
+            activity.place_id = place.id
+        place.latitude, place.longitude = data.latitude, data.longitude
+        place.provider_place_id = data.provider_place_id
+        return finish(db, trip, role)
+
     @app.post("/api/v1/trips/{trip_id}/activities/{activity_id}/move")
     def move(trip_id: str, activity_id: str, data: schemas.MoveActivity, user: Actor, db: DB) -> schemas.TripView:
         trip, role = trips.trip_access(db, trip_id, user.id, write=True)

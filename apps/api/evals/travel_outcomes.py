@@ -70,7 +70,7 @@ def compare(left, right, output: Path):
             sides.reverse()
         pair = {"left": a[name], "right": b[name]}
         number = str(len(ballot) + 1)
-        ballot.append({"number": number, "request": a[name]["request"],
+        ballot.append({"number": number, "request": a[name]["request"], "requested_dates": sorted(a[name].get("requested") or {}),
                        **{s: pair[k]["saved"] for s, k in zip("AB", sides)}, "accepted_dates": {"A": [], "B": []}})
         key[number] = {"case": name, "sides": dict(zip("AB", sides))}
     if not ballot:
@@ -99,8 +99,11 @@ def costs(left, right, folder, second=None):
                 if row[side] != original["saved"] or row["request"] != original["request"]:
                     raise ValueError("Ballot evidence changed")
                 dates = set(row["accepted_dates"][side])
-                if not dates <= {stop[:10] for stop in row[side]}:
-                    raise ValueError("Accepted date has no saved stops")
+                asked = set(original.get("requested") or {})
+                if not dates <= asked:
+                    raise ValueError("Accepted date was not requested")
+                if not dates <= {stop[:10] for stop in row[side] if " Stay: " not in stop}:
+                    raise ValueError("Accepted date has no saved visits")
                 accepted[source].update((row["number"], date) for date in dates)
         return accepted
 
@@ -112,7 +115,12 @@ def costs(left, right, folder, second=None):
         count = len(first[name] & other[name])
         times = sorted(row["seconds"] for row in rows)
         reserved = sum(row["budget_micros"] for row in rows)
-        result[name] = {"accepted_days": count, "median_seconds": median(times),
+        covered = sum(1 for row in rows for day in (row.get("requested") or {}).values() if day["visits"])
+        result[name] = {"cases": len(rows), "empty_cases": sum(1 for row in rows if not row["saved"]),
+                        "requested_dates": sum(len(row.get("requested") or {}) for row in rows), "covered_dates": covered,
+                        "reserved_micros": reserved,
+                        "reserved_micros_per_covered_date": reserved / covered if covered else None,
+                        "accepted_days": count, "median_seconds": median(times),
                         "disagreements": sorted(first[name] ^ other[name]) if second else None,
                         "p95_seconds": times[(95 * len(times) - 1) // 100],
                         "reserved_micros_per_accepted_day": reserved / count if count else None}

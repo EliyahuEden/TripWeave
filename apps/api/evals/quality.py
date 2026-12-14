@@ -17,9 +17,11 @@ import math
 import re
 from datetime import date
 
-from tripweave import planning_style
+from tripweave import itinerary_checks, planning_style
 
-MEAL_RANGE = {"lunch": (11 * 60, 14 * 60 + 30), "dinner": (17 * 60 + 30, 21 * 60 + 30)}
+# The windows the planner itself uses (itinerary_checks), so a meal it accepts is not marked missing here.
+MEAL_RANGE = {meal: tuple(int(clock[:2]) * 60 + int(clock[3:]) for clock in window)
+              for meal, _, window in itinerary_checks.MEAL_WINDOWS}
 VISIT_MINUTES = {"Food": (30, 150), "Shopping": (30, 240), "Culture": (30, 240), "Sightseeing": (15, 240),
                  "Nature": (20, 300), "Nightlife": (45, 240), "Stay": (0, 1440)}
 WALK_METERS_PER_MINUTE = 75
@@ -56,7 +58,7 @@ def _activities(day: dict) -> list[dict]:
     return [stop for stop in day["stops"] if stop["category"] != "Stay" and not _is_meal(stop)]
 
 
-def preferences(day: dict) -> list[str]:
+def preferences(day: dict, asked: str = "") -> list[str]:
     rules, found = day["plan_rules"], []
     for stop in day["stops"]:
         if stop.get("locked"):
@@ -75,6 +77,8 @@ def preferences(day: dict) -> list[str]:
         low, high = MEAL_RANGE[meal]
         if not any(low <= start <= high for start in meals):
             found.append(f"no {meal}, though meals are planned")
+    found += [item["message"] for item in itinerary_checks.double_meals(day["stops"], asked)]
+    found += [f"no {kind[:-1]}, though {kind} were asked for" for kind in itinerary_checks.missing_kinds(day["stops"], asked)]
     if "shopping" in rules["focus"] and sum(stop["category"] == "Shopping" for stop in day["stops"]) < 2:
         found.append("a shopping day with fewer than two shopping stops")
     ends = [minutes(stop["start"]) + (stop.get("minutes") or 0) for stop in _timed(day)]
@@ -131,7 +135,7 @@ def balance(day: dict) -> list[str]:
     return []
 
 
-def variety(days: list[dict]) -> list[str]:
+def variety(days: list[dict], asked: str = "") -> list[str]:
     found, seen = [], {}
     for day in days:
         for stop in day["stops"]:
@@ -142,6 +146,10 @@ def variety(days: list[dict]) -> list[str]:
         kinds = [stop["category"] for stop in _timed(day) if not _is_meal(stop)]
         focus = {"shopping": "Shopping", "nature": "Nature", "culture": "Culture"}
         allowed = {focus[item] for item in day["plan_rules"]["focus"] if item in focus}
+        # Temple after temple is what a temple request wants, not a lack of variety.
+        kinds_wanted = itinerary_checks.wanted_kinds(asked)
+        allowed |= {category for kind, category in (("temples", "Sightseeing"), ("museums", "Culture"), ("gardens", "Nature"))
+                    if kind in kinds_wanted}
         for index in range(len(kinds) - 2):
             if kinds[index] == kinds[index + 1] == kinds[index + 2] and kinds[index] not in allowed:
                 found.append(f"day {day['day']} has three {kinds[index].lower()} stops in a row")
@@ -174,17 +182,17 @@ def control(before: list[dict], after: list[dict], asked_days: set[int]) -> list
 DIMENSIONS = ("preferences", "geography", "schedule", "balance", "variety")
 
 
-def score(days: list[dict]) -> dict:
+def score(days: list[dict], asked: str = "") -> dict:
     """Problems by dimension (empty lists pass) and the source counts. No total: one number would hide which part failed."""
     result = {name: [] for name in DIMENSIONS}
     for day in days:
         if not day["stops"]:
             continue  # a day not planned yet has nothing to score
-        result["preferences"] += [f"day {day['day']}: {item}" for item in preferences(day)]
+        result["preferences"] += [f"day {day['day']}: {item}" for item in preferences(day, asked)]
         result["geography"] += [f"day {day['day']}: {item}" for item in geography(day)]
         result["schedule"] += [f"day {day['day']}: {item}" for item in schedule(day)]
         result["balance"] += [f"day {day['day']}: {item}" for item in balance(day)]
-    result["variety"] = variety(days)
+    result["variety"] = variety(days, asked)
     result["sources"] = sources(days)
     return result
 

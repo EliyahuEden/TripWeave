@@ -8,10 +8,11 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import day_checks, day_routes, itinerary_edits, place_search, trips
+from . import day_checks, day_routes, itinerary_checks, itinerary_edits, place_search, trips
 from .assistant_tools import _get_itinerary, latest_outline
 from .assistant_turn import DAY_TRIP_FROM_METERS, Turn, _city_point, _day_cities
 from .models import Activity, Place, Trip
+from .itinerary_checks import DINNER, LUNCH, MEAL_MINUTES
 
 GAP_MINUTES = 60
 LATE_FIRST_STOP = "10:30"  # a planned day that starts later than this leaves the morning empty
@@ -41,8 +42,6 @@ def _gaps(turn: Turn) -> list[str]:
     return found[:14]
 
 
-MEAL_MINUTES = 45  # a shorter food stop is a café or snack, not a meal
-LUNCH, DINNER = ("11:00", "14:30"), ("17:00", "21:30")
 MAX_FOOD_STOPS = 3  # lunch, dinner and one café or snack
 
 
@@ -118,11 +117,14 @@ def _meal_checks(turn: Turn, operations: list, edited: set[int] = frozenset()) -
         if len(food) > MAX_FOOD_STOPS:
             found.append(f"{label} has {len(food)} food stops; keep one lunch, one dinner and at most one café or snack")
         planned = day_checks.rules(day)["meals"]
+        doubled = {item["meal"]: item for item in itinerary_checks.double_meals(
+            [{"name": stop["name"], "category": stop["category"], "start": stop["start_time"], "minutes": stop["duration_minutes"],
+              "locked": stop["locked"]} for stop in day["stops"]], turn.request_text)}
         for name, plural, (first, last) in (("lunch", "lunches", LUNCH), ("dinner", "dinners", DINNER)):
             within = [stop["name"] for stop in meals if first <= stop["start_time"] <= last]
             required = planned == "lunch_and_dinner" or (planned == "lunch" and name == "lunch")
-            if len(within) > 1:
-                found.append(f"{label} has two {plural}: {' and '.join(within[:2])}; keep one")
+            if name in doubled:
+                found.append(f"{label} has two {plural}: {doubled[name]['other']['name']} and {doubled[name]['stop']['name']}; keep one")
             elif not within and required and len(day["stops"]) >= 4:
                 found.append(f"{label} has no {name} between {first} and {last}")
     return (found + _repeated_dishes(days, touched))[:10]

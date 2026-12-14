@@ -69,6 +69,10 @@ class Turn:
 
         self.assigned_date: date | None = None
         self.refusal: str | None = None
+        self.requires: dict[str, dict] = {}  # date -> what it takes to call that requested day done
+        self.rereads = 0
+        self.save_attempted = False
+        self.unavailable = False  # a provider was down or over budget during this turn
 
     def check_scope(self, db, trip, operations):
         if not self.assigned_date:

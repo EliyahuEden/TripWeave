@@ -145,7 +145,21 @@ def _kind(types: tuple[str, ...], requested: str | None) -> str:
     return "restaurant" if FOOD_TYPES.intersection(types) else "attraction"
 
 
+# What a place mainly is, when Google says so. These settle the category: a visitor centre or a temple in grounds tagged
+# "park" is still a sight.
+PRIMARY_SIGHTS = {"visitor_center", "tourist_information_center", "historical_landmark", "historical_place",
+                  "monument", "sculpture", "church", "place_of_worship", "buddhist_temple", "hindu_temple", "shinto_shrine",
+                  "mosque", "synagogue", "castle", "bridge", "plaza"}
+
+
+# A viewing deck on a building is a sight; one on a hillside stays with nature.
+BUILT_VIEW = re.compile(r"\b(tower|sky ?tree|sky ?deck|building|observatory|\d+(st|nd|rd|th) floor)\b", re.I)
+
+
 def _category(types: tuple[str, ...], name: str) -> Category:
+    """`types` starts with Google's primary type; the rest are broader tags that only count when it says nothing."""
+    if types and (types[0] in PRIMARY_SIGHTS or "observation_deck" in types and BUILT_VIEW.search(name)):
+        return "Sightseeing"
     for place_type in types:
         if category := TYPE_CATEGORIES.get(place_type):
             return category

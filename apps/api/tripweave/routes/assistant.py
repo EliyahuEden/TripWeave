@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .. import assistant, assistant_preview, day_routes, itinerary_edits, itinerary_versions, operations, place_search, prompt_model, schemas, trip_outline, trip_prompt, trips
+from .. import assistant, assistant_preview, assistant_recovery, day_routes, itinerary_edits, itinerary_versions, operations, place_search, prompt_model, schemas, trip_outline, trip_prompt, trips
 from .context import AppContext
 from ..models import AssistantMessage
 
@@ -41,11 +41,22 @@ def register(app: FastAPI, ctx: AppContext) -> None:
     class AssistantAsk(JobRequest):
         text: Annotated[str, Field(min_length=1, max_length=2000)]
         stop_context: assistant.StopContext | None = None
+        day: Annotated[int, Field(ge=1, le=366)] | None = None  # only this day may change
+        queued_days: Annotated[list[Annotated[int, Field(ge=1, le=366)]], Field(max_length=31)] = []
+
+    class UnfinishedDay(BaseModel):
+        date: str
+        day: int
+        status: str
+        reason: str
+        unmet: list[str]
+        next: str | None
 
     class AssistantState(BaseModel):
         available: bool
         live_places: bool
         messages: list[assistant.MessageView]
+        unfinished: list[UnfinishedDay] = []
 
     @app.get("/api/v1/assistant/capabilities")
     def assistant_capabilities() -> dict[str, bool]:
@@ -53,10 +64,18 @@ def register(app: FastAPI, ctx: AppContext) -> None:
 
     @app.get("/api/v1/trips/{trip_id}/assistant")
     def assistant_state(trip_id: str, user: Actor, db: DB) -> AssistantState:
-        trips.trip_access(db, trip_id, user.id, allow_draft=True)
+        trip, _role = trips.trip_access(db, trip_id, user.id, allow_draft=True)
         return AssistantState(available=assistant.configured() is not None,
                               live_places=place_search.configured() is not None,
-                              messages=assistant.history(db, trip_id))
+                              messages=assistant.history(db, trip_id), unfinished=assistant_recovery.unfinished(db, trip))
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/unfinished/{day}/dismiss")
+    def leave_day_as_it_is(trip_id: str, day: date, user: Actor, db: DB) -> dict[str, bool]:
+        trip, _role = trips.trip_access(db, trip_id, user.id, write=True)
+        if not assistant_recovery.dismiss(db, trip, day.isoformat()):
+            raise HTTPException(404, "That day has nothing waiting.")
+        db.commit()
+        return {"dismissed": True}
 
     @app.post("/api/v1/trips/{trip_id}/assistant/messages")
     def ask_assistant(trip_id: str, data: AssistantAsk, user: Actor, db: DB):
@@ -72,7 +91,8 @@ def register(app: FastAPI, ctx: AppContext) -> None:
             raise HTTPException(503, "The AI assistant is not set up on this server yet.")
         operations.rate_limit(redis, "assistant", actor)
         events = assistant.run_turn(engine, trip_id, actor, data.text.strip(), model, place_search.configured(),
-                                  routes=day_routes.configured(), context=data.stop_context, request_key=data.request_key)
+                                  routes=day_routes.configured(), context=data.stop_context, request_key=data.request_key,
+                                  day=data.day, queued_days=data.queued_days)
 
         return AssistantStream(events)
 

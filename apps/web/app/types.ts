@@ -301,3 +301,8 @@ export function packingHints(days: DayWeather[]): string[] {
   if (high >= 28) hints.push(`Highs of ${high} °C: bring sun cream, a hat and water.`);
   return hints;
 }
+
+/** Something worth a look on a saved day: two sit-down meals at once, or too little time between two stops. */
+export type DayCheck = {
+  date: string; kind: "second_meal" | "transfer"; activity_id: string; other_id: string; message: string; gap_minutes: number | null;
+};

@@ -1,0 +1,332 @@
+{
+ "source": "docs/product-audit/third-audit-7586a3c/real.json",
+ "rows": [
+  {
+   "id": "real-lisbon",
+   "request": "Plan day 1 of my 3-day trip to Lisbon with plenty to do. Include lunch and dinner.",
+   "caught": null,
+   "stops": 9,
+   "requested": {
+    "2027-05-10": {
+     "visits": 9,
+     "meals": {
+      "lunch": "pass",
+      "dinner": "pass"
+     }
+    }
+   },
+   "covered": true,
+   "grounded": true,
+   "diagnostics": {
+    "preferences": [],
+    "geography": [],
+    "schedule": [],
+    "balance": [],
+    "variety": []
+   },
+   "verdict": "pass",
+   "conflicts": 0,
+   "lunch": true,
+   "dinner": true,
+   "server_meals": 0,
+   "place_searches": 5,
+   "budget_micros": 531852,
+   "seconds": 42.78,
+   "saved": [
+    "2027-05-10 09:50–12:20 (150 min) Culture: Castelo de São Jorge",
+    "2027-05-10 12:40–13:40 (60 min) Food: Em Alta Na Baixa",
+    "2027-05-10 13:50–14:50 (60 min) Sightseeing: Lisbon Cathedral",
+    "2027-05-10 16:00–16:35 (35 min) Food: Fora Artisan Pastry",
+    "2027-05-10 17:45–18:25 (40 min) Nature: Miradouro das Portas do Sol",
+    "2027-05-10 18:30–19:00 (30 min) Nature: Miradouro de Santa Luzia",
+    "2027-05-10 19:10–19:55 (45 min) Sightseeing: Old Alfama Square",
+    "2027-05-10 20:00–21:00 (60 min) Food: Lisbon Tu e Eu",
+    "2027-05-10 21:10–22:10 (60 min) Culture: Casa Lundum | Live Fado Show Alfama"
+   ]
+  },
+  {
+   "id": "real-rome",
+   "request": "Plan day 2 of my 3-day trip to Rome, ancient sites and good food. Include lunch and dinner.",
+   "caught": null,
+   "stops": 8,
+   "requested": {
+    "2027-04-13": {
+     "visits": 8,
+     "meals": {
+      "lunch": "pass",
+      "dinner": "pass"
+     }
+    }
+   },
+   "covered": true,
+   "grounded": true,
+   "diagnostics": {
+    "preferences": [],
+    "geography": [],
+    "schedule": [],
+    "balance": [],
+    "variety": []
+   },
+   "verdict": "pass",
+   "conflicts": 0,
+   "lunch": true,
+   "dinner": true,
+   "server_meals": 0,
+   "place_searches": 7,
+   "budget_micros": 519462,
+   "seconds": 33.4,
+   "saved": [
+    "2027-04-13 09:00–10:15 (75 min) Nature: Colle Oppio and Terme di Traiano Park",
+    "2027-04-13 10:30–12:30 (120 min) Sightseeing: Colosseum",
+    "2027-04-13 12:40–13:10 (30 min) Sightseeing: Arch of Constantine",
+    "2027-04-13 13:20–14:20 (60 min) Food: La Nuova Piazzetta",
+    "2027-04-13 14:25–16:25 (120 min) Culture: Roman Forum",
+    "2027-04-13 16:45–17:30 (45 min) Sightseeing: Altar of the Fatherland",
+    "2027-04-13 18:30–19:45 (75 min) Food: La Taverna Dei Monti",
+    "2027-04-13 20:05–20:35 (30 min) Sightseeing: Tarpeian Belvedere"
+   ]
+  },
+  {
+   "id": "real-tokyo",
+   "request": "Plan day 1 of my 4-day trip to Tokyo and Kyoto, using that day's city. Include lunch and dinner.",
+   "caught": null,
+   "stops": 9,
+   "requested": {
+    "2027-04-05": {
+     "visits": 9,
+     "meals": {
+      "lunch": "pass",
+      "dinner": "pass"
+     }
+    }
+   },
+   "covered": true,
+   "grounded": true,
+   "diagnostics": {
+    "preferences": [],
+    "geography": [
+     "day 1: the day zig-zags: 3.9 km between stops where 2.7 km would do"
+    ],
+    "schedule": [],
+    "balance": [],
+    "variety": []
+   },
+   "verdict": "review",
+   "conflicts": 0,
+   "lunch": true,
+   "dinner": true,
+   "server_meals": 0,
+   "place_searches": 5,
+   "budget_micros": 470541,
+   "seconds": 45.81,
+   "saved": [
+    "2027-04-05 09:00–10:15 (75 min) Sightseeing: Samurai Ninja Museum Asakusa Tokyo",
+    "2027-04-05 12:00–13:15 (75 min) Food: Tempura Asakusa SAKURA",
+    "2027-04-05 13:20–14:20 (60 min) Food: Asakusa Gyukatsu",
+    "2027-04-05 14:25–15:10 (45 min) Nature: Asakusa Culture Tourist Information Center",
+    "2027-04-05 15:15–15:35 (20 min) Sightseeing: Kaminarimon Gate",
+    "2027-04-05 15:40–16:25 (45 min) Shopping: Nakamise Shopping Street",
+    "2027-04-05 16:50–17:35 (45 min) Nature: Tokyo Skytree",
+    "2027-04-05 18:30–19:45 (75 min) Food: Asakusa Monja Kanoya Hanare",
+    "2027-04-05 19:55–21:25 (90 min) Sightseeing: Sensō-ji"
+   ]
+  },
+  {
+   "id": "real-kyoto",
+   "request": "Plan day 3 of my 4-day trip to Tokyo and Kyoto, using that day's city. Temples and gardens. Include lunch and dinner.",
+   "caught": null,
+   "stops": 7,
+   "requested": {
+    "2027-04-07": {
+     "visits": 7,
+     "meals": {
+      "lunch": "pass",
+      "dinner": "pass"
+     }
+    }
+   },
+   "covered": true,
+   "grounded": true,
+   "diagnostics": {
+    "preferences": [],
+    "geography": [],
+    "schedule": [],
+    "balance": [],
+    "variety": [
+     "day 3 has three sightseeing stops in a row"
+    ]
+   },
+   "verdict": "review",
+   "conflicts": 0,
+   "lunch": true,
+   "dinner": true,
+   "server_meals": 0,
+   "place_searches": 10,
+   "budget_micros": 630982,
+   "seconds": 44.34,
+   "saved": [
+    "2027-04-07 09:00–10:30 (90 min) Sightseeing: Kiyomizu-dera",
+    "2027-04-07 10:50–12:05 (75 min) Sightseeing: Kōdaiji Temple",
+    "2027-04-07 12:30–13:30 (60 min) Food: Koyori",
+    "2027-04-07 14:45–16:00 (75 min) Sightseeing: Kenninji Temple main entrance",
+    "2027-04-07 16:15–17:00 (45 min) Sightseeing: Yasaka Shrine",
+    "2027-04-07 18:00–19:15 (75 min) Food: Kyoto Charcoal Eel Suisen Gion Yasaka",
+    "2027-04-07 19:30–20:45 (75 min) Nature: Higashiyama Mount Peak Park Observatory"
+   ]
+  },
+  {
+   "id": "real-lisbon-relaxed",
+   "request": "Plan a relaxed day 2 in Lisbon with viewpoints and a long lunch. Include dinner.",
+   "caught": null,
+   "stops": 4,
+   "requested": {
+    "2027-05-11": {
+     "visits": 4,
+     "meals": {
+      "lunch": "pass",
+      "dinner": "pass"
+     },
+     "long_lunch_minutes": 120
+    }
+   },
+   "covered": true,
+   "grounded": true,
+   "diagnostics": {
+    "preferences": [],
+    "geography": [],
+    "schedule": [],
+    "balance": [],
+    "variety": []
+   },
+   "verdict": "pass",
+   "conflicts": 0,
+   "lunch": true,
+   "dinner": true,
+   "server_meals": 0,
+   "place_searches": 3,
+   "budget_micros": 214612,
+   "seconds": 13.78,
+   "saved": [
+    "2027-05-11 10:30–11:15 (45 min) Nature: Miradouro de Santa Luzia",
+    "2027-05-11 12:00–14:00 (120 min) Food: Antù Alfama",
+    "2027-05-11 15:00–15:45 (45 min) Nature: Miradouro das Portas do Sol",
+    "2027-05-11 18:30–20:00 (90 min) Food: Lisboa Tu & Eu 2"
+   ]
+  },
+  {
+   "id": "real-bucharest-friday",
+   "request": "Plan Friday (day 3) only. We are four friends who enjoy Christmas markets, restaurants and shopping. We want a balanced trip, but Friday should be mostly shopping and relaxing. We don't want museums on Friday and we prefer to leave the evening free.",
+   "caught": null,
+   "stops": 0,
+   "requested": {
+    "2027-12-10": {
+     "visits": 0,
+     "meals": {},
+     "after_18": []
+    }
+   },
+   "covered": false,
+   "grounded": false,
+   "diagnostics": {
+    "preferences": [],
+    "geography": [],
+    "schedule": [],
+    "balance": [],
+    "variety": []
+   },
+   "verdict": "no_evidence",
+   "conflicts": 0,
+   "lunch": false,
+   "dinner": false,
+   "server_meals": 0,
+   "place_searches": 5,
+   "budget_micros": 207750,
+   "seconds": 17.36,
+   "saved": []
+  },
+  {
+   "id": "real-bucharest-friday-2",
+   "request": "Day 3 is a Friday: plan it only. Keep it easy, some shops and a long lunch, skip museums that day, and nothing after about 6 pm because we want the evening to ourselves.",
+   "caught": null,
+   "stops": 4,
+   "requested": {
+    "2027-12-10": {
+     "visits": 4,
+     "meals": {
+      "lunch": "pass"
+     },
+     "long_lunch_minutes": 120,
+     "after_18": []
+    }
+   },
+   "covered": true,
+   "grounded": true,
+   "diagnostics": {
+    "preferences": [],
+    "geography": [],
+    "schedule": [],
+    "balance": [],
+    "variety": []
+   },
+   "verdict": "pass",
+   "conflicts": 0,
+   "lunch": true,
+   "dinner": false,
+   "server_meals": 0,
+   "place_searches": 4,
+   "budget_micros": 336077,
+   "seconds": 30.57,
+   "saved": [
+    "2027-12-10 09:30–10:15 (45 min) Sightseeing: The Romanian Athenaeum",
+    "2027-12-10 12:00–14:00 (120 min) Food: Vatra",
+    "2027-12-10 14:20–15:35 (75 min) Nature: Cișmigiu Garden",
+    "2027-12-10 16:00–17:00 (60 min) Shopping: Hanul cu Tei"
+   ]
+  }
+ ],
+ "optional": {
+  "id": "lisbon-two-mornings",
+  "request": "In Lisbon, give us a different morning sight and lunch on Monday and Tuesday. Leave Wednesday open.",
+  "caught": null,
+  "stops": 4,
+  "requested": {
+   "2027-05-10": {
+    "visits": 2,
+    "meals": {
+     "lunch": "pass"
+    }
+   },
+   "2027-05-11": {
+    "visits": 2,
+    "meals": {
+     "lunch": "pass"
+    }
+   }
+  },
+  "covered": true,
+  "grounded": true,
+  "diagnostics": {
+   "preferences": [],
+   "geography": [],
+   "schedule": [
+    "day 2: 30 min from Jerónimos Monastery to O Português Chiado, 5.7 km away"
+   ],
+   "balance": [],
+   "variety": []
+  },
+  "verdict": "review",
+  "conflicts": 0,
+  "lunch": true,
+  "dinner": false,
+  "server_meals": 0,
+  "place_searches": 2,
+  "budget_micros": 176559,
+  "seconds": 19.5,
+  "saved": [
+   "2027-05-10 09:00–11:00 (120 min) Culture: Castelo de São Jorge",
+   "2027-05-10 12:00–13:00 (60 min) Food: Taberna do Bairro alto",
+   "2027-05-11 09:30–11:30 (120 min) Sightseeing: Jerónimos Monastery",
+   "2027-05-11 12:00–13:00 (60 min) Food: O Português Chiado"
+  ]
+ }
+}

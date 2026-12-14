@@ -262,7 +262,7 @@ def test_assistant_access_setup_and_provider_failure(app, monkeypatch):
     with TestClient(app) as client, TestClient(app) as outsider:
         trip = start_trip(client)
         path = f"/api/v1/trips/{trip['id']}/assistant"
-        assert client.get(path).json() == {"available": False, "live_places": False, "messages": []}
+        assert client.get(path).json() == {"available": False, "live_places": False, "messages": [], "unfinished": []}
         assert client.post(path + "/messages", json={"text": "Plan day 1"}).status_code == 503
         assert outsider.post("/api/v1/auth/guest").status_code == 201
         assert outsider.get(path).status_code == 404
@@ -1016,9 +1016,13 @@ class DayModel:
         return [reply(f"Day {day} is planned.")], assistant.Usage()
 
 
+# These stand-in days save one stop, so they ask for what one stop can honestly complete (see test_day_requirements.py).
+DAY_TEXT = "Plan day {} of my 3-day trip as a food tour."
+
+
 def plan_days(client, trip_id, days):
     response = client.post(f"/api/v1/trips/{trip_id}/assistant/plan-days",
-                           json={"days": [{"day": day, "text": f"Plan day {day} of my 3-day trip."} for day in days]})
+                           json={"days": [{"day": day, "text": DAY_TEXT.format(day)} for day in days]})
     assert response.status_code == 200, response.text
     return [json.loads(line) for line in response.text.splitlines() if line]
 
@@ -1051,7 +1055,7 @@ def test_plans_days_side_by_side_without_sharing_refs_or_places(app, monkeypatch
         # Each day saw the conversation from before the batch, not its siblings' requests.
         for day, items in model.seen.items():
             asked = [item["content"] for item in items if item.get("role") == "user"]
-            assert asked == [f"Plan day {day} of my 3-day trip."]
+            assert asked == [DAY_TEXT.format(day)]
         # The trip is free again for the next request.
         assert ask(client, trip["id"], "Hello")[-1]["type"] == "message"
 

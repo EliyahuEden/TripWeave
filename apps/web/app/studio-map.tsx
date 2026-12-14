@@ -10,6 +10,7 @@ import { dateLabel, request, type Activity, type Category, type Commitment, type
 import { distanceLabel, durationLabel, walkEstimate } from "./walk-estimate";
 import { StopPhoto, StopPhotoCredit } from "./stop-photo";
 import { PlaceArea } from "./place-area";
+import { MissingVisits, type Locate } from "./location-finder";
 
 const filters = ["All stops", "Attractions", "Hotels", "Food", "Shopping", "Airports", "Train stations", "Saved", "Reservations"] as const;
 type Filter = typeof filters[number];
@@ -56,7 +57,7 @@ function matches(activity: Activity, filter: Filter, savedNames: Set<string>) {
 
 const MAX_AUTO_WALK_METERS = 2500;
 
-export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, references = [], proposed = [], jump, onMissing, onReview, saved, catalog, commitments, legs, dayColors, onDay, onSelect, onAdd, onDiscover, onAsk }: {
+export function StudioMap({ activities, day, dates, overview, allowRouting, selected, suggestion, references = [], proposed = [], jump, onMissing, locate, onReview, saved, catalog, commitments, legs, dayColors, onDay, onSelect, onAdd, onDiscover, onAsk }: {
   activities: Activity[]; day: string; dates: string[]; selected: string | null; suggestion?: MapSuggestion;
   overview: boolean;
   allowRouting: boolean;
@@ -65,6 +66,8 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   references?: MapSuggestion[];
   jump?: { messageId: string; date: string; stopId: string };
   onMissing?: (stop: Activity) => void;
+  /** Set for editors: how to give an unmapped visit its place. Viewers only get the list. */
+  locate?: Locate;
   onReview?: () => void;
   proposed?: ProposedDay[];
   dayColors?: Record<string, string>;
@@ -173,6 +176,7 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
       place: { name: stop.name, category: stop.category ?? "Other", latitude: stop.lat, longitude: stop.lon, source: "sample",
         hours_status: "unknown", recorded_at: null } as Activity["place"] });
   });
+  const nothingMapped = !preview && savedCount > 0 && missing.length === savedCount && !previewIds.length;
   const selectedProposal = preview && visible.find(item => item.id === pin);
   const pinnedPlace = !comparison && selected?.startsWith("preview-") ? extra.find(place => "preview-" + place.id === selected) : undefined;
   const searchCategory = searchable[filter];
@@ -199,16 +203,20 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
       </div>
       {filter !== "All stops" && !visible.length && <p className="studio-map-message" role="status">No {markerLabel} {overview ? "in this trip" : "on this day"}.</p>}
     </div>
-    <CoordinateMap key={overview ? "overview" : day} activities={visible} previewIds={previewIds} dayColors={dayColors}
+    {/* With nothing to pin, an empty grid would only push the visits that need attention off the screen. */}
+    {nothingMapped ? <section className="tp-locate-lead" aria-label="Locations needed">
+      <h2>{missing.length === 1 ? "1 visit needs" : `${missing.length} visits need`} a location</h2>
+      <p>0 of {savedCount} saved visits shown on the map</p>
+      <MissingVisits stops={missing} locate={locate} dates={dates} onView={stop => onMissing?.(stop)} />
+    </section> : <CoordinateMap key={overview ? "overview" : day} activities={visible} previewIds={previewIds} dayColors={dayColors}
       referenceIds={extra.filter(place => place.article_id).map(place => "preview-" + place.id)} selected={preview ? pin : selected}
       onSelect={preview ? setPin : onSelect} routes={routes} routeCaption={routeCaption}
-      routedLegs={!!preview || !overview && legs.length > 0 && legs.every(leg => leg.routed)} />
+      routedLegs={!!preview || !overview && legs.length > 0 && legs.every(leg => leg.routed)} />}
     <div className="tp-map-dock">
-    {missing.length > 0 && <details className="tp-comparison">
+    {missing.length > 0 && !nothingMapped && <details className="tp-comparison">
       <summary>{missing.length} {missing.length === 1 ? "visit needs" : "visits need"} a location</summary>
       <p>{savedCount - missing.length} of {savedCount} saved visits shown on the map</p>
-      <ul>{missing.map(stop => <li key={stop.id}><button type="button" className="tp-link-button"
-        onClick={() => onMissing?.(stop)}>{stop.place.name} · View in itinerary</button></li>)}</ul>
+      <MissingVisits stops={missing} locate={locate} dates={dates} onView={stop => onMissing?.(stop)} />
     </details>}
     {comparison && <section className="tp-comparison" aria-label="Compare itinerary">
       <div className="tp-compare-buttons">

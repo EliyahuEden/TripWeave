@@ -8,6 +8,7 @@ holds up. With the real model (costs money), the same scores describe what the m
 import json
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -17,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 import quality
-from tripweave import assistant, place_search, planning_style
+from tripweave import assistant, assistant_trace, place_search, planning_style
 from tripweave.models import ProviderDailyBudget
 
 # Trips the cases plan in: name, destinations, first and last day, time zone.
@@ -157,6 +158,56 @@ class ScriptedModel:
         if not self.rounds:
             return [_reply()], assistant.Usage()
         return self.rounds.pop(0), assistant.Usage(input_tokens=100, output_tokens=20)
+
+
+class RecordingModel:
+    """Counts model calls and classifies what the tools answered, for scripted and real models alike. Only tool names and
+    result classes are kept, so a real run can be diagnosed without storing what was said."""
+
+    def __init__(self, inner):
+        self.inner, self.name = inner, inner.name
+        self.calls, self.failed_calls, self.seconds = 0, 0, 0.0
+        self.waiting: list[str] = []  # tools asked for whose results have not been seen yet
+        self.results: list[tuple[str, str]] = []
+        self._read = 0
+
+    def respond(self, instructions, items, tools, force_reply, timeout):
+        self._observe(items)
+        self.calls += 1
+        started = time.perf_counter()
+        try:
+            output, used = self.inner.respond(instructions, items, tools, force_reply, timeout)
+        except Exception:
+            self.failed_calls += 1
+            raise
+        finally:
+            self.seconds += time.perf_counter() - started
+        self.waiting += [item.get("name") or "unknown" for item in output if item.get("type") == "function_call"]
+        return output, used
+
+    def _observe(self, items):
+        outputs = [item.get("output") for item in items if item.get("type") == "function_call_output"]
+            name = self.waiting.pop(0) if self.waiting else "unknown"
+            try:
+                result = json.loads(raw)
+            except (TypeError, ValueError):
+                result = None
+            self.results.append((name, assistant_trace.result_class(name, result)))
+        self._read = len(outputs)
+
+    def evidence(self, final_stops: int, answered: bool) -> dict:
+        # The reply that ends a turn is never sent back to the model, so it is not missing evidence.
+        unseen = [name for name in self.waiting if name != "reply"]
+        saves_unknown = "update_itinerary" in unseen
+        missing = (["no_saved_visits"] if not final_stops else []) + ([] if answered else ["no_answer"]) \
+            + (["unobserved_tool_results"] if unseen else [])
+        return {
+            "model_calls": self.calls, "failed_model_calls": self.failed_calls, "model_seconds": round(self.seconds, 2),
+            "tool_results": dict(sorted(Counter(f"{name}:{kind}" for name, kind in self.results).items())),
+            "unobserved_tool_results": len(unseen),
+            "refused_saves": None if saves_unknown else self.results.count(("update_itinerary", "refused")),
+            "missing_evidence": missing,
+        }
 
 
 class FakePlaces:
@@ -310,14 +361,36 @@ def assess(case, trip, ids):
 
 def run_case(client: TestClient, engine, case: Case, model, places) -> dict:
     trip = _new_trip(client, case.trip, case.locked_lunch)
+    recorder = RecordingModel(model)
+    assistant.configured = lambda: recorder
     spent_before, started = _budget(engine), time.perf_counter()
+    try:
+        return _scored(client, engine, case, trip, recorder, places, spent_before, started)
+    except Exception as exc:  # a failed attempt still cost money, so it stays in the report and the totals
+        return _failed_row(engine, case, recorder, places, spent_before, started, type(exc).__name__)
+
+
+def _failed_row(engine, case: Case, recorder: "RecordingModel", places, spent_before: int, started: float, error: str) -> dict:
+    start, end = TRIPS[case.trip][2], TRIPS[case.trip][3]
+    empty = assess(case, {"start_date": start, "end_date": end, "activities": []}, set())
+    return {
+        "id": case.id, "request": case.request, "error": error,
+        "caught": None if case.expect is None else False, "stops": 0, **empty, "diagnostics": {},
+        "verdict": "no_evidence", "conflicts": 0, "lunch": False, "dinner": False, "server_meals": 0,
+        **recorder.evidence(0, answered=False), "place_searches": getattr(places, "searches", None),
+        "budget_micros": _budget(engine) - spent_before, "seconds": round(time.perf_counter() - started, 2),
+        "quality": {}, "saved": [],
+    }
+
+
+def _scored(client: TestClient, engine, case: Case, trip: dict, recorder: "RecordingModel", places,
+            spent_before: int, started: float) -> dict:
     events = _ask(client, trip["id"], case.request)
     seconds = time.perf_counter() - started
     final = client.get(f"/api/v1/trips/{trip['id']}").json()
     message = next((event["message"] for event in reversed(events) if event.get("type") == "message"), None)
-    outputs = [json.loads(item["output"]) for item in (model.seen[-1] if getattr(model, "seen", None) else [])
-               if item.get("type") == "function_call_output"]
-    saves = [output for output in outputs if "applied" in output]
+    seen = getattr(recorder.inner, "seen", None)  # only the scripted model keeps its input, for the fault checks
+    outputs = [json.loads(item["output"]) for item in (seen[-1] if seen else []) if item.get("type") == "function_call_output"]
     text = json.dumps(outputs) + json.dumps(message or {})
     assessment = assess(case, final, places.ids)
     feasibility = client.get(f"/api/v1/trips/{trip['id']}/feasibility").json()
@@ -331,7 +404,7 @@ def run_case(client: TestClient, engine, case: Case, model, places) -> dict:
         rules["meals"] = "lunch_and_dinner" if "dinner" in meals else "lunch" if "lunch" in meals else "flexible"
         if case.id == "lisbon-two-mornings":
             rules.update(fill_gaps=False, evening="optional")
-    evidence = quality.score(days)
+    evidence = quality.score(days, case.request)
     diagnostics = {key: evidence[key] for key in quality.DIMENSIONS}
     missing = any(status == "missing" for day in assessment["requested"].values() for status in day["meals"].values())
     review = any(status == "review" for day in assessment["requested"].values() for status in day["meals"].values())
@@ -352,12 +425,11 @@ def run_case(client: TestClient, engine, case: Case, model, places) -> dict:
         **assessment,
         "diagnostics": diagnostics,
         "verdict": "no_evidence" if not final["activities"] else "fail" if failed else "review" if warning else "pass",
-        "refused_saves": sum(1 for save in saves if save.get("applied") is False),
         "conflicts": sum(1 for item in feasibility.get("diagnostics", []) if item.get("severity") == "conflict"),
         "lunch": lunch, "dinner": dinner,
         # Meals the server added or moved because the model left them out (assistant_fill._fix_meals).
         "server_meals": len(((message or {}).get("content") or {}).get("server_meals") or []),
-        "model_calls": len(getattr(model, "seen", [])) or None,
+        **recorder.evidence(len(final["activities"]), answered=message is not None),
         # Searches that reached the provider (the server's cache answers repeats without one).
         "place_searches": getattr(places, "searches", None),
         "budget_micros": _budget(engine) - spent_before,
@@ -375,7 +447,6 @@ def run(client: TestClient, engine, cases: list[Case], model_for: Callable[[Case
     try:
         for case in cases:
             model, places = model_for(case), places_for(case)
-            assistant.configured = lambda model=model: model
             place_search.configured = lambda places=places: places
             place_search.cache.clear()
             rows.append(run_case(client, engine, case, model, places))
@@ -384,21 +455,43 @@ def run(client: TestClient, engine, cases: list[Case], model_for: Callable[[Case
     return rows
 
 
+def _covered_dates(row: dict) -> int:
+    return sum(1 for day in row["requested"].values() if day["visits"])
+
+
 def summary(rows: list[dict], meals: bool) -> dict:
-    """Totals over the cases, with an optional summary for days requesting both meals."""
+    """Totals over the cases, with an optional summary for days requesting both meals.
+
+    A case with no visit on any requested date has nothing to be conflict-free about, so feasibility is counted over the
+    populated cases only and the others are reported as having no evidence. Cost counts every attempt, failed ones too."""
     faults = [row for row in rows if row["caught"] is not None]
     both = [row for row in rows if any("dinner" in day["meals"] for day in row["requested"].values())]
+    eligible = [row for row in rows if _covered_dates(row)]
+    covered_dates, spent = sum(map(_covered_dates, rows)), sum(row["budget_micros"] for row in rows)
     return ({"with_lunch_and_dinner": sum(1 for row in both if row["lunch"] and row["dinner"]),
              "requested_both": len(both)} if meals else {}) | {
         "covered": sum(row["covered"] for row in rows),
         "verdicts": {v: sum(row["verdict"] == v for row in rows) for v in ("pass", "review", "fail", "no_evidence")},
         "cases": len(rows),
+        "errored_cases": sum(1 for row in rows if row.get("error")),
         "faults_caught": sum(1 for row in faults if row["caught"]), "fault_cases": len(faults),
         "grounded": sum(1 for row in rows if row["grounded"]),
-        "no_conflicts": sum(1 for row in rows if row["conflicts"] == 0),
+        "requested_dates": sum(len(row["requested"]) for row in rows), "covered_dates": covered_dates,
+        "eligible_cases": len(eligible),
+        "conflict_free_eligible": sum(1 for row in eligible if row["conflicts"] == 0),
+        "no_evidence_rate": round((len(rows) - len(eligible)) / len(rows), 4) if rows else None,
         "median_seconds": sorted(row["seconds"] for row in rows)[len(rows) // 2] if rows else None,
         "place_searches": sum(row.get("place_searches") or 0 for row in rows),
         "server_meals": sum(row.get("server_meals") or 0 for row in rows),
-        "budget_micros": sum(row["budget_micros"] for row in rows),
+        "budget_micros": spent,
+        "reserved_micros_per_covered_date": round(spent / covered_dates) if covered_dates else None,
     }
 
+
+def reservations(rows: list[dict], optional: dict | None, whole_run: int | None) -> dict:
+    """What the run reserved: the base cases, the optional case (None when not run) and everything, kept apart."""
+    base = sum(row["budget_micros"] for row in rows)
+    extra = optional["budget_micros"] if optional else None
+    return {"base_micros": base, "optional_micros": extra, "whole_run_micros": whole_run,
+            # Reading requests with the model and anything else outside the cases.
+            "other_micros": None if whole_run is None else whole_run - base - (extra or 0)}

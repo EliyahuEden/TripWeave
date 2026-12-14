@@ -256,11 +256,22 @@ TRIPWEAVE_ENV_FILE=.env.local TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS=5000000 PYTHON
   ../../.venv/Scripts/python evals/run_eval.py --real --yes-spend
 ```
 
-## Checking saved days with rubric v2
+## Checking saved days with rubric v3
 
-Reports labelled `saved-days-v2` evaluate dates declared by each fixture. A covered case has at least one visit other than lodging on each requested date. Grounding also requires every saved place to come from the recorded search results. A scripted refusal can correctly catch a fault and leave no itinerary to evaluate. Read fault detection and saved-day quality separately.
+Reports labelled `saved-days-v3` evaluate dates declared by each fixture. A covered case has at least one visit other than lodging on each requested date. Grounding also requires every saved place to come from the recorded search results. A scripted refusal can correctly catch a fault and leave no itinerary to evaluate. Read fault detection and saved-day quality separately.
 
 Each row records visit times, durations, meal evidence, extra dates and the reasons behind quality warnings. A missing requested meal or hard conflict fails the case. A dinner starting from 17:30 to 17:59, a requested long lunch under 90 minutes or a Friday visit ending after 18:00 needs review. These thresholds are evaluation choices. Only the second Friday prompt requests lunch. The first requests no specific meal. A completely empty itinerary has no evidence. The Lisbon two-morning case also requires distinct places and a free Wednesday.
+
+**Totals.** `eligible_cases` counts cases with a visit on a requested date. Conflict-free plans are counted over those only
+(`conflict_free_eligible`); the rest show up in `no_evidence_rate`, because an empty day cannot clash with anything.
+`requested_dates` and `covered_dates` give coverage, and `reserved_micros_per_covered_date` divides everything reserved,
+failed attempts included, by the covered dates. `reservations` keeps the base cases, the optional multi-day case (`null`
+when it did not run) and the whole run apart. v2 reports counted an empty day as conflict-free, so do not compare the two.
+
+**Diagnostics.** Each row holds the number of model calls, failed calls, place searches, elapsed time and a count of tool
+results by class (`applied`, `refused`, `found`, `empty`, `unavailable`, `error`). Only names and classes are kept, never
+what was said. A value that could not be observed is `null` or listed under `missing_evidence`, not reported as zero. A
+case that fails to run stays in the report with an `error` field and its cost, and the command exits with status 1.
 
 The seven paid fixtures remain the default real run. With budget approval add `--multi-day` to `--real --yes-spend` for the extra Lisbon fixture. The free run always includes its scripted counterpart. Compare only reports from the same rubric. A report from the earlier audit needs a fresh run to supply missing fields.
 
@@ -276,7 +287,7 @@ python evals/travel_outcomes.py compare first.json second.json review
 python evals/travel_outcomes.py score first.json second.json review
 ```
 
-Give the reviewer only `ballot.json`. Keep `key.json` private. For each side, list the unique YYYY-MM-DD dates in `accepted_dates` that the reviewer would use without edits. Consider the request, suitable visits, pacing, meals, repetition and travel feasibility. Leave uncertain dates out. Use the original reports in the same order for scoring. The result includes median and p95 case times and total reserved micros divided by accepted days, including the cost of failures. Zero accepted days yields null. Reservations may differ from invoiced cost. The ballot contains the saved stop summaries and prompt only. Verify hours and transit separately before accepting a plan for travel.
+Give the reviewer only `ballot.json`. Keep `key.json` private. For each side, list the unique YYYY-MM-DD dates in `accepted_dates` that the reviewer would use without edits. Consider the request, suitable visits, pacing, meals, repetition and travel feasibility. Leave uncertain dates out. Use the original reports in the same order for scoring. The result includes median and p95 case times and total reserved micros divided by accepted days, including the cost of failures. Zero accepted days yields null. A date can only be accepted when it was requested and holds a visit other than lodging. Each side also reports its empty cases, requested and covered dates and the total reserved. Reservations may differ from invoiced cost. The ballot contains the saved stop summaries and prompt only. Verify hours and transit separately before accepting a plan for travel.
 
 For two independent reviews, give each reviewer a fresh copy of the same blank ballot and keep their answers separate. Save the first as `review/ballot.json` and the second as `review/second.json`. Run `python evals/travel_outcomes.py score first.json second.json review --second review/second.json`. The score uses only the matching requests in the ballot, reports disagreements by ballot number and date, and counts only dates accepted by both reviewers in the cost denominator. The tool checks that the request and saved visits are unchanged.
 

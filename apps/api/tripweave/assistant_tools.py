@@ -105,7 +105,7 @@ def _get_itinerary(turn: Turn) -> dict:
                         if turn.context and stop["activity_id"] == turn.context.activity_id and day in days), None)
         style = traveller_style(db, trip, turn.request_text, turn.home_id)
         return {
-            "trip": {"name": trip.name, "destinations": destinations, "timezone": trip.timezone,
+            "trip": {"name": trip.name, "destinations": destinations, "timezone": trip.timezone, "revision": trip.revision,
                      "start_date": str(trip.start_date) if trip.start_date else None,
                      "end_date": str(trip.end_date) if trip.end_date else None, "days": len(days),
                      "preferences": trip.preferences or {}, "brief": {k: v for k, v in brief.items() if k in (
@@ -212,13 +212,18 @@ DAY_MENTION = re.compile(r"\bdays? (\d{1,2})(?:\s*(?:-|–|to)\s*(\d{1,2}))?((?:
 PLAN_REQUEST = re.compile(r"^\s*(plan|fill)\b|still empty", re.IGNORECASE)
 
 
+def _mentioned_days(text: str) -> set[int]:
+    named: set[int] = set()
+    for first, last, rest in DAY_MENTION.findall(text):
+        named.update(range(int(first), int(last) + 1) if last else [int(first)])
+        named.update(int(number) for number in re.findall(r"\d+", rest))
+    return named
+
+
 def _requested_days(turn: Turn, days: list[dict]) -> set[int]:
     """The days this request is about: "day 3", "days 1-3", "days 4 and 5". A request that names none and asks
     for a plan is about the first empty day; any other chat message is about no day in particular."""
-    named: set[int] = set()
-    for first, last, rest in DAY_MENTION.findall(turn.request_text):
-        named.update(range(int(first), int(last) + 1) if last else [int(first)])
-        named.update(int(number) for number in re.findall(r"\d+", rest))
+    named = _mentioned_days(turn.request_text)
     if named:
         return named
     if not PLAN_REQUEST.search(turn.request_text):

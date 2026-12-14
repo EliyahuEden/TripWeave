@@ -38,12 +38,13 @@ def build_app(database: Path):
     return create_app(url, embedded_planner=False)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--real", action="store_true", help="use the real OpenAI and Google providers (costs money)")
     parser.add_argument("--yes-spend", action="store_true", help="confirm that the real run may spend money")
-    args = parser.parse_args()
     parser.add_argument("--multi-day", action="store_true", help="include an extra paid Lisbon case in real runs")
+    parser.add_argument("--out", type=Path, default=HERE / "results", help="folder for the results file")
+    args = parser.parse_args(argv)
     if args.real and not args.yes_spend:
         parser.error("--real makes paid OpenAI and Google calls; add --yes-spend to confirm")
     if args.real:
@@ -74,6 +75,7 @@ def main() -> int:
             assert client.post("/api/v1/auth/guest").status_code == 201
             # A second engine on the same database, to read what the run reserved from the daily budget.
             engine = make_engine(os.environ["DATABASE_URL"])
+            spent_before = plan_eval._budget(engine)
             if args.real:
                 cases = plan_eval.REAL_CASES
                 rows = plan_eval.run(client, engine, cases, lambda case: real_model,
@@ -91,24 +93,31 @@ def main() -> int:
             if not args.real or args.multi_day:
                 outcomes = travel_outcomes.run(client, engine, prompt_eval.local,
                                                real_model if args.real else None, real_places)
+            whole_run = plan_eval._budget(engine) - spent_before
             quality_result = quality_eval.run()
             held_out = prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT)
             held_out_2 = prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT2)
 
     mode = "real" if args.real else "free"
-    result = {"rubric": "saved-days-v2", "travel_outcomes": outcomes, "mode": mode, "ran_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    optional = (outcomes or {}).get("scripted_multiday") or (outcomes or {}).get("live_multiday")
+    result = {"rubric": "saved-days-v3", "reservations": plan_eval.reservations(rows, optional, whole_run),
+              "travel_outcomes": outcomes, "mode": mode, "ran_at": datetime.now(UTC).isoformat(timespec="seconds"),
               "prompts": prompts, "prompts_held_out": held_out, "prompts_held_out_2": held_out_2, "quality": quality_result, "plans": {"summary": plan_eval.summary(rows, meals=args.real), "rows": rows}}
-    out = HERE / "results" / f"{mode}.json"
-    out.parent.mkdir(exist_ok=True)
+    out = args.out / f"{mode}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
     print(json.dumps({"prompts": {key: prompts[key] for key in ("cases", "all_fields_right", "fields")},
                       "prompts_held_out": {key: held_out[key] for key in ("cases", "all_fields_right", "fields")},
                       "prompts_held_out_2": {key: held_out_2[key] for key in ("cases", "all_fields_right", "fields")},
-                      "quality": quality_result, "plans": result["plans"]["summary"]}, indent=1))
+                      "quality": quality_result, "plans": result["plans"]["summary"],
+                      "reservations": result["reservations"]}, indent=1))
     for row in rows:
         print(row)
-    print("Wrote", out.relative_to(HERE.parent))
-    return 0
+    print("Wrote", out)
+    failed = [row["id"] for row in [*rows, *([optional] if optional else [])] if row.get("error")]
+    if failed:
+        print("Cases that could not be run:", ", ".join(failed), file=sys.stderr)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

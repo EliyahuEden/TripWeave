@@ -39,6 +39,18 @@ def previous(engine, trip_id, key, signature):
     return None
 
 
+def note_planning(engine, trip_id: str, token: str, planning: dict, had: dict) -> None:
+    """Keep the days a request queued with its job, so days not yet started still show after an interruption."""
+    with Session(engine) as db:
+        trip = db.scalar(select(Trip).where(Trip.id == trip_id, Trip.planning_owner == token).with_for_update())
+        if not trip or not planning:
+            return
+        fields = {"planning": planning, "had": had, "at": trips.now().isoformat()}
+        trip.planning_keys = [dict(row, **fields) if isinstance(row, dict) and row["owner"] == token else row
+                              for row in trip.planning_keys or []]
+        db.commit()
+
+
 def complete(db, trip_id, token, result):
     # Store a pointer in the same transaction as the answer, never a copy of the traveller's prompt.
     trip = db.scalar(select(Trip).where(Trip.id == trip_id, Trip.planning_owner == token).with_for_update())

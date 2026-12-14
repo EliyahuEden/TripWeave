@@ -38,7 +38,7 @@ import { AuthForm } from "./studio-forms";
 import { dialogTitle, TripPanel, type StudioModal } from "./studio-dialogs";
 import { dayColor } from "./planner-theme";
 import { ApiError, costLevel, dateLabel, dateRange, placePriceLevels, request, timezoneForDay, tripDays, drySwap, type Activity, type Daylight, type DayWeather, type ActivityDetails,
-  type Category, type Commitment, type Feasibility, type Identity, type JourneyDraft, type DayRoutes, type PlanningEvidence, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
+  type Category, type Commitment, type DayCheck, type Feasibility, type Identity, type JourneyDraft, type DayRoutes, type PlanningEvidence, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
 type Modal = StudioModal | null;
 const ROUTES_DAILY_LIMIT_DETAIL = "Live travel times are paused until tomorrow (daily limit reached).";
@@ -57,6 +57,7 @@ export default function Studio() {
   const [weather, setWeather] = useState<{ key: string; days: DayWeather[] }>();
   const [daylight, setDaylight] = useState<{ key: string; days: Daylight[] }>();
   const [dayRoutes, setDayRoutes] = useState<{ key: string; values: DayRoutes | "daily-limit" }>();
+  const [dayChecks, setDayChecks] = useState<{ key: string; values: DayCheck[] }>();
   const [fixedItems, setFixedItems] = useState<{ key: string; items: Commitment[] }>();
   const [unavailable, setUnavailable] = useState<"sign-in" | "access" | null>(null);
   const [trip, setTrip] = useState<Trip | null>(null);
@@ -155,6 +156,16 @@ export default function Studio() {
     });
     return () => { live = false; };
   }, [evidenceKey, trip?.id, day]);
+
+  // Warnings are worked out from the saved stops, so they follow every edit and cost nothing to read.
+  const checksKey = trip && !trip.sample ? `${trip.id}/${trip.revision}` : "";
+  useEffect(() => {
+    if (!checksKey) return;
+    let live = true;
+    request<DayCheck[]>(`/trips/${checksKey.split("/")[0]}/day-checks`).then(values => { if (live) setDayChecks({ key: checksKey, values }); }, () => {});
+    return () => { live = false; };
+  }, [checksKey]);
+  const warnings = dayChecks?.key === checksKey ? dayChecks.values : [];
 
   const activeTrip = useRef<Pick<Trip, "id" | "revision"> | null>(null);
   const choose = useCallback((value: Trip, url?: URL, keepAddress = false) => {
@@ -937,7 +948,8 @@ export default function Studio() {
         activities={activities} leg={legs[index - 1]} routedSource={routed?.source ?? "Google Maps"}
         hours={facts?.hours.find(item => item.activity_id === activity.id)} active={selected === activity.id} day={day}
         dayIndex={dayIndex} dates={dates} trip={trip} canEdit={canEdit} timelineEditable={timelineEditable} busy={busy}
-        aiReady={aiReady} preview={preview} timelinePreview={Boolean(timelinePreview)} dragId={dragId} actions={stopActions} />)}
+        aiReady={aiReady} preview={preview} timelinePreview={Boolean(timelinePreview)} dragId={dragId} actions={stopActions}
+        checks={timelinePreview ? [] : warnings.filter(item => item.activity_id === activity.id)} />)}
     </ol> : <div className="empty-day"><CalendarDays size={24} /><strong>No activities planned</strong><span>{editable ? "Add a place to get this day started." : "This day is open."}</span></div>}
     {timelineEditable && <div className="tp-add-actions" role="group" aria-label={`Add to ${dateLabel(day, { weekday: "long" })}`}>
       <button type="button" onClick={() => { setShowOverview(false); setPanelTab("ideas"); }} disabled={busy}><Plus size={15} aria-hidden="true" /> Places</button>
@@ -991,7 +1003,11 @@ export default function Studio() {
             {showOverview ? overview : dayView}
           </>} map={<StudioMap key={trip.id} activities={showOverview && !timelinePreview ? trip.activities : activities}
             day={day} dates={dates} overview={showOverview} allowRouting={!preview} selected={mapSelected} dayColors={dayColors}
-            suggestion={suggestion} references={nearby} proposed={proposed} jump={jump} onMissing={stop => {
+            suggestion={suggestion} references={nearby} proposed={proposed} jump={jump}
+            locate={timelineEditable && !preview ? { trip,
+              cityFor: date => trip.stages.find(item => date >= item.start_date && date <= item.end_date)?.destination || trip.destinations[0] || "",
+              onSaved: (value, message) => { if (sync(value)) setNotice(message); } } : undefined}
+            onMissing={stop => {
               selectStop(stop.id, stop.day);
               setPanelTab("itinerary");
               if (studioView !== "all") setStudioView("list");

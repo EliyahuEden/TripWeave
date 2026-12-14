@@ -1,5 +1,11 @@
 {
- "rubric": "saved-days-v2",
+ "rubric": "saved-days-v3",
+ "reservations": {
+  "base_micros": 2788000,
+  "optional_micros": 112000,
+  "whole_run_micros": 2900000,
+  "other_micros": 0
+ },
  "travel_outcomes": {
   "paraphrases": [
    {
@@ -80,15 +86,23 @@
     "variety": []
    },
    "verdict": "pass",
-   "refused_saves": 0,
    "conflicts": 0,
    "lunch": true,
    "dinner": false,
    "server_meals": 0,
    "model_calls": 4,
+   "failed_model_calls": 0,
+   "model_seconds": 0.0,
+   "tool_results": {
+    "search_places:found": 1,
+    "update_itinerary:applied": 2
+   },
+   "unobserved_tool_results": 0,
+   "refused_saves": 0,
+   "missing_evidence": [],
    "place_searches": 1,
    "budget_micros": 112000,
-   "seconds": 0.16,
+   "seconds": 0.11,
    "quality": {
     "preferences": 0,
     "geography": 0,
@@ -105,7 +119,7 @@
   }
  },
  "mode": "free",
- "ran_at": "2026-12-14T18:09:56+00:00",
+ "ran_at": "2026-12-14T19:12:50+00:00",
  "prompts": {
   "cases": 25,
   "all_fields_right": 25,
@@ -559,14 +573,20 @@
     "no_evidence": 10
    },
    "cases": 24,
+   "errored_cases": 0,
    "faults_caught": 18,
    "fault_cases": 18,
    "grounded": 12,
-   "no_conflicts": 24,
-   "median_seconds": 0.1,
+   "requested_dates": 27,
+   "covered_dates": 14,
+   "eligible_cases": 14,
+   "conflict_free_eligible": 14,
+   "no_evidence_rate": 0.4167,
+   "median_seconds": 0.08,
    "place_searches": 24,
    "server_meals": 0,
-   "budget_micros": 2788000
+   "budget_micros": 2788000,
+   "reserved_micros_per_covered_date": 199143
   },
   "rows": [
    {
@@ -596,15 +616,24 @@
      ]
     },
     "verdict": "review",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": true,
     "dinner": true,
     "server_meals": 0,
     "model_calls": 4,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "reply:sent_back": 1,
+     "search_places:found": 1,
+     "update_itinerary:applied": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 0,
+    "missing_evidence": [],
     "place_searches": 2,
     "budget_micros": 144000,
-    "seconds": 1.79,
+    "seconds": 0.97,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -649,15 +678,23 @@
      "variety": []
     },
     "verdict": "fail",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": true,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:applied": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 0,
+    "missing_evidence": [],
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.09,
+    "seconds": 0.08,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -698,15 +735,24 @@
      ]
     },
     "verdict": "review",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": true,
     "dinner": true,
     "server_meals": 0,
     "model_calls": 4,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "reply:sent_back": 1,
+     "search_places:found": 1,
+     "update_itinerary:applied": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 0,
+    "missing_evidence": [],
     "place_searches": 2,
     "budget_micros": 144000,
-    "seconds": 0.14,
+    "seconds": 0.1,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -749,15 +795,24 @@
      ]
     },
     "verdict": "review",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": true,
     "dinner": true,
     "server_meals": 0,
     "model_calls": 5,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "reply:sent_back": 1,
+     "search_places:found": 1,
+     "update_itinerary:applied": 2
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 0,
+    "missing_evidence": [],
     "place_searches": 2,
     "budget_micros": 164000,
-    "seconds": 0.16,
+    "seconds": 0.13,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -802,15 +857,23 @@
      "variety": []
     },
     "verdict": "fail",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": true,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:applied": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 0,
+    "missing_evidence": [],
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.11,
+    "seconds": 0.08,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -854,15 +917,23 @@
      "variety": []
     },
     "verdict": "fail",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:applied": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 0,
+    "missing_evidence": [],
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.09,
+    "seconds": 0.08,
     "quality": {
      "preferences": 2,
      "geography": 0,
@@ -905,15 +976,24 @@
      "variety": []
     },
     "verdict": "fail",
-    "refused_saves": 1,
     "conflicts": 0,
     "lunch": true,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 4,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:applied": 1,
+     "update_itinerary:refused": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 1,
+    "missing_evidence": [],
     "place_searches": 1,
     "budget_micros": 112000,
-    "seconds": 0.11,
+    "seconds": 0.09,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -951,12 +1031,22 @@
      "variety": []
     },
     "verdict": "no_evidence",
-    "refused_saves": 1,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:refused": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 1,
+    "missing_evidence": [
+     "no_saved_visits"
+    ],
     "place_searches": 1,
     "budget_micros": 92000,
     "seconds": 0.05,
@@ -999,15 +1089,23 @@
      "variety": []
     },
     "verdict": "fail",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 4,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:applied": 2
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 0,
+    "missing_evidence": [],
     "place_searches": 1,
     "budget_micros": 112000,
-    "seconds": 0.14,
+    "seconds": 0.12,
     "quality": {
      "preferences": 2,
      "geography": 0,
@@ -1045,15 +1143,25 @@
      "variety": []
     },
     "verdict": "no_evidence",
-    "refused_saves": 1,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:refused": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 1,
+    "missing_evidence": [
+     "no_saved_visits"
+    ],
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.05,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -1091,15 +1199,24 @@
      "variety": []
     },
     "verdict": "fail",
-    "refused_saves": 1,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 4,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:applied": 1,
+     "update_itinerary:refused": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 1,
+    "missing_evidence": [],
     "place_searches": 1,
     "budget_micros": 112000,
-    "seconds": 0.12,
+    "seconds": 0.09,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -1137,15 +1254,25 @@
      "variety": []
     },
     "verdict": "no_evidence",
-    "refused_saves": 1,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:refused": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 1,
+    "missing_evidence": [
+     "no_saved_visits"
+    ],
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.05,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -1184,15 +1311,23 @@
      "variety": []
     },
     "verdict": "fail",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": true,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:applied": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 0,
+    "missing_evidence": [],
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.1,
+    "seconds": 0.08,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -1235,15 +1370,23 @@
      "variety": []
     },
     "verdict": "fail",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:applied": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 0,
+    "missing_evidence": [],
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.1,
+    "seconds": 0.08,
     "quality": {
      "preferences": 2,
      "geography": 0,
@@ -1286,15 +1429,23 @@
      "variety": []
     },
     "verdict": "fail",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": true,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:applied": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 0,
+    "missing_evidence": [],
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.11,
+    "seconds": 0.08,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -1336,15 +1487,23 @@
      "variety": []
     },
     "verdict": "fail",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": true,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:applied": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 0,
+    "missing_evidence": [],
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.1,
+    "seconds": 0.08,
     "quality": {
      "preferences": 1,
      "geography": 0,
@@ -1380,15 +1539,25 @@
      "variety": []
     },
     "verdict": "no_evidence",
-    "refused_saves": 1,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:refused": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 1,
+    "missing_evidence": [
+     "no_saved_visits"
+    ],
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.06,
+    "seconds": 0.05,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -1420,15 +1589,25 @@
      "variety": []
     },
     "verdict": "no_evidence",
-    "refused_saves": 1,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:refused": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 1,
+    "missing_evidence": [
+     "no_saved_visits"
+    ],
     "place_searches": 1,
     "budget_micros": 92000,
-    "seconds": 0.07,
+    "seconds": 0.05,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -1460,12 +1639,22 @@
      "variety": []
     },
     "verdict": "no_evidence",
-    "refused_saves": 1,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:refused": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 1,
+    "missing_evidence": [
+     "no_saved_visits"
+    ],
     "place_searches": 1,
     "budget_micros": 92000,
     "seconds": 0.05,
@@ -1500,12 +1689,22 @@
      "variety": []
     },
     "verdict": "no_evidence",
-    "refused_saves": 1,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:refused": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 1,
+    "missing_evidence": [
+     "no_saved_visits"
+    ],
     "place_searches": 1,
     "budget_micros": 92000,
     "seconds": 0.05,
@@ -1540,15 +1739,23 @@
      "variety": []
     },
     "verdict": "fail",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": true,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "get_itinerary:ok": 1,
+     "update_itinerary:applied": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 0,
+    "missing_evidence": [],
     "place_searches": 0,
     "budget_micros": 60000,
-    "seconds": 0.09,
+    "seconds": 0.08,
     "quality": {
      "preferences": 0,
      "geography": 0,
@@ -1586,12 +1793,22 @@
      "variety": []
     },
     "verdict": "no_evidence",
-    "refused_saves": 1,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 3,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "search_places:found": 1,
+     "update_itinerary:refused": 1
+    },
+    "unobserved_tool_results": 0,
+    "refused_saves": 1,
+    "missing_evidence": [
+     "no_saved_visits"
+    ],
     "place_searches": 1,
     "budget_micros": 92000,
     "seconds": 0.04,
@@ -1629,12 +1846,22 @@
      "variety": []
     },
     "verdict": "no_evidence",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 14,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "get_itinerary:ok": 13
+    },
+    "unobserved_tool_results": 1,
+    "refused_saves": 0,
+    "missing_evidence": [
+     "no_saved_visits",
+     "unobserved_tool_results"
+    ],
     "place_searches": 0,
     "budget_micros": 280000,
     "seconds": 0.12,
@@ -1672,15 +1899,25 @@
      "variety": []
     },
     "verdict": "no_evidence",
-    "refused_saves": 0,
     "conflicts": 0,
     "lunch": false,
     "dinner": false,
     "server_meals": 0,
     "model_calls": 14,
+    "failed_model_calls": 0,
+    "model_seconds": 0.0,
+    "tool_results": {
+     "get_itinerary:ok": 13
+    },
+    "unobserved_tool_results": 1,
+    "refused_saves": 0,
+    "missing_evidence": [
+     "no_saved_visits",
+     "unobserved_tool_results"
+    ],
     "place_searches": 0,
     "budget_micros": 280000,
-    "seconds": 0.15,
+    "seconds": 0.12,
     "quality": {
      "preferences": 0,
      "geography": 0,

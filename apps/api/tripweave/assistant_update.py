@@ -3,7 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import itinerary_edits
+from . import change_review, itinerary_checks, itinerary_edits
 from .assistant_tools import traveller_style, _days_added_to, _doubled_places, _far_places, _repeated_places
 from .assistant_turn import Turn
 from .models import Trip, TripMember
@@ -116,6 +116,7 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
     # Every check is shown once per turn: a problem the model chose to keep is not worth another round.
     checks = {"meal_checks": _meal_checks(turn, operations, edited), "area_checks": _area_checks(turn, operations, edited),
               "outline_checks": _outline_checks(turn, operations)}
+    checks["transfer_checks"] = _transfer_checks(turn, operations, edited)
     for key, value in {**_stop_checks(turn, operations), **_timing_checks(turn, operations, edited)}.items():
         checks[key] = value
     for key, lines in checks.items():
@@ -128,3 +129,13 @@ def _update_itinerary(turn: Turn, args: dict) -> dict:
     if long_travel:
         result["long_travel"] = long_travel
     return result
+
+
+def _transfer_checks(turn: Turn, operations: list, edited: set[int]) -> list[str]:
+    """Hops on the changed days with too little time for the distance, so a later start or a closer place can be chosen."""
+    touched = {op.get("day") for op in operations if isinstance(op, dict) and op.get("action") in ("add", "move", "retime")} | edited
+    with Session(turn.engine) as db:
+        dates = itinerary_edits.trip_days(db, db.get(Trip, turn.trip_id))
+        stops = change_review.snapshot(db, turn.trip_id).values()
+    return [f"Day {number}: {item['message']}" for number in sorted(n for n in touched if type(n) is int and 1 <= n <= len(dates))
+            for item in itinerary_checks.tight_transfers([s for s in stops if s["day"] == dates[number - 1].isoformat()])][:6]

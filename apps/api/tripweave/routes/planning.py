@@ -4,10 +4,11 @@ from datetime import UTC, date
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import commitments, evidence, intercity, itinerary_import, planner_worker, planning_runs, proposals, schemas, starter, trips
+from .. import change_review, commitments, evidence, intercity, itinerary_checks, itinerary_import, planner_worker, planning_runs, proposals, schemas, starter, trips
 from .context import AppContext
 from ..feasibility import Result, unique_instant, validate
 from ..models import HoursEstimate, TransitEstimate, TripCommitment, User
@@ -39,6 +40,25 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         trip, _ = trips.trip_access(db, trip_id, user.id)
         plan = evidence.snapshot(db, trip)
         return validate(plan.stops, plan.zone, **plan.options())
+
+    class DayCheck(BaseModel):
+        date: str
+        kind: str
+        activity_id: str
+        other_id: str
+        message: str
+        gap_minutes: int | None = None
+
+    @app.get("/api/v1/trips/{trip_id}/day-checks")
+    def day_checks(trip_id: str, user: Actor, db: DB) -> list[DayCheck]:
+        """Double meals and tight transfers on the saved days. Worked out from the stops: nothing is fetched or charged."""
+        trip, _ = trips.trip_access(db, trip_id, user.id)
+        stops = [stop | {"id": key} for key, stop in change_review.snapshot(db, trip.id).items()]
+        asked = itinerary_checks.traveller_words(db, trip)
+        return [DayCheck(date=date_, kind=item["kind"], activity_id=item["stop"]["id"], other_id=item["other"]["id"],
+                         message=item["message"], gap_minutes=item.get("gap_minutes"))
+                for date_ in sorted({stop["day"] for stop in stops})
+                for item in itinerary_checks.day_warnings([stop for stop in stops if stop["day"] == date_], asked)]
 
     @app.put("/api/v1/trips/{trip_id}/planning-limits")
     def update_limits(trip_id: str, data: schemas.PlanningLimits, user: Actor, db: DB) -> schemas.TripView:

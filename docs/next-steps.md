@@ -2,6 +2,9 @@
 
 ## December 14, 2026
 
+T01–T10 are implemented and checked locally: see the
+[third audit implementation report](product-audit/THIRD_AUDIT_IMPLEMENTATION.md). The brief they came from is the [Claude implementation handoff](../CLAUDE_HANDOFF.md). It covers T01–T10, the prior fixes to preserve, and the checks for each phase.
+
 See the [audit implementation and verification record](product-audit/IMPLEMENTATION.md) for TW01–TW23. Upgrade the database through Alembic revision 0027 before running this version against an existing database. Rehearse worker takeover with the deployment database and run a human review of matched itinerary reports before making quality claims. The earlier snapshots below predate this work.
 
 Read [AGENTS.md](../AGENTS.md) first for the layout, commands and rules. Updated December 10, 2026, before moving to a
