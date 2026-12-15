@@ -221,15 +221,39 @@ def register(app: FastAPI, ctx: AppContext) -> None:
             raise HTTPException(404, "This proposed change was not found. It may have been applied or replaced.")
         return row, held
 
+    class ApplyChoice(schemas.Revision):
+        days: list[date] | None = None  # apply only these days; the others stay as they are
+
+    def _chosen_days(row: AssistantMessage, wanted: list[date] | None) -> set[date] | None:
+        """The days to apply, checked against the review: a stop that moves between two days needs both."""
+        entries = ((row.content or {}).get("review") or {}).get("days") or []
+        if wanted is None or {item["date"] for item in entries} <= {day.isoformat() for day in wanted}:
+            return None  # everything: the ordinary apply
+        chosen = {day.isoformat() for day in wanted}
+        if not chosen or not chosen <= {item["date"] for item in entries}:
+            raise HTTPException(422, "Choose days this proposal changes.")
+        date_of = {item["day"]: item["date"] for item in entries}
+        for item in entries:
+            for move in item.get("moved") or []:
+                ends = {date_of.get(move["from_day"]), date_of.get(move["to_day"])} - {None}
+                if len(ends) == 2 and len(ends & chosen) == 1:
+                    raise HTTPException(422, "A stop moves between days " + " and ".join(
+                        str(number) for number in (move["from_day"], move["to_day"])) + ". Choose both days, or neither.")
+        return {date.fromisoformat(day) for day in chosen}
+
     @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/apply")
-    def apply_assistant_preview(trip_id: str, message_id: str, data: schemas.Revision, user: Actor, db: DB):
-        """Put a change that was held for review onto the trip, as one new version (undoable like any AI change)."""
+    def apply_assistant_preview(trip_id: str, message_id: str, data: ApplyChoice, user: Actor, db: DB):
+        """Put a change that was held for review onto the trip, as one new version (undoable like any AI change).
+        With `days`, only those days are applied and the rest of the proposal is dropped."""
         trip, role = trips.trip_access(db, trip_id, user.id, write=True)
         row, held = _held(db, trip_id, message_id)
         if trip.revision != data.revision:
             raise HTTPException(409, "Trip changed. Reload and try again.")
         base = trip.revision
-        assistant_preview.apply(db, trip, held["copy"], held["ids"], held["base_revision"], user.id)
+        days = _chosen_days(row, data.days)
+        assistant_preview.apply(db, trip, held["copy"], held["ids"], held["base_revision"], user.id, days)
+        if days is not None:
+            row.content = {**row.content, "applied_days": sorted(day.isoformat() for day in days)}
         assistant_preview.drop(db, held["copy"])
         for other in db.scalars(select(AssistantMessage).where(AssistantMessage.trip_id == trip_id, AssistantMessage.state == "applied")):
             other.state = "kept"

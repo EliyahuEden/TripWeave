@@ -177,13 +177,28 @@ const PREVIEW_STATUS = { waiting: " proposed: not on your itinerary yet", refine
 /** A reworked plan, day by day: what was added, removed and moved, and the bookings that stayed put. */
 type SelectProposal = (messageId: string, date: string, stopId: string) => void;
 
-function ChangeReviewList({ review, message, onLocate }: {
+/** Days a stop moves between are applied together or not at all; each date maps to the dates it is tied to. */
+function linkedDays(review: ChangeReview): Record<string, string[]> {
+  const date = new Map(review.days.map(day => [day.day, day.date]));
+  const links: Record<string, Set<string>> = {};
+  for (const day of review.days) for (const move of day.moved) {
+    const from = date.get(move.from_day), to = date.get(move.to_day);
+    if (from && to && from !== to) { (links[from] ??= new Set()).add(to); (links[to] ??= new Set()).add(from); }
+  }
+  return Object.fromEntries(Object.entries(links).map(([key, value]) => [key, [...value]]));
+}
+
+function ChangeReviewList({ review, message, onLocate, skipped, onToggle }: {
   review: ChangeReview; message: AssistantMessage; onLocate: SelectProposal;
+  skipped?: string[]; onToggle?: (date: string) => void;
 }) {
   const at = (time: string | null) => time ? ` ${time}` : "";
+  const links = linkedDays(review);
   return <div className="ta-review">
     {review.days.map(day => <section key={day.date} aria-label={`Changes on day ${day.day ?? day.date}`}>
       <h4>Day {day.day ?? day.date}</h4>
+      {onToggle && review.days.length > 1 && <label className="ta-day-choice"><input type="checkbox" checked={!skipped?.includes(day.date)}
+        onChange={() => onToggle(day.date)} /> Apply this day{links[day.date] ? " (with the day a stop moves to or from)" : ""}</label>}
       {day.proposed && day.proposed.length > 0 && <ol aria-label="Visit order">
         {day.proposed.map((stop, index) => <li key={stop.id ?? index}>
           {day.added.some(item => item.id && item.id === stop.id) && <span>Added </span>}
@@ -209,10 +224,11 @@ function ChangeReviewList({ review, message, onLocate }: {
   </div>;
 }
 
-function Answer({ onLocate, message, days, visits, editable, busy, onAdd, onMap, onReplace, onUndoDay, onUndo }: {
+function Answer({ onLocate, message, days, visits, editable, busy, onAdd, onMap, onReplace, onUndoDay, onUndo, skipped, onToggle }: {
   message: AssistantMessage; days: string[]; visits: Activity[]; editable: boolean; busy: boolean;
   onAdd: (card: PlaceCard, day: string) => void; onMap: (card: PlaceCard, day: string) => void; onReplace: (card: PlaceCard) => void;
   onLocate: SelectProposal; onUndoDay: () => void; onUndo?: () => void;
+  skipped?: string[]; onToggle?: (date: string) => void;
 }) {
   const { content } = message;
   const places = content.places ?? {};
@@ -242,7 +258,9 @@ function Answer({ onLocate, message, days, visits, editable, busy, onAdd, onMap,
         <Undo2 size={14} aria-hidden="true" /> Return to previous version</button>}
     </div>}
     {content.review?.size === "major" && message.state !== "undone" && content.preview?.status !== "dropped" && content.preview?.status !== "refined" &&
-      <ChangeReviewList review={content.review} message={message} onLocate={onLocate} />}
+      <ChangeReviewList review={content.review} message={message} onLocate={onLocate}
+        skipped={message.content.preview?.status === "waiting" ? skipped : undefined}
+        onToggle={message.content.preview?.status === "waiting" ? onToggle : undefined} />}
     {content.preview?.status === "waiting" && !!content.changes?.length &&
       <details className="ta-visit-checks">
         <summary>How the proposal changed</summary>
@@ -445,6 +463,17 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
   }
   // The newest answer when a request starts: from then on its undo lives on the message, not in the bar.
   const [superseded, setSuperseded] = useState<string>();
+  // Days of a held proposal the traveller has left out; reset for each new proposal.
+  const [skipped, setSkipped] = useState<{ id: string; dates: string[] }>();
+  function toggleDay(date: string) {
+    const held = messages.findLast(item => item.content.preview?.status === "waiting");
+    if (!held?.content.review) return;
+    const tied = [date, ...(linkedDays(held.content.review)[date] ?? [])];
+    setSkipped(current => {
+      const dates = current?.id === held.id ? current.dates : [];
+      return { id: held.id, dates: dates.includes(date) ? dates.filter(item => !tied.includes(item)) : [...new Set([...dates, ...tied])] };
+    });
+  }
   const retries = useRef(new Map<string, string>());
 
   /** Sends one request and resolves true when the assistant answered without an error. */
@@ -649,7 +678,9 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     try {
       if (message.content.preview?.status === "waiting") {
         if (keep) {
-          const done = await request<{ message: AssistantMessage; trip: Trip }>(`/trips/${tripId}/assistant/messages/${message.id}/apply`, "POST", { revision: trip.revision });
+          const left = skipped?.id === message.id ? skipped.dates : [];
+          const days = left.length ? (message.content.review?.days ?? []).map(day => day.date).filter(date => !left.includes(date)) : undefined;
+          const done = await request<{ message: AssistantMessage; trip: Trip }>(`/trips/${tripId}/assistant/messages/${message.id}/apply`, "POST", { revision: trip.revision, days });
           onTrip(done.trip, "Changes applied");
           setMessages(current => current.map(item => item.id === message.id ? done.message : item));
         } else {
@@ -724,6 +755,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
   const last = recent.find(item => item.role === "assistant");
   const held = recent.find(item => item.content.preview?.status === "waiting");
   const newest = messages.at(-1);
+  const heldLeft = held && skipped?.id === held.id ? skipped.dates : [];
   const pending = held ?? (newest?.state === "applied" && newest.applied_revision === trip.revision && newest.id !== superseded ? newest : undefined);
   const starters = [
     `Plan every day of my trip with plenty to do`,
@@ -755,6 +787,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
           : <Answer onLocate={onLocate} key={message.id} message={message} days={days} visits={trip.activities} editable={editable}
             busy={locked} onAdd={(card, day) => void addPlace(card, day, message.id)} onMap={onShowPlace}
             onReplace={card => void replacePlace(card, message.id)} onUndoDay={() => void undoDay(message)}
+            skipped={skipped?.id === message.id ? skipped.dates : []} onToggle={toggleDay}
             onUndo={message.id !== pending?.id && message.state === "applied" && message.applied_revision === trip.revision
               ? () => void decide(message, false) : undefined} />)}
       </div>
@@ -788,8 +821,8 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
           setPrompt(held ? "In this proposal, " : "Keep these changes, but ");
           requestAnimationFrame(() => composer.current?.focus());
         }}>Refine</button>
-        <button type="button" className="button primary" disabled={locked} onClick={() => void decide(pending, true)}>
-          {held ? "Apply changes" : "Keep changes"}</button>
+        <button type="button" className="button primary" disabled={locked || (held ? heldLeft.length >= (held.content.review?.days.length ?? 0) : false)} onClick={() => void decide(pending, true)}>
+          {held ? (heldLeft.length ? `Apply ${(held.content.review?.days.length ?? 0) - heldLeft.length} of ${held.content.review?.days.length} days` : "Apply changes") : "Keep changes"}</button>
       </div>
     </div> : pending && <div className="ta-decision" role="region" aria-label="Itinerary updated by AI">
       <p><strong>Itinerary updated</strong> {pending.content.changes?.length ?? 0} {pending.content.changes?.length === 1 ? "change" : "changes"}</p>

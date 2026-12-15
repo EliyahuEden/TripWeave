@@ -82,8 +82,10 @@ def drop_unused(db: Session, trip_id: str, keep: set[str]) -> int:
     return len(unused)
 
 
-def apply(db: Session, trip: Trip, copy_id: str, ids: dict[str, str], base_revision: int, actor_id: str) -> None:
-    """Make the trip's stops match the copy's, as one new revision. Refused when the trip changed since the copy was made."""
+def apply(db: Session, trip: Trip, copy_id: str, ids: dict[str, str], base_revision: int, actor_id: str,
+          days: set | None = None) -> None:
+    """Make the trip's stops match the copy's, as one new revision. Refused when the trip changed since the copy was made.
+    With `days`, only those days change; every other day keeps the stops it has now."""
     if trip.revision != base_revision or db.get(Trip, copy_id) is None:
         raise HTTPException(409, "The trip changed after this plan was made. Ask again to plan it on the trip as it is now.")
     trips.bump(db, trip, base_revision, actor_id, "activity.assistant")
@@ -92,6 +94,10 @@ def apply(db: Session, trip: Trip, copy_id: str, ids: dict[str, str], base_revis
     for row, place in db.execute(select(Activity, Place).join(Place, Place.id == Activity.place_id)
                                  .where(Activity.trip_id == copy_id)).all():
         original = current.get(ids.get(row.id, ""))
+        if days is not None and row.day not in days and (original is None or original.day not in days):
+            if original is not None:
+                kept.add(original.id)  # a day left out stays exactly as it is
+            continue
         if original is None:
             target = trips.save_place(db, trip.id, {name: getattr(place, name) for name in PLACE_FIELDS if name not in ("source", "recorded_at")},
                                       place.source)
@@ -102,6 +108,8 @@ def apply(db: Session, trip: Trip, copy_id: str, ids: dict[str, str], base_revis
         for name in ACTIVITY_FIELDS:
             setattr(original, name, getattr(row, name))
     for activity_id in current.keys() - kept:
+        if days is not None and current[activity_id].day not in days:
+            continue
         place_id = current[activity_id].place_id
         db.delete(current[activity_id])
         db.flush()

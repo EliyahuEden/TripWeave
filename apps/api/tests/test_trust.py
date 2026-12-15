@@ -298,3 +298,4 @@ def test_members_can_leave_and_an_owner_can_hand_the_trip_over(studio):
         assert friend.get(path + "/collaboration").status_code == 200  # the new owner
         assert owner.post(path + "/leave").status_code == 204  # the former owner is an editor now
         assert owner.get(path).status_code == 404
+

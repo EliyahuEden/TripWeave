@@ -1317,3 +1317,26 @@ def test_manual_edit_during_batch_does_not_count_as_generated(app, monkeypatch):
         assert done["days"] == {"1": False}
         assert done["outcomes"]["1"]["status"] == "failed"
         assert [a["place"]["name"] for a in client.get(path).json()["activities"]] == ["Garden"]
+
+
+def test_a_held_change_can_be_applied_for_chosen_days_only(app, monkeypatch):
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        root = "/api/v1/trips/" + trip["id"]
+        first, second = trip["start_date"], str(__import__("datetime").date.fromisoformat(trip["start_date"]) + __import__("datetime").timedelta(days=1))
+        for day in (first, second):
+            for name in ("Garden", "Tower"):
+                trip = client.post(root + "/activities", json=dict(revision=trip["revision"], day=day, place=dict(name=f"{name} {day}", category="Nature"),
+                                   duration_minutes=60, start_time="10:00" if name == "Garden" else "14:00")).json()
+        clear = [add(None, day=1, action="clear_day", start=None), add(None, day=2, action="clear_day", start=None)]
+        use(monkeypatch, FakeModel([call("update_itinerary", {"operations": clear})], [reply()]))
+        held = ask(client, trip["id"], "Clear days 1 and 2")[-1]["message"]
+        assert held["content"]["preview"]["status"] == "waiting"
+        assert len(client.get(root).json()["activities"]) == 4
+        none = client.post(f"{root}/assistant/messages/{held['id']}/apply", json={"revision": trip["revision"], "days": []})
+        assert none.status_code == 422  # choosing no day is not a choice
+        applied = client.post(f"{root}/assistant/messages/{held['id']}/apply", json={"revision": trip["revision"], "days": [first]})
+        assert applied.status_code == 200, applied.text
+        left = [(a["day"], a["place"]["name"]) for a in client.get(root).json()["activities"]]
+        assert sorted(left) == [(second, f"Garden {second}"), (second, f"Tower {second}")]
+        assert applied.json()["message"]["content"]["applied_days"] == [first]

@@ -77,3 +77,22 @@ test("a stop can be added by searching for it", async ({ page }) => {
   const saved = await (await page.request.get("/api/v1/trips/" + trip)).json() as Trip;
   expect(saved.activities[0].place.provider_place_id).toBeTruthy();
 });
+
+test("a proposal can be applied for some days only", async ({ page }) => {
+  expect((await page.request.post("/api/v1/auth/guest")).status()).toBe(201);
+  let trip = await (await page.request.post("/api/v1/trips", { data: {
+    name: "Lisbon weekend", destinations: ["Lisbon"], start_date: "2027-05-10", end_date: "2027-05-12", timezone: "Europe/Lisbon" } })).json() as Trip;
+  for (const day of ["2027-05-10", "2027-05-11"]) for (const [start_time, name] of [["10:00", "Garden"], ["14:00", "Tower"]])
+    trip = await (await page.request.post(`/api/v1/trips/${trip.id}/activities`, { data: {
+      revision: trip.revision, day, start_time, duration_minutes: 60, place: { name: `${name} ${day}`, category: "Nature", latitude: 38.71, longitude: -9.14 } } })).json() as Trip;
+  await page.goto(`/trips/${trip.id}/studio`);
+  const view = page.getByRole("group", { name: "Studio view" }).getByRole("button", { name: "AI", exact: true });
+  if (await view.isVisible()) await view.click();
+  const panel = page.getByRole("region", { name: "AI trip assistant" });
+  await panel.getByLabel("Message the AI assistant").fill("Clear days 1 and 2");
+  await panel.getByRole("button", { name: "Send message" }).click();
+  await panel.getByText("Review these changes").waitFor({ timeout: 20000 });
+  await panel.getByRole("region", { name: "Changes on day 2" }).getByLabel(/Apply this day/).uncheck();
+  await panel.getByRole("button", { name: "Apply 1 of 2 days" }).click();
+  await expect.poll(async () => (await (await page.request.get("/api/v1/trips/" + trip.id)).json() as Trip).activities.map(a => a.day)).toEqual(["2027-05-11", "2027-05-11"]);
+});

@@ -115,6 +115,9 @@ def script(request: str, round_number: int):
                  tool("update_itinerary", {"operations": [op("clear_day", 1), op("add", 1, "P1", "10:00"),
                                                           op("add", 1, "P2", "14:00")]}, 3),
                  answer("Day 1 is all sights now.")]
+    elif "clear days 1 and 2" in text:
+        steps = [tool("get_itinerary", {}, 1), tool("update_itinerary", {"operations": [op("clear_day", 1), op("clear_day", 2)]}, 2),
+                 answer("Days 1 and 2 are free now.")]
     elif "clear day 1" in text:
         steps = [tool("get_itinerary", {}, 1), tool("update_itinerary", {"operations": [op("clear_day", 1)]}, 2),
                  answer("Day 1 is free now.")]

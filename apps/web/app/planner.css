@@ -1178,3 +1178,4 @@ button.tp-trip-dates:hover:not(:disabled) { background: var(--tp-hover); color: 
 }
 .shared-map-link { display: block; margin-top: 4px; font-size: 13px; }
 .shared-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 20px 0; }
+.ta-day-choice { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; }
