@@ -320,6 +320,31 @@ def settle_day_trips(plan: dict, outlying_areas: dict[str, str], pool: dict[str,
     return found
 
 
+def backfill_empty_days(plan: dict, pool: dict[str, place_search.PlaceCandidate], outlying: set[str], had: set[int]) -> list[int]:
+    """A day that had places and lost them all gets the best-known unused ones of the city, close together, and a title that says so.
+
+    A day the model left empty is left to the day's own planning. This happens when the model planned two day trips (one is allowed) and the second lost all its far places: it would
+    keep a title about a drive and nothing to do. Returns the days it filled."""
+    filled = []
+    for day in plan["days"]:
+        if day["place_refs"] or day["day"] not in had:
+            continue
+        used = {ref for other in plan["days"] for ref in other["place_refs"]}
+        options = sorted((ref for ref, place in pool.items() if ref not in used and ref not in outlying
+                          and not day_checks.is_view_deck(place.name)), key=lambda ref: popularity(pool[ref]), reverse=True)
+        if not options:
+            continue
+        first = pool[options[0]]
+        near = [ref for ref in options[1:] if _meters((first.latitude, first.longitude), (pool[ref].latitude, pool[ref].longitude))
+                <= SPARE_RADIUS_METERS]
+        day["place_refs"] = [options[0], *near[:MAX_PLACES_PER_DAY - 1]][:MAX_PLACES_PER_DAY]
+        day["title"] = f"More of the city: {first.name} and nearby"[:90]
+        day["theme"] = "The city's other best-known places, kept close together so the day stays walkable."
+        day["must_see"] = []
+        filled.append(day["day"])
+    return filled
+
+
 def force_day_trip(plan: dict, pool: dict[str, place_search.PlaceCandidate], outlying_areas: dict[str, str],
                    centers: dict[int, tuple[float, float]] | None = None, day_cities: dict[int, str] | None = None,
                    area_cities: dict[str, str] | None = None, drive: DriveTime | None = None) -> int | None:
@@ -476,9 +501,11 @@ def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:
     centers = {day["day"]: (point.latitude, point.longitude) for day in trip["days"] if day["city"]
                and (point := assistant._city_point(day["city"]))}
     drive = google_drive(turn)
+    had_places = {day["day"] for day in plan["days"] if day["place_refs"]}
     settle_day_trips(plan, outlying_areas, by_ref, centers, day_cities, area_cities, drive)
     if day_trips:
         force_day_trip(plan, by_ref, outlying_areas, centers, day_cities, area_cities, drive)
+    backfill_empty_days(plan, by_ref, set(outlying_areas), had_places)
     cover_interests(plan, by_ref, [*(trip["trip"]["preferences"].get("interests") or []),
                                    *(theme for theme in trip["trip"]["preferences"].get("themes") or [] if theme not in NO_PICK_THEMES)],
                     set(outlying_areas))

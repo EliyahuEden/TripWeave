@@ -16,6 +16,16 @@ from . import assistant_checks, evidence, route_planning, trips
 from .feasibility import Fact, usable_travel, validate
 from .models import Activity, Place, Trip, TripDay
 
+def _position(position, count: int, where: str) -> int:
+    """Where a stop goes in its day. None is the end. A number past the ends is the nearest end: a model that numbers a
+    batch of adds 1..N on an empty day means "in this order", and a stop's time sorts the day anyway."""
+    if position is None:
+        return count
+    if type(position) is not int:
+        raise EditError(f"Position must be a whole number between 0 and {count}{where}.")
+    return min(max(position, 0), count)
+
+
 ACTIONS = ("add", "replace", "remove", "move", "retime", "clear_day")
 DEFAULT_MINUTES = {"attraction": 90, "museum": 120, "park": 75, "restaurant": 75, "cafe": 40,
                    "nightlife": 90, "shopping": 60, "hotel": 30}
@@ -144,9 +154,7 @@ def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: 
                     raise EditError("Choose a different place to replace this stop.")
                 drop(previous)
             ordered = trips.activity_rows(db, trip.id, day)
-            position = len(ordered) if position is None else position
-            if type(position) is not int or not 0 <= position <= len(ordered):
-                raise EditError(f"Position must be between 0 and {len(ordered)} on day {op.get('day')}.")
+            position = _position(position, len(ordered), f" on day {op.get('day')}")
             place = trips.save_place(db, trip.id, {
                 "name": ref.name[:120], "category": ref.category or CATEGORY.get(ref.kind, "Other"),
                 "latitude": ref.latitude, "longitude": ref.longitude,
@@ -183,9 +191,7 @@ def apply(db: Session, trip: Trip, actor_id: str, operations: list[dict], refs: 
             touched.update((old_day, day))
             target = [item for item in trips.activity_rows(db, trip.id, day) if item.id != row.id]
             position = op.get("position")
-            position = len(target) if position is None else position
-            if type(position) is not int or not 0 <= position <= len(target):
-                raise EditError(f"Position must be between 0 and {len(target)}.")
+            position = _position(position, len(target), "")
             row.day = day
             if op.get("start_time") is not None and not row.locked:
                 row.start_time = _clock(op.get("start_time"))

@@ -154,3 +154,36 @@ def test_one_name_on_two_map_entries_is_one_visit_for_a_sight_but_not_for_a_rest
     assert not day_checks.same_landmark(park, {**other, "latitude": 32.2, "longitude": 34.9})  # a different place far away
     branch = {"name": "Cafe Nimrod Tel Aviv", "latitude": 32.07, "longitude": 34.77, "category": "Food"}
     assert not day_checks.same_landmark(branch, {**branch, "latitude": 32.09})
+
+
+def test_a_day_that_lost_all_its_far_places_is_given_the_citys_best_instead_of_staying_empty():
+    from tripweave import trip_outline
+
+    def place(name, lat, lon, count):
+        return SimpleNamespace(name=name, latitude=lat, longitude=lon, rating=4.6, rating_count=count, kind="attraction", category="Sightseeing")
+
+    pool = {"P1": place("Colosseum", 41.890, 12.492, 90000), "P2": place("Roman Forum", 41.892, 12.486, 60000),
+            "P3": place("Pantheon", 41.899, 12.477, 80000), "P4": place("Tivoli Gardens", 41.96, 12.80, 50000),
+            "P5": place("Trevi Fountain", 41.901, 12.483, 95000)}
+    plan = {"days": [{"day": 1, "place_refs": ["P1"], "title": "Ancient Rome", "theme": "", "must_see": []},
+                     {"day": 2, "place_refs": ["P4"], "title": "Day trip: Tivoli", "theme": "", "must_see": []},
+                     {"day": 3, "place_refs": [], "title": "Tivoli day trip: gardens", "theme": "stale", "must_see": ["P4"]}]}
+    assert trip_outline.backfill_empty_days(plan, pool, {"P4"}, {1, 2}) == []  # the model left day 3 empty: not touched
+    assert trip_outline.backfill_empty_days(plan, pool, {"P4"}, {1, 2, 3}) == [3]
+    third = plan["days"][2]
+    assert third["place_refs"][0] == "P5" and "P4" not in third["place_refs"] and "P1" not in third["place_refs"]
+    assert "Tivoli" not in third["title"] and third["must_see"] == [] and plan["days"][1]["place_refs"] == ["P4"]
+
+
+@pytest.mark.parametrize("asked,count,expected", [(None, 3, 3), (0, 3, 0), (2, 3, 2), (7, 3, 3), (-1, 3, 0), (4, 0, 0)])
+def test_a_stop_position_past_the_ends_goes_to_the_nearest_end(asked, count, expected):
+    from tripweave import itinerary_edits
+
+    assert itinerary_edits._position(asked, count, "") == expected
+
+
+def test_a_position_that_is_not_a_number_is_still_refused():
+    from tripweave import itinerary_edits
+
+    with pytest.raises(itinerary_edits.EditError):
+        itinerary_edits._position("first", 3, " on day 1")

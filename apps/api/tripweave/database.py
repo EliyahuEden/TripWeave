@@ -21,10 +21,13 @@ def database_url() -> str:
 
 
 def make_engine(url: str):
-    engine = create_engine(url, pool_pre_ping=True)
+    # SQLite waits 5 s for a write lock by default. Days planned side by side, each charging the shared daily budget on
+    # every call, run past that; waiting longer, and letting readers work while one writes (WAL), keeps a day from dying.
+    engine = create_engine(url, pool_pre_ping=True, **({"connect_args": {"timeout": 30}} if url.startswith("sqlite") else {}))
     if engine.dialect.name == "sqlite":
         @event.listens_for(engine, "connect")
         def enable_constraints(connection, _):
             connection.execute("PRAGMA foreign_keys=ON")
+            connection.execute("PRAGMA journal_mode=WAL")
 
     return engine
