@@ -11,6 +11,9 @@ plans and edits itineraries from real place, route and weather data.
     `update_itinerary` and `reply`). Its parts: `assistant_prompt.py` (instructions and tool schemas), `assistant_model.py`
     (the OpenAI client), `assistant_turn.py` (turn state), `assistant_tools.py` (read tools), `assistant_update.py` (the
     save tool), `assistant_review.py` (checks on every save) and `assistant_fill.py` (filling empty hours and hotels).
+  - `trip_changes.py`: trip-level changes the assistant may only propose (flexible dates, city stages, a booking, the budget
+    target). The `propose_trip_change` tool checks and stores them with the answer; the traveller applies or dismisses each
+    through `/assistant/messages/{id}/changes/{change}/apply|dismiss`, which run the same code as the screens.
   - `place_search.py`: Google Places API (New). `day_routes.py`: Google Routes API travel times per leg, with each
     transit ride's line and stops. See `docs/routes-and-transit.md` for the walking server and the Maps Embed key.
   - `optimizer.py` + `proposals.py`: the existing "Optimize route" day reordering. `feasibility.py`: schedule checks.

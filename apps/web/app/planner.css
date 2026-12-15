@@ -1179,3 +1179,8 @@ button.tp-trip-dates:hover:not(:disabled) { background: var(--tp-hover); color: 
 .shared-map-link { display: block; margin-top: 4px; font-size: 13px; }
 .shared-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 20px 0; }
 .ta-day-choice { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; }
+.ta-trip-changes { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.ta-trip-changes li { border: 1px solid var(--tp-line, #d6e2ee); border-radius: 12px; padding: 10px 12px; background: #fff; }
+.ta-trip-changes p { margin: 0; }
+.ta-trip-change-actions { display: flex; gap: 8px; margin-top: 8px; }
+.ta-trip-change-state { margin-top: 6px; font-size: 13px; color: var(--tp-muted, #5b6b7b); }

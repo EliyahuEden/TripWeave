@@ -1340,3 +1340,32 @@ def test_a_held_change_can_be_applied_for_chosen_days_only(app, monkeypatch):
         left = [(a["day"], a["place"]["name"]) for a in client.get(root).json()["activities"]]
         assert sorted(left) == [(second, f"Garden {second}"), (second, f"Tower {second}")]
         assert applied.json()["message"]["content"]["applied_days"] == [first]
+
+
+def test_the_assistant_proposes_trip_changes_but_only_the_traveller_applies_them(app, monkeypatch):
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        root = "/api/v1/trips/" + trip["id"]
+        budget = {"kind": "budget", "summary": "Set the budget to 1,500 EUR.", "start_date": None, "commitment": None,
+                  "target": 1500, "currency": "EUR", "stages": None}
+        booking = {"kind": "commitment", "summary": "Add the TAP flight.", "start_date": None, "target": None, "currency": None, "stages": None,
+                   "commitment": {"kind": "transfer", "title": "TAP 123", "category": "flight", "departure_city": None, "arrival_city": None,
+                                  "location": "", "notes": "", "start_day": "2027-05-10", "start_time": "09:00", "start_timezone": "Europe/Lisbon",
+                                  "end_day": "2027-05-10", "end_time": "11:00", "end_timezone": "Europe/Lisbon"}}
+        dates = booking | {"kind": "dates", "summary": "Start on 1 June.", "start_date": "2027-06-01", "commitment": None}
+        use(monkeypatch, FakeModel([call("propose_trip_change", budget, "c1"), call("propose_trip_change", booking, "c2"),
+                                    call("propose_trip_change", dates, "c3")], [reply("I proposed two changes.")]))
+        answer = ask(client, trip["id"], "Set a 1500 euro budget and add my flight")[-1]["message"]
+        proposed = {item["kind"]: item for item in answer["content"]["trip_changes"]}
+        assert set(proposed) == {"budget", "commitment"}  # the dates one was refused: this trip has real dates
+        assert client.get(root + "/budget").json()["target_minor"] is None  # nothing was applied
+        assert client.get(root + "/commitments").json()["items"] == []
+        base = root + "/assistant/messages/" + answer["id"] + "/changes/"
+        revision = client.get(root).json()["revision"]
+        done = client.post(base + proposed["budget"]["id"] + "/apply", json={"revision": revision})
+        assert done.status_code == 200, done.text
+        assert client.get(root + "/budget").json()["target_minor"] == 150000
+        assert client.post(base + proposed["budget"]["id"] + "/apply", json={"revision": revision}).status_code == 404  # only once
+        revision = client.get(root).json()["revision"]
+        assert client.post(base + proposed["commitment"]["id"] + "/apply", json={"revision": revision}).status_code == 200
+        assert [item["title"] for item in client.get(root + "/commitments").json()["items"]] == ["TAP 123"]

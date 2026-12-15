@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .. import assistant, assistant_preview, assistant_recovery, day_routes, itinerary_edits, itinerary_versions, operations, place_search, prompt_model, schemas, trip_outline, trip_prompt, trips
+from .. import assistant, assistant_preview, trip_changes, assistant_recovery, day_routes, itinerary_edits, itinerary_versions, operations, place_search, prompt_model, schemas, trip_outline, trip_prompt, trips
 from .context import AppContext
 from ..models import AssistantMessage
 
@@ -261,6 +261,36 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         row.state, row.base_revision, row.applied_revision = "applied", base, trip.revision
         view = finish(db, trip, role)
         return {"message": assistant.view(row), "trip": view}
+
+    def _proposed(db, trip_id: str, message_id: str, change_id: str) -> tuple[AssistantMessage, dict]:
+        row = db.get(AssistantMessage, message_id)
+        changes = (row.content or {}).get("trip_changes") if row and row.trip_id == trip_id else None
+        change = next((item for item in changes or [] if item["id"] == change_id), None)
+        if change is None or change.get("status") != "pending":
+            raise HTTPException(404, "This proposed change was not found. It may have been applied or dismissed.")
+        return row, change
+
+    def _mark(row: AssistantMessage, change_id: str, status: str) -> None:
+        row.content = {**row.content, "trip_changes": [{**item, "status": status} if item["id"] == change_id else item
+                                                       for item in row.content["trip_changes"]]}
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/changes/{change_id}/apply")
+    def apply_trip_change(trip_id: str, message_id: str, change_id: str, data: schemas.Revision, user: Actor, db: DB):
+        """Make a trip-level change the assistant proposed, through the same checks as the screen that does it by hand."""
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True)
+        row, change = _proposed(db, trip_id, message_id, change_id)
+        trip_changes.apply(db, trip, user, change["kind"], change["payload"], data.revision)
+        _mark(row, change_id, "applied")
+        view = finish(db, trip, role)
+        return {"message": assistant.view(row), "trip": view}
+
+    @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/changes/{change_id}/dismiss")
+    def dismiss_trip_change(trip_id: str, message_id: str, change_id: str, user: Actor, db: DB) -> assistant.MessageView:
+        trips.trip_access(db, trip_id, user.id, write=True)
+        row, _ = _proposed(db, trip_id, message_id, change_id)
+        _mark(row, change_id, "dismissed")
+        db.commit()
+        return assistant.view(row)
 
     @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/discard")
     def discard_assistant_preview(trip_id: str, message_id: str, user: Actor, db: DB) -> assistant.MessageView:

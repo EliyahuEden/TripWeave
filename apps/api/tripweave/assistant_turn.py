@@ -73,6 +73,7 @@ class Turn:
         self.rereads = 0
         self.save_attempted = False
         self.unavailable = False  # a provider was down or over budget during this turn
+        self.trip_changes: list[dict] = []  # trip-level changes proposed this turn, waiting for the traveller
 
     def check_scope(self, db, trip, operations):
         if not self.assigned_date:

@@ -26,6 +26,8 @@ type Content = {
   day_notes?: string[];
   generated_by?: string; sample_places_only?: boolean;
   stop_context?: StopContext;
+  /** Changes to the trip itself (dates, stages, a booking, the budget) that wait for the traveller. */
+  trip_changes?: { id: string; kind: string; summary: string; status: "pending" | "applied" | "dismissed" }[];
   /** Set on a day planned side by side with others: the days this answer changed, which can be put back alone. */
   planned_days?: string[];
   /** What the change did to each day. "major" when it reworked what was already planned, shown for review. */
@@ -224,11 +226,14 @@ function ChangeReviewList({ review, message, onLocate, skipped, onToggle }: {
   </div>;
 }
 
-function Answer({ onLocate, message, days, visits, editable, busy, onAdd, onMap, onReplace, onUndoDay, onUndo, skipped, onToggle }: {
+const TRIP_CHANGE_LABEL: Record<string, string> = { dates: "Dates", commitment: "Booking", budget: "Budget", stages: "Cities" };
+
+function Answer({ onLocate, message, days, visits, editable, busy, onAdd, onMap, onReplace, onUndoDay, onUndo, skipped, onToggle, onChange }: {
   message: AssistantMessage; days: string[]; visits: Activity[]; editable: boolean; busy: boolean;
   onAdd: (card: PlaceCard, day: string) => void; onMap: (card: PlaceCard, day: string) => void; onReplace: (card: PlaceCard) => void;
   onLocate: SelectProposal; onUndoDay: () => void; onUndo?: () => void;
   skipped?: string[]; onToggle?: (date: string) => void;
+  onChange?: (changeId: string, apply: boolean) => void;
 }) {
   const { content } = message;
   const places = content.places ?? {};
@@ -257,6 +262,15 @@ function Answer({ onLocate, message, days, visits, editable, busy, onAdd, onMap,
       {onUndo && editable && <button type="button" className="button quiet ta-undo-day" disabled={busy} onClick={onUndo}>
         <Undo2 size={14} aria-hidden="true" /> Return to previous version</button>}
     </div>}
+    {content.trip_changes && content.trip_changes.length > 0 && <ul className="ta-trip-changes" aria-label="Changes to the trip">
+      {content.trip_changes.map(change => <li key={change.id} data-status={change.status}>
+        <p><strong>{TRIP_CHANGE_LABEL[change.kind] ?? "Trip change"}</strong> {change.summary}</p>
+        {change.status === "pending" ? editable && <div className="ta-trip-change-actions">
+          <button type="button" className="button primary" disabled={busy} onClick={() => onChange?.(change.id, true)}>Apply</button>
+          <button type="button" className="button quiet" disabled={busy} onClick={() => onChange?.(change.id, false)}>Dismiss</button></div>
+          : <p className="ta-trip-change-state">{change.status === "applied" ? "Applied" : "Dismissed"}</p>}
+      </li>)}
+    </ul>}
     {content.review?.size === "major" && message.state !== "undone" && content.preview?.status !== "dropped" && content.preview?.status !== "refined" &&
       <ChangeReviewList review={content.review} message={message} onLocate={onLocate}
         skipped={message.content.preview?.status === "waiting" ? skipped : undefined}
@@ -703,6 +717,26 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
     }
   }
 
+  async function decideTripChange(message: AssistantMessage, changeId: string, apply: boolean) {
+    setSaving(true);
+    setProblem("");
+    try {
+      const path = `/trips/${tripId}/assistant/messages/${message.id}/changes/${changeId}/`;
+      if (apply) {
+        const done = await request<{ message: AssistantMessage; trip: Trip }>(path + "apply", "POST", { revision: trip.revision });
+        onTrip(done.trip, "Change applied");
+        setMessages(current => current.map(item => item.id === message.id ? done.message : item));
+      } else {
+        const saved = await request<AssistantMessage>(path + "dismiss", "POST");
+        setMessages(current => current.map(item => item.id === message.id ? saved : item));
+      }
+    } catch (cause) {
+      setProblem(cause instanceof ApiError ? cause.message : "That didn’t save. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function undoDay(message: AssistantMessage) {
     setSaving(true);
     setProblem("");
@@ -788,6 +822,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
             busy={locked} onAdd={(card, day) => void addPlace(card, day, message.id)} onMap={onShowPlace}
             onReplace={card => void replacePlace(card, message.id)} onUndoDay={() => void undoDay(message)}
             skipped={skipped?.id === message.id ? skipped.dates : []} onToggle={toggleDay}
+            onChange={(changeId, apply) => void decideTripChange(message, changeId, apply)}
             onUndo={message.id !== pending?.id && message.state === "applied" && message.applied_revision === trip.revision
               ? () => void decide(message, false) : undefined} />)}
       </div>

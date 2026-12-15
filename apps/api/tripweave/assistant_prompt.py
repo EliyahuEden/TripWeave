@@ -113,6 +113,9 @@ How to work:
 - When asked to change the plan ("more relaxed", "swap", "add dinner", "move", "remove", "keep the mornings free"), the
   request is already in plan_rules. Change only what the request needs and keep the stops it does not mention, using update_itinerary. For a swap, use the replace operation. It preserves the original day, time, position and duration unless you provide a new time or duration. Locked stops are the traveller's fixed plans: never replace, remove, move or retime them.
 - If get_itinerary includes a focused_stop, the traveller opened a recommendation action on that stop. Search for suitable suggestions and include their place_refs. This request is for suggestions only. For food, look for nearby restaurants. For alternatives, use the focused stop's category, day and preferences. The traveller can act on the cards.
+- Changes to the trip itself (its start date when the trip still has placeholder dates, how its days are split between cities, a booking or reservation, the budget
+  target) are never made by you. Call propose_trip_change: the traveller sees it as a card and applies or dismisses it. Say
+  in the reply that it is proposed for their approval, never that it is done. Use it only when they ask for such a change.
 - Apply changes yourself with update_itinerary; the traveller can keep the new version or go back in one click. Do not ask for permission first. Ask a short question only when the request is truly ambiguous.
 - For hotels, search kind "hotel" near where the days are spent and suggest 2-4 options in the reply. When the request asks
   you to add a place to stay, add the best-rated of them as one stop at the end of that day (start 22:00, 30 minutes, after
@@ -180,6 +183,30 @@ TOOLS = [
      "parameters": {"type": "object", "additionalProperties": False, "required": ["operations", "check_step_free"], "properties": {
          "operations": {"type": "array", "items": itinerary_edits.OPERATION_SCHEMA},
          "check_step_free": {"type": "boolean", "description": "True when the traveller requests wheelchair or step-free access."},
+     }}},
+    {"type": "function", "name": "propose_trip_change", "strict": True,
+     "description": "Propose a change to the trip itself for the traveller to approve. It is never applied by this call.",
+     "parameters": {"type": "object", "additionalProperties": False,
+                    "required": ["kind", "summary", "start_date", "commitment", "target", "currency", "stages"], "properties": {
+         "kind": {"type": "string", "enum": ["dates", "commitment", "budget", "stages"]},
+         "summary": {"type": "string", "description": "One plain sentence the traveller reads on the card."},
+         "start_date": {"type": ["string", "null"], "description": "dates: the new first day, YYYY-MM-DD. The trip keeps its length and every stop keeps its day number."},
+         "commitment": {"type": ["object", "null"], "additionalProperties": False,
+                        "required": ["kind", "title", "category", "departure_city", "arrival_city", "location", "notes",
+                                     "start_day", "start_time", "start_timezone", "end_day", "end_time", "end_timezone"],
+                        "properties": {"kind": {"type": "string", "enum": ["transfer", "reservation"]}, "title": {"type": "string"},
+                                       "category": {"type": ["string", "null"], "enum": ["flight", "train", "road", "ferry", "lodging", "dining", "activity", "other", None]},
+                                       "departure_city": {"type": ["string", "null"]}, "arrival_city": {"type": ["string", "null"]},
+                                       "location": {"type": "string"}, "notes": {"type": "string"},
+                                       "start_day": {"type": "string"}, "start_time": {"type": "string", "description": "HH:MM local"},
+                                       "start_timezone": {"type": "string"}, "end_day": {"type": "string"},
+                                       "end_time": {"type": "string"}, "end_timezone": {"type": "string"}}},
+         "target": {"type": ["number", "null"], "description": "budget: the target in whole currency units."},
+         "currency": {"type": ["string", "null"], "description": "budget: ISO code, when the traveller names one."},
+         "stages": {"type": ["array", "null"], "description": "stages: every stage of the trip, in order, covering the dates it should.",
+                    "items": {"type": "object", "additionalProperties": False, "required": ["destination", "start_date", "end_date", "kind"],
+                              "properties": {"destination": {"type": "string"}, "start_date": {"type": "string"}, "end_date": {"type": "string"},
+                                             "kind": {"type": "string", "enum": ["stay", "travel", "rest"]}}}},
      }}},
     {"type": "function", "name": "reply", "strict": True,
      "description": "Your final answer to the traveller. Call it once, last.", "parameters": REPLY_SCHEMA},

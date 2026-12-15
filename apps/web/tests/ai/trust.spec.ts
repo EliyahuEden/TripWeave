@@ -96,3 +96,21 @@ test("a proposal can be applied for some days only", async ({ page }) => {
   await panel.getByRole("button", { name: "Apply 1 of 2 days" }).click();
   await expect.poll(async () => (await (await page.request.get("/api/v1/trips/" + trip.id)).json() as Trip).activities.map(a => a.day)).toEqual(["2027-05-11", "2027-05-11"]);
 });
+
+test("the assistant proposes a budget and nothing changes until it is applied", async ({ page }) => {
+  expect((await page.request.post("/api/v1/auth/guest")).status()).toBe(201);
+  const trip = await (await page.request.post("/api/v1/trips", { data: {
+    name: "Lisbon weekend", destinations: ["Lisbon"], start_date: "2027-05-10", end_date: "2027-05-12", timezone: "Europe/Lisbon" } })).json() as Trip;
+  await page.goto(`/trips/${trip.id}/studio`);
+  const view = page.getByRole("group", { name: "Studio view" }).getByRole("button", { name: "AI", exact: true });
+  if (await view.isVisible()) await view.click();
+  const panel = page.getByRole("region", { name: "AI trip assistant" });
+  await panel.getByLabel("Message the AI assistant").fill("Set a budget of 1500 euros");
+  await panel.getByRole("button", { name: "Send message" }).click();
+  const card = panel.getByRole("list", { name: "Changes to the trip" });
+  await expect(card).toContainText("Set the budget to 1,500 EUR.", { timeout: 20000 });
+  expect(((await (await page.request.get(`/api/v1/trips/${trip.id}/budget`)).json()) as { target_minor: number | null }).target_minor).toBeNull();
+  await card.getByRole("button", { name: "Apply" }).click();
+  await expect(card).toContainText("Applied");
+  expect(((await (await page.request.get(`/api/v1/trips/${trip.id}/budget`)).json()) as { target_minor: number }).target_minor).toBe(150000);
+});

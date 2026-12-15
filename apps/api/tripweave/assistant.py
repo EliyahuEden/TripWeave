@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 # The assistant's parts live in assistant_*.py. Some names are imported here only so that callers and tests can keep
 # using them as assistant.X.
-from . import (assistant_compact, assistant_job, assistant_preview, assistant_recovery, assistant_trace, change_review,
+from . import (trip_changes, assistant_compact, assistant_job, assistant_preview, assistant_recovery, assistant_trace, change_review,
                day_requirements, day_routes, itinerary_checks, itinerary_edits, place_search, provider_budget, trips)
 from .assistant_fill import NO_FILL, PACE_WORDING, _add_hotel, _fill_holes, _fix_meals, _usable_for_hole
 from .assistant_compact import shrink_items as _shrink_items
@@ -85,7 +85,7 @@ TURN_SECONDS = 150.0
 CALL_SECONDS = 60.0
 
 
-STEP_LABELS = {"get_itinerary": "Reading your itinerary", "get_day_routes": "Checking travel times", "get_intercity_options": "Checking how to get between cities", "update_itinerary": "Updating your itinerary"}
+STEP_LABELS = {"propose_trip_change": "Preparing a change for your approval", "get_itinerary": "Reading your itinerary", "get_day_routes": "Checking travel times", "get_intercity_options": "Checking how to get between cities", "update_itinerary": "Updating your itinerary"}
 KIND_LABELS = {"attraction": "sights", "museum": "museums", "park": "parks and viewpoints", "restaurant": "restaurants",
                "cafe": "cafés", "nightlife": "bars and nightlife", "shopping": "shops and markets", "hotel": "hotels"}
 
@@ -543,6 +543,7 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
                         result = {"get_itinerary": lambda _a: _get_itinerary(turn), "search_places": lambda a: _search_places(turn, a),
                                   "get_day_routes": lambda a: _get_day_routes(turn, a),
                                   "get_intercity_options": lambda a: _get_intercity_options(turn, a),
+                                  "propose_trip_change": lambda a: trip_changes.propose(turn, a),
                                   "update_itinerary": lambda a: _saving(saving, _update_itinerary, turn, a)}.get(name, lambda _a: {"error": "Unknown tool."})(args)
                     except ProviderUnavailable:
                         result = {"error": "Place search is temporarily unavailable or its budget is used up."}
@@ -594,6 +595,7 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
         # Meals the server placed or moved after the model left them out: kept apart so an evaluation can tell who planned them.
         **({"server_meals": meals} if meals else {}),
         "sample_places_only": turn.sample_only,
+        **({"trip_changes": turn.trip_changes} if turn.trip_changes else {}),
         "usage": usage.model_dump() | {"estimated_usd": _estimate_cost(usage.input_tokens, usage.output_tokens)},
     }
     if context:
