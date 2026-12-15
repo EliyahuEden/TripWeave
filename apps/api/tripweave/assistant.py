@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from . import (trip_changes, assistant_compact, assistant_job, assistant_preview, assistant_recovery, assistant_trace, change_review,
                day_requirements, day_routes, itinerary_checks, itinerary_edits, place_search, provider_budget, trips)
 from .assistant_copy import _drop_copy, _settle_copy, _working_copy, set_preview, waiting_previews  # noqa: F401
-from .assistant_fill import NO_FILL, PACE_WORDING, _add_hotel, _fill_holes, _fix_meals, _usable_for_hole  # noqa: F401
+from .assistant_fill import NO_FILL, PACE_WORDING, _add_hotel, _fill_holes, _fix_meals, _trim_late_days, _usable_for_hole  # noqa: F401
 from .assistant_compact import shrink_items as _shrink_items
 from .assistant_model import CALL_COST, ChatModel, MAX_REPLY_BYTES, OpenAIChat, Usage, configured  # noqa: F401
 from .assistant_prompt import DAY_PERIODS, INSTRUCTIONS, TOOLS
@@ -120,6 +120,20 @@ def _reply_blocks(turn: Turn, blocks: object) -> list[dict]:
     return [by_period[period] for period in DAY_PERIODS if period in by_period]
 
 
+SAVE_FAILED = re.compile(r"(save|saving)\b[^.]*\b(error|failed|fail|did not|didn't|could not|couldn't|unable)\b"
+                         r"|\b(changes?|edits?|itinerary)\b[^.]*\b(did not|didn't|were not|weren't|was not|wasn't|could not|couldn't)\b[^.]*\b(apply|applied|save|saved)\b"
+                         r"|\bnot (been )?(applied|saved)\b|\bnothing (was|has been) saved\b", re.IGNORECASE)
+
+
+def _without_false_failure(turn: Turn, text: str) -> str:
+    """A reply that says the save failed after the server did save (the model's first try failed, a retry or the server's own
+    fill went through) tells the traveller the opposite of what the trip now holds. Those sentences are dropped."""
+    if turn.applied_revision is None or not SAVE_FAILED.search(text):
+        return text
+    kept = [part for part in re.split(r"(?<=[.!?])\s+", text.strip()) if not SAVE_FAILED.search(part)]
+    return " ".join(kept) or "I made the changes below."
+
+
 def _clean_reply(turn: Turn, args: dict) -> dict:
     sections = []
     used = set()
@@ -137,7 +151,7 @@ def _clean_reply(turn: Turn, args: dict) -> dict:
         used.update(refs)
         used.update(block_refs)
     return {
-        "text": str(args.get("text") or "")[:2000],
+        "text": _without_false_failure(turn, str(args.get("text") or ""))[:2000],
         "sections": sections,
         "suggestions": [str(item)[:120] for item in args.get("suggestions") or [] if str(item).strip()][:4],
         "places": {ref: card for ref, card in turn.cards.items() if ref in used},
@@ -161,9 +175,9 @@ def _save_lock(trip_id: str) -> threading.RLock:
 def parallel_days() -> int:
     """How many days "Plan with AI" plans at once. More is faster but sends more requests to OpenAI and Google together."""
     try:
-        return max(1, min(6, int(os.getenv("TRIPWEAVE_ASSISTANT_PARALLEL_DAYS", "3"))))
+        return max(1, min(6, int(os.getenv("TRIPWEAVE_ASSISTANT_PARALLEL_DAYS", "4"))))
     except ValueError:
-        return 3
+        return 4
 
 
 def run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: ChatModel,
@@ -565,16 +579,19 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
                    if isinstance(limit, provider_budget.AccountLimitReached) else
                    "The AI assistant is paused until tomorrow (daily limit reached)."}
             return
+        # Part of the day was saved before the limit: say so, instead of an answer that reads as finished.
+        turn.warnings.append("Planning stopped early because the daily limit was reached, so this day may be incomplete.")
     except ProviderUnavailable:
         if turn.applied_revision is None:
             _drop_copy(engine, work)
             yield {"type": "error", "message": "The assistant is unavailable right now. Try again in a moment."}
             return
+        turn.warnings.append("Planning stopped early because a service was unavailable, so this day may be incomplete.")
     with saving:
         meals: list[str] = []
         try:
             meals = _fix_meals(turn)
-            filled = meals + _fill_holes(turn) + _add_hotel(turn)
+            filled = meals + _fill_holes(turn) + _add_hotel(turn) + _trim_late_days(turn)
         except ProviderUnavailable:
             filled = meals
         _clean_notes(turn)

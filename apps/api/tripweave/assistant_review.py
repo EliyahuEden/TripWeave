@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import day_checks, day_routes, itinerary_checks, itinerary_edits, place_search, trips
-from .assistant_tools import _get_itinerary, latest_outline
+from .assistant_tools import _get_itinerary, latest_outline, other_day_places
 from .assistant_turn import DAY_TRIP_FROM_METERS, Turn, _city_point, _day_cities
 from .models import Activity, Place, Trip
 from .itinerary_checks import DINNER, LUNCH, MEAL_MINUTES
@@ -280,6 +280,21 @@ def _same_landmark(turn: Turn, operations: list) -> tuple[str, dict] | None:
     return None
 
 
+def _other_days_place(turn: Turn, operations: list) -> tuple[str, dict] | None:
+    """An add of a place the outline planned for another day, unless the traveller named it. Left in, the two days that are
+    planned side by side race for it and the later one is told it is "already planned"."""
+    days = _get_itinerary(turn)["days"]
+    asked = turn.request_text.casefold()
+    for op in operations:
+        ref = turn.refs.get(str(op.get("place_ref"))) if isinstance(op, dict) and op.get("action") == "add" else None
+        if ref is None or ref.kind == "hotel" or ref.name.casefold() in asked or not isinstance(op.get("day"), int):
+            continue
+        card = turn.cards.get(str(op.get("place_ref"))) or {}
+        if card.get("provider_id") in other_day_places(turn, days, op["day"]):
+            return (f"{ref.name} is planned for another day of this trip. Choose a different place for this day."), op
+    return None
+
+
 def _drop_wrong_time_notes(operations: list) -> list:
     """Remove a tip written for another time of day than the stop's start (an "after-dark stroll" at midday).
 
@@ -324,7 +339,7 @@ def _drop_refused(turn: Turn, operations: list) -> tuple[list, list[str], str | 
     Returns the operations that remain, a note for each stop left out, and a reason when nothing usable is left."""
     left, notes = list(operations), []
     for _ in range(6):
-        hit = _poor_adds(turn, left) or _extra_deck(turn, left) or _same_landmark(turn, left)
+        hit = _poor_adds(turn, left) or _extra_deck(turn, left) or _same_landmark(turn, left) or _other_days_place(turn, left)
         if hit is None:
             return left, notes, None
         reason, op = hit

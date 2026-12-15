@@ -8,18 +8,21 @@ from sqlalchemy.orm import Session
 
 from . import day_checks, place_search, provider_budget
 from .assistant_review import DINNER, LUNCH, MEAL_MINUTES, _is_meal_stop, _repair_times
-from .assistant_tools import _get_itinerary, _outline_place, latest_outline, outline_fit
+from .assistant_tools import _get_itinerary, _outline_place, latest_outline, other_day_places, outline_fit
 from .assistant_turn import DAY_TRIP_FROM_METERS, Turn, _city_point, _ref_from_card
 from .models import Activity, Place, Trip
 from .provider_http import ProviderUnavailable
 
 FILL_PER_TURN = 4
+PACKED_DAY = 8  # stops: from here a day that runs past 22:00 is cut back
 
 
 FILL_RADIUS_METERS = 1800
+WIDE_RADIUS_METERS = 3500  # for a morning stop, when nothing close is left: a start at noon is worse than a short ride
 FILL_MIN_RATING = 4.2
 EVENING_MIN_RATING, EVENING_MIN_REVIEWS = 4.0, 100
 MORNING_START = 9 * 60
+MORNING_SLACK = 90  # at most this long between a filled morning stop and the first stop
 EVENING_QUERIES = ("night views, illuminated sights and nightlife", "lively night street, old-town evening walk or wine bar")
 # The plan request states the trip's pace ("Pace: relaxed."); that is not the traveller asking for free time.
 PACE_WORDING = re.compile(r"pace:\s*relaxed\.?", re.IGNORECASE)
@@ -37,7 +40,8 @@ def _hole_spares(turn: Turn, plan: dict, number: int) -> list[str]:
             and (ref := _outline_place(turn, place_id))]
 
 
-def _usable_for_hole(card: dict, center: tuple[float, float], taken: tuple[set, set], decks_full: bool, evening: bool = False) -> bool:
+def _usable_for_hole(card: dict, center: tuple[float, float], taken: tuple[set, set], decks_full: bool, evening: bool = False,
+                     radius: int = FILL_RADIUS_METERS) -> bool:
     """A place that is worth a stop here: rated, not a meal or hotel, not already in the trip, close to the gap."""
     ids, names, *rest = taken
     name = card.get("name") or ""
@@ -59,7 +63,7 @@ def _usable_for_hole(card: dict, center: tuple[float, float], taken: tuple[set, 
     if ((card.get("rating") or 0) < best or (card.get("rating_count") or 0) < floor
             or card.get("latitude") is None or card.get("longitude") is None):
         return False
-    return day_checks.meters(center, (card["latitude"], card["longitude"])) <= FILL_RADIUS_METERS
+    return day_checks.meters(center, (card["latitude"], card["longitude"])) <= radius
 
 
 def _hole_score(card: dict, center: tuple[float, float]) -> float:
@@ -68,12 +72,13 @@ def _hole_score(card: dict, center: tuple[float, float]) -> float:
 
 
 def _hole_card(turn: Turn, center: tuple[float, float], taken: tuple[set, set], decks_full: bool, spares: list[str],
-               query: str = "top rated sights, gardens and parks", kind: str | None = "attraction", evening: bool = False) -> str | None:
+               query: str = "top rated sights, gardens and parks", kind: str | None = "attraction", evening: bool = False,
+               radius: int = FILL_RADIUS_METERS) -> str | None:
     """The best ref for a gap: an outline spare when one fits, otherwise one nearby search."""
-    cards = [turn.cards[ref] for ref in spares if ref in turn.cards and _usable_for_hole(turn.cards[ref], center, taken, decks_full, evening)]
+    cards = [turn.cards[ref] for ref in spares if ref in turn.cards and _usable_for_hole(turn.cards[ref], center, taken, decks_full, evening, radius)]
     if not cards:
         request = place_search.PlaceSearch(query=query, kind=kind, limit=10,
-                                           radius_meters=FILL_RADIUS_METERS)
+                                           radius_meters=radius)
         try:
             found = place_search.search(turn.places_provider, request, place_search.Point(latitude=center[0], longitude=center[1]),
                                         lambda key: provider_budget.reserve(turn.engine, key))
@@ -81,19 +86,25 @@ def _hole_card(turn: Turn, center: tuple[float, float], taken: tuple[set, set], 
             return None
         for place in found:
             card = place.model_dump(mode="json", exclude={"weekly_windows", "wheelchair_entrance"}) | {"source": turn.places_provider.name}
-            if _usable_for_hole(card, center, taken, decks_full, evening):
+            if _usable_for_hole(card, center, taken, decks_full, evening, radius):
                 cards.append(turn.cards[turn.remember(card, _ref_from_card(card))])
     best = max(cards, key=lambda card: _hole_score(card, center), default=None)
     return best["ref"] if best else None
 
 
+def _for_day(turn: Turn, plan: dict, number: int, taken: tuple) -> tuple:
+    """`taken` plus the places the outline keeps for the other days, so a filler never takes another day's anchor."""
+    return ({*taken[0], *other_day_places(turn, plan["days"], number)}, *taken[1:])
+
+
 DAY_QUERIES = (("top rated sights, gardens and parks", "attraction"), ("museums, shrines, markets and landmarks", None))
 
 
-def _day_hole_card(turn: Turn, center: tuple[float, float], taken: tuple[set, set], decks_full: bool, spares: list[str]) -> str | None:
+def _day_hole_card(turn: Turn, center: tuple[float, float], taken: tuple[set, set], decks_full: bool, spares: list[str],
+                   radius: int = FILL_RADIUS_METERS) -> str | None:
     """A daytime stop for a gap: the first of the queries that has a usable place, so a busy area with every park and
     sight already planned still gets a museum or a market."""
-    return next(filter(None, (_hole_card(turn, center, taken, decks_full, spares, query, kind) for query, kind in DAY_QUERIES)), None)
+    return next(filter(None, (_hole_card(turn, center, taken, decks_full, spares, query, kind, False, radius) for query, kind in DAY_QUERIES)), None)
 
 
 def _is_day_trip(day: dict, points: dict[str, tuple[float, float]]) -> bool:
@@ -159,7 +170,7 @@ def _fill_holes(turn: Turn) -> list[str]:
         # A gap of four hours or more takes two stops, so the afternoon is not one stop and three empty hours.
         start, room = gap["start"] + 19, gap["length"] - 30
         for _ in range(2 if gap["length"] >= 240 else 1):
-            ref = _day_hole_card(turn, center, taken, decks_full, _hole_spares(turn, plan, day["day"]))
+            ref = _day_hole_card(turn, center, _for_day(turn, plan, day["day"], taken), decks_full, _hole_spares(turn, plan, day["day"]))
             if ref is None:
                 break
             card = turn.cards[ref]
@@ -180,7 +191,7 @@ def _fill_holes(turn: Turn) -> list[str]:
         center = points.get(last["activity_id"]) if last else None
         if center is None:
             continue
-        ref = _day_hole_card(turn, center, taken, decks_full, _hole_spares(turn, plan, day["day"]))
+        ref = _day_hole_card(turn, center, _for_day(turn, plan, day["day"], taken), decks_full, _hole_spares(turn, plan, day["day"]))
         if ref is None:
             continue
         start = (max(day_checks.day_end(day) + 20, 13 * 60) + 4) // 5 * 5
@@ -197,7 +208,9 @@ def _fill_holes(turn: Turn) -> list[str]:
         start = (max(day_checks.day_end(day) + 15, 19 * 60 + 30) + 4) // 5 * 5
         if center is None or start > 21 * 60 + 30:
             continue
-        ref = next(filter(None, (_hole_card(turn, center, taken, decks_full, [], query, None, True) for query in EVENING_QUERIES)), None)
+        open_to = _for_day(turn, plan, day["day"], taken)
+        ref = next(filter(None, (_hole_card(turn, center, open_to, decks_full, [], query, None, True, radius)
+                                 for radius in (FILL_RADIUS_METERS, WIDE_RADIUS_METERS) for query in EVENING_QUERIES)), None)
         if ref is None:
             continue
         taken[0].add(turn.cards[ref].get("provider_id"))
@@ -211,13 +224,16 @@ def _fill_holes(turn: Turn) -> list[str]:
         opens = day_checks.minutes(first["start_time"])
         if center is None:
             continue
-        ref = _day_hole_card(turn, center, taken, decks_full, _hole_spares(turn, plan, day["day"]))
+        open_to = _for_day(turn, plan, day["day"], taken)
+        ref = next(filter(None, (_day_hole_card(turn, center, open_to, decks_full, _hole_spares(turn, plan, day["day"]), radius)
+                                 for radius in (FILL_RADIUS_METERS, WIDE_RADIUS_METERS))), None)
         if ref is None:
             continue
         length = min(turn.cards[ref].get("duration_minutes") or 75, 90, opens - MORNING_START + 45 - 15) // 5 * 5
         if length < 45:
             continue
-        start = MORNING_START if MORNING_START + length + 15 <= opens else opens - length - 15
+        # Close to the first stop, so the stop does not leave a gap of hours before it (but never before the morning starts).
+        start = max(MORNING_START, opens - length - MORNING_SLACK) if MORNING_START + length + 15 <= opens else opens - length - 15
         taken[0].add(turn.cards[ref].get("provider_id"))
         taken[1].add(turn.cards[ref]["name"].casefold())
         morning_names.add(turn.cards[ref]["name"])
@@ -359,6 +375,45 @@ def _fix_meals(turn: Turn) -> list[str]:
 
 
 STAY_ASKED = re.compile(r"to stay in as the last stop of the day|add an? [\w -]+ to stay", re.IGNORECASE)
+
+
+def _trim_late_days(turn: Turn) -> list[str]:
+    """A day this turn saved that runs on past about 22:00 loses its last sight, so the traveller is not left to cut it.
+
+    The check tells the model first; this runs only when the reply still left the day long. Only a sight (not a meal,
+    a hotel or a locked stop) is cut, and only from a packed day: a lighter day that ends late is the evening stop the
+    server just added on purpose."""
+    if not turn.touched_days:
+        return []
+    operations, notes = [], []
+    for day in _get_itinerary(turn)["days"]:
+        sights = [stop for stop in day["stops"] if stop["start_time"] and not stop["locked"]
+                  and stop["category"] not in ("Stay", "Food")]
+        end = day_checks.day_end(day)
+        packed = len([stop for stop in day["stops"] if stop["category"] != "Stay"]) >= PACKED_DAY
+        if day["day"] not in turn.touched_days or end is None or end <= day_checks.LATE_ENDS or len(sights) < 3 or not packed:
+            continue
+        last = max((stop for stop in day["stops"] if stop["start_time"] and stop["category"] != "Stay"),
+                   key=lambda stop: day_checks.minutes(stop["start_time"]))
+        if last not in sights:  # the day ends on a meal or a fixed plan: cutting an earlier sight would not shorten it
+            continue
+        operations.append({"action": "remove", "activity_id": last["activity_id"]})
+        notes.append(f"Removed {last['name']} from day {day['day']} so the day ends by about 22:00")
+    if not operations:
+        return []
+    with Session(turn.engine, expire_on_commit=False) as db:
+        trip = db.get(Trip, turn.trip_id)
+        before = trip.revision
+        try:
+            turn.apply(db, trip, turn.actor_id, operations, turn.refs)
+        except Exception:  # a clash or a conflicting edit: the day stays long and the check still says so
+            db.rollback()
+            return []
+        turn.commit(db, trip)
+        if turn.base_revision is None:
+            turn.base_revision = before
+        turn.applied_revision = trip.revision
+    return notes
 
 
 def _add_hotel(turn: Turn) -> list[str]:

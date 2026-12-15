@@ -213,6 +213,19 @@ def latest_outline(db: Session, trip_id: str) -> dict | None:
     return next((row.content["outline"] for row in rows if isinstance((row.content or {}).get("outline"), dict)), None)
 
 
+def other_day_places(turn: Turn, days: list[dict], number: int) -> set[str]:
+    """Provider ids of the places the outline gives to the other days. Days are planned side by side, so a day that took
+    another day's anchor (the port, a market) would leave that day unable to add it. A single-day turn races nobody."""
+    if turn.counter is None:
+        return set()
+    with Session(turn.engine) as db:
+        outline = latest_outline(db, turn.home_id) if turn.use_outline and not turn.context else None
+    if not outline or outline.get("fits") != outline_fit(days):
+        return set()
+    return {place_id for entry in outline.get("days") or [] if isinstance(entry, dict) and entry.get("day") != number
+            for place_id in entry.get("place_ids") or [] if isinstance(place_id, str)}
+
+
 DAY_MENTION = re.compile(r"\bdays? (\d{1,2})(?:\s*(?:-|–|to)\s*(\d{1,2}))?((?:\s*(?:,|and|&)\s*\d{1,2})*)", re.IGNORECASE)
 PLAN_REQUEST = re.compile(r"^\s*(plan|fill)\b|still empty", re.IGNORECASE)
 

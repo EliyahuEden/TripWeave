@@ -398,6 +398,9 @@ def _name_key(name: str) -> str:
     return re.sub(r"[\W_]+", "", planning_style.plain(name))
 
 
+SAME_NAME_METERS = 5000
+
+
 def same_landmark(a: dict, b: dict) -> bool:
     """One name inside the other and the two within 700 m: "Tokyo Skytree" and "Tokyo Skytree Town" are one visit."""
     if any(place.get("latitude") is None or place.get("longitude") is None for place in (a, b)):
@@ -413,6 +416,10 @@ def same_landmark(a: dict, b: dict) -> bool:
     inner, outer = _name_key(short["name"]), _name_key(long["name"])
     if not inner or inner not in outer:
         return False
+    # One name on two map entries is one park or one market, even when its entries are some way apart ("another stretch of
+    # Yarkon Park"); a food or stay stop can be a chain with branches.
+    if inner == outer and len(inner) >= 8 and meters <= SAME_NAME_METERS and not any(place.get("category") in ("Food", "Stay") for place in (a, b)):
+        return True
     # A gate or statue carrying its sight's name ("Senso-ji Hozomon Gate") is part of that visit, however short the name.
     if len(inner) >= 5 and ENTRANCE.search(long["name"]):
         return meters <= SAME_VISIT_METERS

@@ -486,7 +486,9 @@ def _run(engine, trip_id, actor_id, model, places, charge) -> Iterator[dict]:
     seed_interests(turn, plan, by_ref, trip, engine)
     _add_must_sees(turn, plan, trip, engine)
     cap_decks(plan, turn.cards)
+    dropped = dedupe_landmarks(plan, turn.cards)
     add_spares(plan, by_ref)
+    promote_spares(plan, dropped)
 
     content = message_content(turn, plan, assistant.outline_fit(trip["days"]), model.name, usage)
     with Session(engine, expire_on_commit=False) as db:
@@ -563,6 +565,33 @@ def cap_decks(plan: dict, cards: dict[str, dict]) -> list[str]:
         day["place_refs"].remove(ref)
         dropped.append(cards[ref]["name"])
     return dropped
+
+
+def dedupe_landmarks(plan: dict, cards: dict[str, dict]) -> dict[int, int]:
+    """Keep one of two places that are the same visit ("Tel Aviv Port" and its market): the later one is dropped from its day.
+
+    Left in, the day is told to visit both and the save then refuses one as a repeat. Returns how many each day lost."""
+    kept: list[dict] = []
+    lost: dict[int, int] = {}
+    for day in plan["days"]:
+        for ref in list(day["place_refs"]):
+            card = cards.get(ref)
+            if card is None:
+                continue
+            if any(day_checks.same_landmark(card, other) for other in kept):
+                day["place_refs"].remove(ref)
+                lost[day["day"]] = lost.get(day["day"], 0) + 1
+            else:
+                kept.append(card)
+    return lost
+
+
+def promote_spares(plan: dict, lost: dict[int, int]) -> None:
+    """A day that lost a place to `dedupe_landmarks` takes its best spare in the place, so it keeps as many places as it had."""
+    for day in plan["days"]:
+        for _ in range(lost.get(day["day"], 0)):
+            if day.get("spare_refs"):
+                day["place_refs"].append(day["spare_refs"].pop(0))
 
 
 def add_spares(plan: dict, pool: dict[str, place_search.PlaceCandidate]) -> None:
