@@ -3,7 +3,7 @@
 Hotels and locked stops stay behind: a hotel belongs to the old trip's nights and a locked stop is a booking for its
 date, so neither is true for the copy. Commitments, sharing, budget and history are not copied either."""
 
-from datetime import date, timedelta
+from datetime import date
 
 from fastapi import HTTPException
 from sqlalchemy import select

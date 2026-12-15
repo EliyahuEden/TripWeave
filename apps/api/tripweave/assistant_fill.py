@@ -6,7 +6,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import day_checks, itinerary_edits, place_search, provider_budget
+from . import day_checks, place_search, provider_budget
 from .assistant_review import DINNER, LUNCH, MEAL_MINUTES, _is_meal_stop, _repair_times
 from .assistant_tools import _get_itinerary, _outline_place, latest_outline, outline_fit
 from .assistant_turn import DAY_TRIP_FROM_METERS, Turn, _city_point, _ref_from_card

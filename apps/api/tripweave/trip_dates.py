@@ -1,6 +1,6 @@
 """Moving a trip from the placeholder dates of a flexible request to the dates its traveller chooses."""
 
-from datetime import date, timedelta
+from datetime import date
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session

@@ -223,6 +223,7 @@ def register(app: FastAPI, ctx: AppContext) -> None:
 
     class ApplyChoice(schemas.Revision):
         days: list[date] | None = None  # apply only these days; the others stay as they are
+        skip: list[str] | None = None  # stops of the proposal to leave out: a new stop is not added, a removal is not made
 
     def _chosen_days(row: AssistantMessage, wanted: list[date] | None) -> set[date] | None:
         """The days to apply, checked against the review: a stop that moves between two days needs both."""
@@ -241,6 +242,16 @@ def register(app: FastAPI, ctx: AppContext) -> None:
                         str(number) for number in (move["from_day"], move["to_day"])) + ". Choose both days, or neither.")
         return {date.fromisoformat(day) for day in chosen}
 
+    def _skipped_stops(row: AssistantMessage, wanted: list[str] | None) -> set[str] | None:
+        """Only stops the review lists as added or removed can be left out of a proposal."""
+        if not wanted:
+            return None
+        entries = ((row.content or {}).get("review") or {}).get("days") or []
+        allowed = {item["id"] for entry in entries for kind in ("added", "removed") for item in entry.get(kind) or [] if item.get("id")}
+        if not set(wanted) <= allowed:
+            raise HTTPException(422, "Choose stops this proposal adds or removes.")
+        return set(wanted)
+
     @app.post("/api/v1/trips/{trip_id}/assistant/messages/{message_id}/apply")
     def apply_assistant_preview(trip_id: str, message_id: str, data: ApplyChoice, user: Actor, db: DB):
         """Put a change that was held for review onto the trip, as one new version (undoable like any AI change).
@@ -251,9 +262,12 @@ def register(app: FastAPI, ctx: AppContext) -> None:
             raise HTTPException(409, "Trip changed. Reload and try again.")
         base = trip.revision
         days = _chosen_days(row, data.days)
-        assistant_preview.apply(db, trip, held["copy"], held["ids"], held["base_revision"], user.id, days)
+        skip = _skipped_stops(row, data.skip)
+        assistant_preview.apply(db, trip, held["copy"], held["ids"], held["base_revision"], user.id, days, skip)
         if days is not None:
             row.content = {**row.content, "applied_days": sorted(day.isoformat() for day in days)}
+        if skip:
+            row.content = {**row.content, "left_out": sorted(skip)}
         assistant_preview.drop(db, held["copy"])
         for other in db.scalars(select(AssistantMessage).where(AssistantMessage.trip_id == trip_id, AssistantMessage.state == "applied")):
             other.state = "kept"

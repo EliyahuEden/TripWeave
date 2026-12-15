@@ -83,9 +83,10 @@ def drop_unused(db: Session, trip_id: str, keep: set[str]) -> int:
 
 
 def apply(db: Session, trip: Trip, copy_id: str, ids: dict[str, str], base_revision: int, actor_id: str,
-          days: set | None = None) -> None:
+          days: set | None = None, skip: set[str] | None = None) -> None:
     """Make the trip's stops match the copy's, as one new revision. Refused when the trip changed since the copy was made.
-    With `days`, only those days change; every other day keeps the stops it has now."""
+    With `days`, only those days change; every other day keeps the stops it has now. With `skip` (stop ids as the review names
+    them), a proposed new stop is not added and a proposed removal is not made."""
     if trip.revision != base_revision or db.get(Trip, copy_id) is None:
         raise HTTPException(409, "The trip changed after this plan was made. Ask again to plan it on the trip as it is now.")
     trips.bump(db, trip, base_revision, actor_id, "activity.assistant")
@@ -94,6 +95,10 @@ def apply(db: Session, trip: Trip, copy_id: str, ids: dict[str, str], base_revis
     for row, place in db.execute(select(Activity, Place).join(Place, Place.id == Activity.place_id)
                                  .where(Activity.trip_id == copy_id)).all():
         original = current.get(ids.get(row.id, ""))
+        if skip and ids.get(row.id, row.id) in skip and (original is None or days is None or original.day in days):
+            if original is not None:
+                kept.add(original.id)
+            continue
         if days is not None and row.day not in days and (original is None or original.day not in days):
             if original is not None:
                 kept.add(original.id)  # a day left out stays exactly as it is
@@ -110,9 +115,19 @@ def apply(db: Session, trip: Trip, copy_id: str, ids: dict[str, str], base_revis
     for activity_id in current.keys() - kept:
         if days is not None and current[activity_id].day not in days:
             continue
+        if skip and activity_id in skip:
+            continue
         place_id = current[activity_id].place_id
         db.delete(current[activity_id])
         db.flush()
         if db.scalar(select(Activity.id).where(Activity.place_id == place_id).limit(1)) is None:
             db.execute(delete(Place).where(Place.id == place_id))
     db.flush()
+    if skip:  # a kept or left-out stop leaves gaps and ties in the day's order: close them, keeping the order as it is
+        by_day: dict = {}
+        for row in db.scalars(select(Activity).where(Activity.trip_id == trip.id).order_by(Activity.day, Activity.position, Activity.id)):
+            by_day.setdefault(row.day, []).append(row)
+        for rows in by_day.values():
+            for index, row in enumerate(rows):
+                row.position = index
+        db.flush()

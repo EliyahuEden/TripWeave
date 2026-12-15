@@ -12,7 +12,6 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from zoneinfo import ZoneInfo
 
 from . import city_index, day_routes, trips
 from .feasibility import unique_instant

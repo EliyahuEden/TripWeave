@@ -12,7 +12,7 @@ import logging
 import math
 import os
 import queue
-import re
+import re  # noqa: F401
 import threading
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -20,7 +20,6 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from time import monotonic
 
-from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
@@ -30,15 +29,16 @@ from sqlalchemy.orm import Session
 # using them as assistant.X.
 from . import (trip_changes, assistant_compact, assistant_job, assistant_preview, assistant_recovery, assistant_trace, change_review,
                day_requirements, day_routes, itinerary_checks, itinerary_edits, place_search, provider_budget, trips)
-from .assistant_fill import NO_FILL, PACE_WORDING, _add_hotel, _fill_holes, _fix_meals, _usable_for_hole
+from .assistant_copy import _drop_copy, _settle_copy, _working_copy, set_preview, waiting_previews  # noqa: F401
+from .assistant_fill import NO_FILL, PACE_WORDING, _add_hotel, _fill_holes, _fix_meals, _usable_for_hole  # noqa: F401
 from .assistant_compact import shrink_items as _shrink_items
-from .assistant_model import CALL_COST, ChatModel, MAX_REPLY_BYTES, OpenAIChat, Usage, configured
+from .assistant_model import CALL_COST, ChatModel, MAX_REPLY_BYTES, OpenAIChat, Usage, configured  # noqa: F401
 from .assistant_prompt import DAY_PERIODS, INSTRUCTIONS, TOOLS
 from .assistant_update import _update_itinerary
 from .model_intent import _estimate_cost
-from .models import AssistantMessage, Trip, TripMember
+from .models import AssistantMessage, Trip, TripMember  # noqa: F401
 from .provider_http import ProviderUnavailable
-from .assistant_review import (
+from .assistant_review import (  # noqa: F401
     DINNER,
     _clean_notes,
     _dishes,
@@ -48,7 +48,7 @@ from .assistant_review import (
     _open_issues,
     _repeated_dishes,
 )
-from .assistant_tools import (
+from .assistant_tools import (  # noqa: F401
     _mentioned_days,
     traveller_style,
     _get_day_routes,
@@ -61,7 +61,7 @@ from .assistant_tools import (
     trip_daylight,
     trip_weather,
 )
-from .assistant_turn import (
+from .assistant_turn import (  # noqa: F401
     DAY_TRIP_FROM_METERS,
     DAY_TRIP_METERS,
     FAR_FROM_CITY_METERS,
@@ -643,88 +643,6 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
             assistant_job.complete(db, trip_id, owner, {"answer": answer.id})
         db.commit()
     yield {"type": "message", "message": view(answer)}
-
-
-def waiting_previews(db: Session, trip_id: str) -> list[AssistantMessage]:
-    """Answers whose change is held on a copy, waiting for the traveller."""
-    rows = db.scalars(select(AssistantMessage).where(AssistantMessage.trip_id == trip_id, AssistantMessage.role == "assistant",
-                                                     AssistantMessage.state.is_(None))
-                      .order_by(AssistantMessage.created_at.desc()))
-    return [row for row in rows if ((row.content or {}).get("preview") or {}).get("status") == "waiting"]
-
-
-def set_preview(row: AssistantMessage, status: str) -> None:
-    row.content = {**row.content, "preview": {**row.content["preview"], "status": status}}
-
-
-def _drop_copy(engine: Engine, work: dict | None) -> None:
-    if work:
-        with Session(engine) as db:
-            assistant_preview.drop(db, work["copy"])
-            db.commit()
-
-
-def _working_copy(db: Session, trip_id: str, actor_id: str, base: int) -> dict | None:
-    """The copy this turn edits: the one a change under review is on (asking again refines it), else a new one when the
-    trip has stops to protect. A copy made before the trip changed is out of date and is dropped."""
-    waiting = waiting_previews(db, trip_id)
-    assistant_preview.drop_unused(db, trip_id, {row.content["preview"].get("copy") for row in waiting})
-    for row in waiting:
-        held = row.content["preview"]
-        if held.get("base_revision") == base and db.get(Trip, held.get("copy")) is not None:
-            # Questions and failed refinements must leave the actionable proposal intact.
-            copy, mapping = assistant_preview.copy_trip(db, db.get(Trip, held["copy"]), actor_id)
-            ids = {key: held["ids"][old] for key, old in mapping.items() if old in held["ids"]}
-            return {"copy": copy, "ids": ids, "previous": row.id, "initial": change_review.snapshot(db, copy)}
-        assistant_preview.drop(db, held.get("copy") or "")
-        set_preview(row, "dropped")
-    if not assistant_preview.has_plan(db, trip_id):
-        return None
-    copy, ids = assistant_preview.copy_trip(db, db.get(Trip, trip_id), actor_id)
-    return {"copy": copy, "ids": ids}
-
-
-def _settle_copy(engine: Engine, turn: Turn, work: dict, before: dict, base: int, content: dict) -> tuple[bool, dict | None]:
-    """After a turn on a copy: drop it when nothing changed, copy a small change onto the trip, or hold a major one for
-    review. Returns whether the change is held, and the event that tells the page the trip changed."""
-    with Session(engine, expire_on_commit=False) as db:
-        trip = db.get(Trip, turn.home_id)
-        ids = work["ids"]
-        raw = change_review.snapshot(db, work["copy"])
-        after = {ids.get(key, key): stop for key, stop in raw.items()}
-        found = change_review.review(before, after, itinerary_edits.trip_days(db, trip)) if turn.applied_revision else None
-        turn.trip_id, turn.base_revision, turn.applied_revision = turn.home_id, None, None
-        if found is None or raw == work.get("initial"):
-            if content.get("changes"):
-                content.update(changes=[], text="No changes were saved.")
-            assistant_preview.drop(db, work["copy"])
-            db.commit()
-            return False, None
-        # What to look at before approving: read from the copy, while it still holds the proposed days.
-        for entry in found["days"]:
-            entry["checks"] = [warning["message"] for warning in itinerary_checks.day_warnings(
-                [stop for stop in raw.values() if stop["day"] == entry["date"]], turn.request_text)]
-        content["review"] = found
-        if found["size"] == "major" or work.get("previous"):
-            found["size"] = "major"
-            content["preview"] = {"status": "waiting", "copy": work["copy"], "ids": ids, "base_revision": base}
-            db.commit()
-            return True, None
-        try:
-            if turn.owner:
-                db.info["planning_owner"] = turn.owner
-            assistant_preview.apply(db, trip, work["copy"], ids, base, turn.actor_id)
-        except HTTPException as error:
-            db.rollback()
-            assistant_preview.drop(db, work["copy"])
-            db.commit()
-            content["warnings"] = [*content.get("warnings", []), str(error.detail)]
-            content["changes"] = []
-            return False, None
-        assistant_preview.drop(db, work["copy"])
-        db.commit()
-        turn.base_revision, turn.applied_revision = base, trip.revision
-        return False, {"type": "itinerary", "revision": trip.revision, "changes": content.get("changes") or []}
 
 
 class MessageView(BaseModel):

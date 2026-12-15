@@ -47,7 +47,7 @@ def review(before: dict[str, dict], after: dict[str, dict], dates: list[date]) -
             entry(stop["day"])["added"].append({"id": key, "name": stop["name"], "start": stop["start"], "lat": stop["lat"], "lon": stop["lon"]})
     for key, stop in before.items():
         if key not in after:
-            entry(stop["day"])["removed"].append({"name": stop["name"], "start": stop["start"]})
+            entry(stop["day"])["removed"].append({"id": key, "name": stop["name"], "start": stop["start"]})
         elif (after[key]["day"], after[key]["start"]) != (stop["day"], stop["start"]):
             moved = {"name": stop["name"], "from_day": number.get(stop["day"]), "from": stop["start"],
                      "to_day": number.get(after[key]["day"]), "to": after[key]["start"]}
