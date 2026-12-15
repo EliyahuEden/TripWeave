@@ -267,6 +267,7 @@ export function LandingHero() {
         <div className="hero-choice">
           <div className="landing-foot" data-away={selected ? "" : undefined} inert={Boolean(selected)}>
             <p className="hero-sub">Dream it. Plan it. Experience it.</p>
+            <p className="hero-lede">Describe a trip. Get a day-by-day plan on a map that you can change, with an assistant that checks the details.</p>
             <div className="landing-actions hero-actions">
               <Link className="button primary" href="/plan">Start planning <ArrowUpRight size={18} aria-hidden="true" /></Link>
               <button ref={exploreButton} type="button" className="landing-demo-link" onClick={explore}>Explore the world <Globe2 size={16} aria-hidden="true" /></button>

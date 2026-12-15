@@ -1176,3 +1176,5 @@ button.tp-trip-dates:hover:not(:disabled) { background: var(--tp-hover); color: 
   .tp-studio .tp-titlebar-actions > .tp-in-menu { display: none; }
   .tp-studio .tp-day-pills[data-wrap] { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 }
+.shared-map-link { display: block; margin-top: 4px; font-size: 13px; }
+.shared-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 20px 0; }

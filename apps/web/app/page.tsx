@@ -62,6 +62,29 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
         </div>
       </section>
 
+      <section className="product-peek" aria-labelledby="peek-title">
+        <div className="shell">
+          <h2 id="peek-title">Plan on the map. Change it by asking.</h2>
+          <p className="peek-lede">The same sample day, as TripWeave shows it: stops on a timeline, the route on the map, and the assistant proposing a change you approve first.</p>
+          <div className="peek-card" role="group" aria-label="Example of the planner">
+            <ol className="peek-day" aria-label="Sample day in Chengdu">
+              {sampleDay.map((stop, index) => <li key={stop.time}><span className="peek-pin" aria-hidden="true">{index + 1}</span>
+                <span><time>{stop.time}</time> <strong>{stop.name}</strong></span></li>)}
+            </ol>
+            <svg className="peek-map" viewBox="0 0 320 200" aria-hidden="true" focusable="false">
+              <path d="M46 150 C 90 70, 150 140, 190 80 S 270 40, 282 52" />
+              {[[46, 150], [190, 80], [282, 52]].map(([x, y], index) => <g key={index}><circle cx={x} cy={y} r="14" /><text x={x} y={y + 5} textAnchor="middle">{index + 1}</text></g>)}
+            </svg>
+            <div className="peek-ask">
+              <p className="peek-you">“Move the bridge walk to the morning and keep the evening free.”</p>
+              <p className="peek-ai"><strong>Proposed, not saved yet</strong> Anshun Bridge moves to 10:30. Nothing is booked at 17:00 any more.</p>
+              <p className="peek-actions"><span>Apply changes</span><span>Keep my plan</span></p>
+            </div>
+          </div>
+          <p><Link className="landing-demo-link" href="/samples/chengdu">See a finished sample trip <ArrowUpRight size={16} aria-hidden="true" /></Link></p>
+        </div>
+      </section>
+
       <section className="weave-cities" aria-labelledby="cities-title">
         <div className="shell">
           <h2 id="cities-title" className="weave-heading">Where to first?</h2>

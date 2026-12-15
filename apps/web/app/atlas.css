@@ -383,3 +383,4 @@
 .paste-import, .paste-import form, .paste-import form > * { min-width: 0; }
 .paste-import code { overflow-wrap: anywhere; }
 .stage-fields small { display: block; color: var(--muted); margin-top: 4px; }
+.atlas-summary { margin: 14px 0; color: var(--muted); font-size: 15px; }

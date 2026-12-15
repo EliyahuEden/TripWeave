@@ -63,9 +63,12 @@ export function SharedItinerary() {
         <p>{activities.length} {activities.length === 1 ? "activity" : "activities"}</p></div></div>
       {!!activities.length ? <ol className="timeline shared-timeline">{activities.map((row, index) => <li key={index}>
         <span>{row.start_time?.slice(0, 5) ?? "Any time"}</span>
-        <span><strong>{row.name}</strong><small>{row.category} · {row.duration_minutes} min{row.unresolved_start && " · Check local start time"}</small></span>
+        <span><strong>{row.name}</strong><small>{row.category} · {row.duration_minutes} min{row.unresolved_start && " · Check local start time"}</small>
+          <a className="shared-map-link" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(row.name + " " + (trip.destinations[0] ?? ""))}`}
+            target="_blank" rel="noreferrer" aria-label={`Find ${row.name} on Google Maps, opens in a new tab`}>Find on Google Maps</a></span>
       </li>)}</ol> : <div className="empty-day"><strong>No activities planned</strong></div>}
     </section>
+    <p className="shared-cta">Like this plan? <Link className="button primary" href="/plan">Plan your own trip</Link></p>
     <footer className="studio-footer"><span>Published {new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(trip.published_at))}</span>
       <span>Times shown in {trip.day_timezones?.[day] ?? trip.timezone}</span></footer>
   </LinkShell>;

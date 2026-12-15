@@ -274,3 +274,29 @@
 @media (prefers-reduced-motion: reduce) {
   .travel-landing *, .travel-landing *::before, .travel-landing *::after { transition: none !important; animation: none !important; }
 }
+
+/* ---------------------------------------------------------------- the planner, shown */
+.hero-lede { max-width: 30rem; margin: 10px 0 0; color: var(--lp-soft); font-size: var(--t-body); line-height: 1.5; }
+.product-peek { padding-block: clamp(48px, 8vw, 110px); background: var(--lp-bg); }
+.product-peek h2 { margin: 0 0 10px; font: 700 clamp(1.6rem, 3.4vw, 2.6rem)/1.1 var(--title); letter-spacing: -.03em; }
+.peek-lede { max-width: 38rem; margin: 0 0 24px; color: var(--lp-soft); line-height: 1.55; }
+.peek-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr); gap: 18px; align-items: stretch; margin-bottom: 22px;
+  padding: 18px; border: 1px solid var(--lp-line); border-radius: 18px; background: var(--lp-surface); box-shadow: var(--lp-photo-shadow); }
+.peek-day { display: grid; align-content: center; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.peek-day li { display: flex; gap: 12px; align-items: center; }
+.peek-day time { display: block; color: var(--lp-aqua); font-size: var(--t-small); }
+.peek-pin { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: #2563d9; color: #fff; font-weight: 700; font-size: .8rem; }
+.peek-map { width: 100%; height: 100%; min-height: 170px; border-radius: 12px; background: var(--lp-surface-2); }
+.peek-map path { fill: none; stroke: var(--lp-aqua); stroke-width: 3; stroke-dasharray: 7 6; }
+.peek-map circle { fill: #2563d9; stroke: #fff; stroke-width: 2; }
+.peek-map text { fill: #fff; font-size: 13px; font-weight: 700; }
+.peek-ask { display: grid; align-content: center; gap: 10px; }
+.peek-ask p { margin: 0; }
+.peek-you { padding: 10px 12px; border-radius: 12px; background: var(--lp-blue-deep); color: var(--lp-ink); }
+.peek-ai { padding: 10px 12px; border: 1px solid var(--lp-line); border-radius: 12px; color: var(--lp-soft); font-size: var(--t-body); line-height: 1.45; }
+.peek-ai strong { display: block; color: var(--lp-aqua); font-size: var(--t-small); }
+.peek-actions { display: flex; gap: 8px; }
+.peek-actions span { padding: 7px 12px; border-radius: 999px; border: 1px solid var(--lp-outline); font-size: var(--t-small); }
+.peek-actions span:first-child { background: var(--lp-mint); color: var(--lp-mint-ink); border-color: transparent; font-weight: 650; }
+@media (max-width: 900px) { .peek-card { grid-template-columns: minmax(0, 1fr); } .peek-map { min-height: 150px; } }
+

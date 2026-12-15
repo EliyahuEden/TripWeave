@@ -87,12 +87,8 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
       {view !== "overview" && <p className="atlas-page-intro">{intro}</p>}
       {blocked ? <div className="atlas-panel"><p>Editor access is required for this page.</p></div> : <>
         {view === "overview" && <>
-          <dl className="atlas-metrics">
-            <div><CalendarDays size={20} /><dt>Trip days</dt><dd>{tripDays(trip).length}</dd></div>
-            <div><Compass size={20} /><dt>Saved activities</dt><dd>{trip.activities.length}</dd></div>
-            <div><MapPin size={20} /><dt>Destinations</dt><dd>{trip.destinations.length}</dd></div>
-            {count !== undefined && <div><Ticket size={20} /><dt>Fixed commitments</dt><dd>{count}</dd></div>}
-          </dl>
+          <p className="atlas-summary">{tripDays(trip).length} days · {trip.activities.length} {trip.activities.length === 1 ? "activity" : "activities"} · {
+            trip.destinations.length} {trip.destinations.length === 1 ? "destination" : "destinations"}{count ? ` · ${count} fixed ${count === 1 ? "commitment" : "commitments"}` : ""}</p>
           <section className="atlas-panel" aria-labelledby="at-a-glance">
             <h2 id="at-a-glance">Itinerary at a glance</h2>
             <ul className="overview-days">{tripDays(trip).map((day, index) => {

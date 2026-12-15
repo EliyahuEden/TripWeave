@@ -128,3 +128,11 @@ test("a new trip takes its time zone from its destination", async ({ page }) => 
   await dialog.getByRole("button", { name: "Add destination" }).click();
   await expect(dialog.getByLabel("Trip time zone")).toHaveValue("Europe/Lisbon");
 });
+
+test("the home page says what the product does and shows it", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("Describe a trip. Get a day-by-day plan on a map")).toBeVisible();
+  const peek = page.getByRole("group", { name: "Example of the planner" });
+  await peek.scrollIntoViewIfNeeded();
+  await expect(peek.getByText("Proposed, not saved yet")).toBeVisible();
+});
