@@ -3,11 +3,11 @@ from hashlib import sha256
 from secrets import token_hex
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from . import trips
-from .models import ShareGrant, Trip, TripInvitation, TripMember, User
+from .models import ShareGrant, SuggestionVote, Trip, TripInvitation, TripMember, User
 from .sharing_contracts import (
     CollaborationView, CreatedInvitation, CreatedShare, InvitationPreview, InvitationView, MemberView,
     MemberRole, PublicItinerary, PublicStop, SharedView,
@@ -136,6 +136,32 @@ def change_member(db: Session, trip: Trip, actor_id: str, member_id: str, revisi
         db.delete(member)
     else:
         member.role = role
+    db.flush()
+    result = collaboration(db, trip)
+    db.commit()
+    return result
+
+
+def leave(db: Session, trip_id: str, user_id: str) -> None:
+    """A member who is not the owner stops being a member. Their votes go with them; the trip is untouched."""
+    member = db.get(TripMember, (trip_id, user_id))
+    if member is None:
+        raise HTTPException(404, "Trip not found.")
+    if member.role == "owner":
+        raise HTTPException(409, "Hand the trip to someone else before leaving it, or delete it.")
+    db.execute(delete(SuggestionVote).where(SuggestionVote.trip_id == trip_id, SuggestionVote.user_id == user_id))
+    db.delete(member)
+    db.commit()
+
+
+def hand_over(db: Session, trip: Trip, actor_id: str, member_id: str, revision: int) -> CollaborationView:
+    """The owner makes another member the owner and becomes an editor."""
+    member = db.get(TripMember, (trip.id, member_id))
+    if member is None or member.role == "owner":
+        raise HTTPException(404, "Trip member not found.")
+    trips.bump(db, trip, revision, actor_id, "member.owner_changed", owner_only=True)
+    member.role = "owner"
+    db.get(TripMember, (trip.id, actor_id)).role = "editor"
     db.flush()
     result = collaboration(db, trip)
     db.commit()

@@ -88,6 +88,7 @@ export default function Studio() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [aiReady, setAiReady] = useState(false);
+  const [aiOff, setAiOff] = useState(false);
   // "Plan with AI" on the Plan page opens the studio with ?ai=plan: the assistant then plans every day.
   // Read after mount: on a client-side navigation from the Plan page the first render still sees the old address.
   const [autoPlan, setAutoPlan] = useState(false);
@@ -758,6 +759,10 @@ export default function Studio() {
         onClick={event => (event.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open")}>
         <CalendarPlus size={16} aria-hidden="true" /><span>Add to calendar</span></a>}
     </nav>}
+    {trip && !preview && trip.role !== "owner" && <nav aria-label="Membership"><button type="button" disabled={busy} onClick={() => {
+      if (!window.confirm("Leave this trip? You will lose access until someone invites you again.")) return;
+      void run(async () => { await request("/trips/" + trip.id + "/leave", "POST"); router.replace("/trips"); });
+    }}><LogOut size={16} aria-hidden="true" /><span>Leave this trip</span></button></nav>}
     <nav aria-label="Switch trip">
       <p>Open a trip</p>
       {trips.map(entry => <button key={entry.id} type="button" onClick={event => {
@@ -904,7 +909,7 @@ export default function Studio() {
     }}>{assistantTools}</ItineraryChat>;
 
   const assistant = !preview && <TripAssistant key={trip.id} trip={trip} editable={timelineEditable} busy={busy} currentDay={Math.max(1, dayIndex + 1)}
-    onTrip={(value, message) => { if (sync(value)) setNotice(message); }} onAvailability={setAiReady} onShowPlace={showAssistantPlace}
+    onTrip={(value, message) => { if (sync(value)) setNotice(message); }} onAvailability={setAiReady} onOff={setAiOff} onShowPlace={showAssistantPlace}
     onLocate={(messageId, date, stopId) => {
       selectStop(null, date);
       setShowOverview(false);
@@ -1051,7 +1056,7 @@ export default function Studio() {
           <button className="button secondary" type="button" onClick={() => setTimelinePreview(null)}>Return to saved itinerary</button>
         </div>}
         <StudioLayout key={trip.id} view={studioView} onView={setStudioView} title={tripTitle} actions={tripActions}
-          assistant={assistant} itineraryHead={itineraryHead} itinerary={panelTab === "ideas" ? ideas : panelTab === "bookings" ? bookings : <>
+          assistant={assistant} assistantHead={aiOff ? <h2>Quick commands</h2> : undefined} itineraryHead={itineraryHead} itinerary={panelTab === "ideas" ? ideas : panelTab === "bookings" ? bookings : <>
             {dayPills}
             {showOverview ? overview : dayView}
           </>} map={<StudioMap key={trip.id} activities={showOverview && !timelinePreview ? trip.activities : activities}

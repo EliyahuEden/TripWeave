@@ -107,6 +107,15 @@ export function CollaborationPanel({ trip, busy, onBusy, refreshTrip, showCover 
               onChange={event => updateMember(member, event.target.value as Role)}>
               <option value="viewer">Viewer</option><option value="editor">Editor</option>
             </select>
+            <button className="button quiet" type="button" disabled={busy}
+              aria-label={`Make ${member.email ?? "guest account"} the owner`} onClick={() => {
+                if (!window.confirm(`Make ${member.email ?? "this member"} the owner? You will become an editor.`)) return;
+                void perform(async () => {
+                  setAccess(await request<Access>(root + "/owner", "POST", { member_id: member.id, revision: access.revision }));
+                  setNotice("Ownership handed over.");
+                  await refresh();
+                });
+              }}>Make owner</button>
             <button className="button quiet danger" type="button" disabled={busy}
               aria-label={`Remove ${member.email ?? "guest account"}`} onClick={() => updateMember(member)}>Remove</button>
           </>}

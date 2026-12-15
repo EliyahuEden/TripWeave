@@ -13,7 +13,7 @@ test("plans six flexible Bucharest days and confirms dates inside Planner", asyn
     { name: "Cișmigiu Gardens", latitude: 44.437, longitude: 26.088, category: "Nature", article_id: 654925 },
     { name: "Carol Park", latitude: 44.412, longitude: 26.096, category: "Nature", article_id: 581520 },
   ] }}));
-  await page.getByRole("button", { name: "Plan with AI" }).click();
+  await page.getByRole("button", { name: /^(Plan with AI|Draft days)$/ }).click();
   await expect(page.getByRole("heading", { name: "Bucharest trip", exact: true })).toBeVisible();
   const root = new URL(page.url()).pathname.replace(/\/studio$/, "");
   const savedStops = async () => (await (await page.request.get("/api/v1" + root + "/draft")).json()).stops;
@@ -116,7 +116,7 @@ test("researches multiple cities in order and leaves failed cities editable", as
       { name: "National Palace of Culture", latitude: 42.685, longitude: 23.319, category: "Culture", article_id: 245476 },
     ] }});
   });
-  await page.getByRole("button", { name: "Plan with AI" }).click();
+  await page.getByRole("button", { name: /^(Plan with AI|Draft days)$/ }).click();
   try {
     await expect(page.getByText("Searching place references")).toBeVisible();
     await expect(page.getByRole("button", { name: "Add Romanian Athenaeum" })).toBeDisabled();

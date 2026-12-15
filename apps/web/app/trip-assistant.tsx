@@ -318,12 +318,14 @@ const PoolPreview = memo(function PoolPreview({ pool }: { pool: Pool }) {
   </section>;
 });
 
-export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvailability, onShowPlace, onProposal, onLocate, autoPlan, onAutoPlanned, fallback, children }: {
+export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvailability, onOff, onShowPlace, onProposal, onLocate, autoPlan, onAutoPlanned, fallback, children }: {
   trip: Trip; editable: boolean; busy: boolean; currentDay: number;
   /** Called with the saved trip whenever the assistant changed it. */
   onTrip: (trip: Trip, notice: string) => void;
   /** Tells the studio whether the live assistant can take requests. */
   onAvailability?: (available: boolean) => void;
+  /** True once the server is known to have no AI, so the panel can say what it really is. */
+  onOff?: (off: boolean) => void;
   onLocate: SelectProposal;
   onShowPlace: (card: PlaceCard, day: string) => void;
   /** Called with the stops a change waiting for review would add (empty when nothing waits). */
@@ -398,6 +400,8 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
 
   const available = Boolean(status?.available) && !sample;
   useEffect(() => { onAvailability?.(available && editable); }, [available, editable, onAvailability]);
+  const off = Boolean(status) && !status?.available && !sample;
+  useEffect(() => { onOff?.(off); }, [off, onOff]);
   const proposal = JSON.stringify(proposedStops(messages));
   useEffect(() => { onProposal?.(JSON.parse(proposal)); }, [proposal, onProposal]);
 

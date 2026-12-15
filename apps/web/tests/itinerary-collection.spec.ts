@@ -80,7 +80,7 @@ test("carries exact dates through a complete AI draft even if place lookup fails
   await page.getByLabel("Start date", { exact: true }).fill("2027-06-09");
   await page.getByLabel("End date", { exact: true }).fill("2027-06-11");
   await page.getByRole("button", { name: "Confirm" }).click();
-  await page.getByRole("button", { name: "Plan with AI", exact: true }).click();
+  await page.getByRole("button", { name: /^(Plan with AI|Draft days)$/ }).click();
   await expect(page).toHaveURL(/\/trips\/[^/]+\/studio\?plan=full&start=2027-06-09/, { timeout: 15_000 });
   const add = page.getByRole("button", { name: "Add proposed visits" });
   await expect(add).toBeVisible();

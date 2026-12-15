@@ -111,7 +111,7 @@ export function ItineraryChat({ days, current, stops, editable, busy, revision, 
   return <section className="tp-chat" aria-label="Itinerary chat">
     <div className="tp-chat-scroll">
       <h2 className="sr-only">Ask about your trip</h2>
-      {!log.length && <p className="tp-chat-intro">Ask what’s on a day, where to eat, or ask to add, move, or remove a stop.</p>}
+      {!log.length && <p className="tp-chat-intro">The AI assistant is off on this server. These commands still work: ask what’s on a day or where to eat, or say Add, Move or Remove a stop.</p>}
       <div ref={transcript} className="itinerary-chat-log" role="log" aria-label="Conversation">
         {log.map((entry, index) => <div key={index} className="tp-chat-turn">
           <p className="itinerary-chat-prompt">{entry.prompt}</p>
@@ -130,7 +130,7 @@ export function ItineraryChat({ days, current, stops, editable, busy, revision, 
       {children}
     </div>
     <form onSubmit={ask} className="tp-chat-composer">
-      <label><span className="sr-only">Ask about the itinerary</span><input placeholder="Ask anything about the trip" required maxLength={500}
+      <label><span className="sr-only">Ask about the itinerary</span><input placeholder="Try: What is planned for Day 1?" required maxLength={500}
         value={prompt} onChange={event => setPrompt(event.target.value)} /></label>
       <button className="tp-send" type="submit" disabled={busy || !prompt.trim()} aria-label="Send message"><Send size={16} aria-hidden="true" /></button>
     </form>

@@ -68,7 +68,7 @@ test("uses interests to plan sights and two meals per day, then accepts chat and
   await page.getByLabel("Travelers", { exact: true }).fill("4");
   await page.getByRole("checkbox", { name: "Christmas markets" }).check();
   await page.getByRole("checkbox", { name: "Food", exact: true }).check();
-  await page.getByRole("button", { name: "Plan with AI", exact: true }).click();
+  await page.getByRole("button", { name: /^(Plan with AI|Draft days)$/ }).click();
   await expect(page.getByRole("heading", { name: /Bucharest.*trip/ })).toBeVisible();
   const root = new URL(page.url()).pathname.replace(/\/studio$/, "");
   const add = page.getByRole("button", { name: "Add proposed visits" });

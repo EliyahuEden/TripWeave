@@ -269,3 +269,32 @@ def test_history_names_the_stops_a_change_touched(studio):
         assert history[0]["detail"] == "Added Obor Market"
         gone = client.request("DELETE", f"/api/v1/trips/{trip['id']}/activities/{trip['activities'][0]['id']}", json={"revision": trip["revision"]})
         assert client.get(f"/api/v1/trips/{trip['id']}/history").json()[0]["detail"] == "Removed Obor Market"
+
+
+def test_budgets_accept_the_currencies_travellers_spend():
+    from tripweave.travel_management import Budget
+
+    assert Budget(currency="RON", target_minor=500_000).currency == "RON"
+    assert Budget(currency="JPY", target_minor=150_000_000).target_minor == 150_000_000
+    with pytest.raises(ValueError):
+        Budget(currency="XYZ")
+
+
+def test_members_can_leave_and_an_owner_can_hand_the_trip_over(studio):
+    app, _ = studio
+    with TestClient(app) as owner, TestClient(app) as friend:
+        assert owner.post("/api/v1/auth/signup", json={"email": "own@example.com", "password": "a-long-test-password"}).status_code == 201
+        assert friend.post("/api/v1/auth/signup", json={"email": "mate@example.com", "password": "a-long-test-password"}).status_code == 201
+        trip = create(owner)
+        invite = owner.post(f"/api/v1/trips/{trip['id']}/invitations", json={"role": "editor"}).json()
+        assert friend.post("/api/v1/invitations/redeem", json={"token": invite["token"]}).status_code == 200
+        path = f"/api/v1/trips/{trip['id']}"
+        assert owner.post(path + "/leave").status_code == 409
+        members = owner.get(path + "/collaboration").json()
+        mate = next(item for item in members["members"] if item["role"] == "editor")
+        assert friend.post(path + "/owner", json={"member_id": mate["id"], "revision": members["revision"]}).status_code == 403
+        done = owner.post(path + "/owner", json={"member_id": mate["id"], "revision": members["revision"]}).json()
+        assert sorted(item["role"] for item in done["members"]) == ["editor", "owner"]
+        assert friend.get(path + "/collaboration").status_code == 200  # the new owner
+        assert owner.post(path + "/leave").status_code == 204  # the former owner is an editor now
+        assert owner.get(path).status_code == 404

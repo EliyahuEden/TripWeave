@@ -785,7 +785,7 @@ export function PromptPlanner({ structured = false, initialDestination, signedOu
           </div>
           <span className="tp-spacer" />
           <button type="button" className="button secondary" disabled={Boolean(busy) || !canCreate} onClick={() => { setPanel(null); void create(false, false); }}>Create it myself</button>
-          <button type="submit" className="button primary tp-ai-button" disabled={Boolean(busy) || !canCreate || !aiKnown}><Sparkles size={16} aria-hidden="true" /> Plan with AI</button>
+          <button type="submit" className="button primary tp-ai-button" disabled={Boolean(busy) || !canCreate || !aiKnown}><Sparkles size={16} aria-hidden="true" /> {aiKnown && !aiPlanning ? "Draft days" : "Plan with AI"}</button>
         </div>
         <p className="tp-plan-hint" role="status">{busy ? busy === "researching" ? "Finding places for your trip…" : "Saving your trip brief…" :
           blocker || (aiPlanning ? "The AI assistant plans every day with real places, meals and a place to stay. You can keep its plan or go back." :
@@ -942,7 +942,7 @@ export function PromptPlanner({ structured = false, initialDestination, signedOu
             onClick={event => { if (event.currentTarget.form?.reportValidity()) void create(false, false); }}>Create it myself</button> :
             <button type="button" className="button quiet" disabled={Boolean(busy)} onClick={() => { setBrief(undefined); setError(""); setNeedsAccount(false); }}>Edit prompt</button>}
           {!structured && undated && !manual && <button type="button" className="button secondary" disabled={Boolean(busy) || !canCreate} onClick={() => void create()}>Start with a blank draft</button>}
-          <button type="submit" className="button primary" disabled={Boolean(busy) || !canCreate || !aiKnown}>{structured || (aiPlanning && !undated) ? "Plan with AI" : undated ? manual ? "Save editable draft" : "Plan with AI" : places.length || cityPlaces.length ? "Generate drafts" : "Save trip brief"} <ArrowRight size={16} aria-hidden="true" /></button>
+          <button type="submit" className="button primary" disabled={Boolean(busy) || !canCreate || !aiKnown}>{structured || (aiPlanning && !undated) ? (aiKnown && !aiPlanning ? "Draft days" : "Plan with AI") : undated ? manual ? "Save editable draft" : (aiKnown && !aiPlanning ? "Draft days" : "Plan with AI") : places.length || cityPlaces.length ? "Generate drafts" : "Save trip brief"} <ArrowRight size={16} aria-hidden="true" /></button>
         </div>
       </form>}
       {busy && <p role="status">{busy === "reading" ? "Reading your trip idea…" : busy === "researching" ? "Finding places for your trip…" : "Saving your trip brief…"}</p>}

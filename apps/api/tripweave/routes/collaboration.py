@@ -73,6 +73,19 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         sharing.require_owner(role)
         return sharing.change_member(db, trip, user.id, member_id, data.revision, None)
 
+    @app.post("/api/v1/trips/{trip_id}/leave", status_code=204)
+    def leave_trip(trip_id: str, user: Actor, db: DB):
+        sharing.leave(db, trip_id, user.id)
+
+    class NewOwner(schemas.Revision):
+        member_id: str
+
+    @app.post("/api/v1/trips/{trip_id}/owner")
+    def hand_over_trip(trip_id: str, data: NewOwner, user: Actor, db: DB) -> sharing_contracts.CollaborationView:
+        trip, role = trips.trip_access(db, trip_id, user.id, allow_draft=True)
+        sharing.require_owner(role)
+        return sharing.hand_over(db, trip, user.id, data.member_id, data.revision)
+
     @app.post("/api/v1/trips/{trip_id}/share", status_code=201)
     def publish_itinerary(trip_id: str, data: schemas.Revision, user: Actor, db: DB) -> sharing_contracts.CreatedShare:
         trip, role = trips.trip_access(db, trip_id, user.id)

@@ -5,7 +5,7 @@ import { CirclePlus, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { dateLabel, request, type Trip } from "./types";
 
-export const currencies = ["EUR", "GBP", "ILS", "USD", "CAD", "AUD"] as const;
+export const currencies = ["EUR", "GBP", "USD", "ILS", "CAD", "AUD", "NZD", "JPY", "CNY", "HKD", "SGD", "KRW", "THB", "INR", "AED", "TRY", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF", "RON", "BGN", "MXN", "BRL", "ZAR"] as const;
 const categories = ["Flights", "Lodging", "Transport", "Food", "Activities", "Other"] as const;
 export type Currency = typeof currencies[number];
 type Expense = { id: string; date: string; payee: string; category: typeof categories[number]; amount_minor: number };
@@ -101,7 +101,7 @@ export function TripBudget({ trip }: { trip: Trip }) {
           void save({ ...budget, target_minor: target, currency });
         }}>
           <div className="atlas-fields">
-            <label>Target budget<input name="target" type="number" inputMode="decimal" min="0.01" max="1000000" step="0.01"
+            <label>Target budget<input name="target" type="number" inputMode="decimal" min="0.01" max="100000000" step="0.01"
               defaultValue={budget.target_minor === null ? "" : budget.target_minor / 100} disabled={locked} /></label>
             <label>Currency<select name="currency" defaultValue={budget.currency} disabled={locked || budget.expenses.length > 0}>
               {currencies.map(currency => <option key={currency}>{currency}</option>)}
@@ -133,7 +133,7 @@ export function TripBudget({ trip }: { trip: Trip }) {
           <label>Payee or description<input name="payee" maxLength={120} defaultValue={expenseForm === "new" ? "" : expenseForm.payee} required /></label>
           <div className="atlas-fields">
             <label>Expense date<input name="date" type="date" defaultValue={expenseForm === "new" ? trip.start_date : expenseForm.date} required /></label>
-            <label>Amount ({budget.currency})<input name="amount" inputMode="decimal" type="number" min="0.01" max="1000000" step="0.01" defaultValue={expenseForm === "new" ? "" : expenseForm.amount_minor / 100} required /></label>
+            <label>Amount ({budget.currency})<input name="amount" inputMode="decimal" type="number" min="0.01" max="100000000" step="0.01" defaultValue={expenseForm === "new" ? "" : expenseForm.amount_minor / 100} required /></label>
           </div>
           <label>Expense category<select name="category" defaultValue={expenseForm === "new" ? "Other" : expenseForm.category}>{categories.map(category => <option key={category}>{category}</option>)}</select></label>
           <div className="journey-actions">

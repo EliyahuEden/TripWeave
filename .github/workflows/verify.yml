@@ -1,7 +1,9 @@
 name: Verify
+# The same suites as tests.yml, run again on PostgreSQL (and optionally Firefox and WebKit). tests.yml covers every push, so
+# this one runs nightly and on request instead of doubling the Actions minutes.
 on:
-  push:
-  pull_request:
+  schedule:
+    - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       cross_browser:

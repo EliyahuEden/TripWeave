@@ -12,8 +12,9 @@ from .models import Trip, TripMember, User
 from .schemas import Name, Payload
 from .trips import trip_access
 
-Currency = Literal["EUR", "GBP", "ILS", "USD", "CAD", "AUD"]
-Amount = Annotated[int, Field(strict=True, ge=1, le=100_000_000)]
+Currency = Literal["EUR", "GBP", "USD", "ILS", "CAD", "AUD", "NZD", "JPY", "CNY", "HKD", "SGD", "KRW", "THB", "INR", "AED", "TRY", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF", "RON", "BGN", "MXN", "BRL", "ZAR"]
+# Hundredths of the currency's unit for every currency, so a yen amount has two unused digits and up to 100 million units fit.
+Amount = Annotated[int, Field(strict=True, ge=1, le=10_000_000_000)]
 ExpenseCategory = Literal["Flights", "Lodging", "Transport", "Food", "Activities", "Other"]
 
 
