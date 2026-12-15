@@ -213,3 +213,24 @@ def test_a_case_that_cannot_run_is_reported_with_its_cost_and_unknowns(monkeypat
     assert (row["model_calls"], row["failed_model_calls"]) == (2, 1)
     assert "no_answer" in row["missing_evidence"]
     assert plan_eval.summary([row], meals=True)["errored_cases"] == 1
+
+
+def test_route_efficiency_compares_the_planned_order_with_the_best_one():
+    import quality
+
+    def stop(name, lon, hour):
+        return {"name": name, "category": "Sightseeing", "start": f"{hour:02d}:00", "lat": 38.7, "lon": -9.2 + lon}
+
+    # Planned A, C, B along a line: 0.03 + 0.02 degrees of walking where A, B, C needs 0.03.
+    zigzag = {"day": 1, "stops": [stop("A", 0.00, 9), stop("C", 0.03, 10), stop("B", 0.01, 11)], "plan_rules": {"walking": "any"}}
+    straight = {"day": 1, "stops": [stop("A", 0.00, 9), stop("B", 0.01, 10), stop("C", 0.03, 11)], "plan_rules": {"walking": "any"}}
+    assert quality.efficiency([straight])["ratio"] == 1.0
+    assert quality.efficiency([zigzag])["ratio"] > 1.3
+    assert quality.efficiency([{"day": 1, "stops": straight["stops"][:2], "plan_rules": {}}]) is None  # fewer than 3 stops
+
+
+def test_the_unseen_requests_are_read_and_reported_apart():
+    from evals import prompt_eval
+
+    result = prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT3)
+    assert result["cases"] == 20  # a count, not a pass mark: these were never tuned on

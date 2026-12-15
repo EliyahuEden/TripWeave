@@ -102,7 +102,7 @@ test("retries only the chosen day from the keyboard, and a second tab catches up
   await other.bringToFront();
   await other.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(other.getByRole("button", { name: "Retry day 3" })).toHaveCount(0);
-  await expect(other.getByRole("button", { name: "Finish day 3" }).or(other.getByRole("button", { name: /Show \d more/ }))).toBeVisible();
+  await expect(other.getByRole("button", { name: "Finish day 3" }).or(other.getByRole("button", { name: /Show \d more/ })).first()).toBeVisible();
 });
 
 test("a lost reply after the day was saved is not planned twice", async ({ page }) => {

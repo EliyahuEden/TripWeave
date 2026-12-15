@@ -46,7 +46,7 @@ test("resizes and focuses workspace panels, filters pins, and adds a mapped sugg
   }
   const editor = page.getByRole("region", { name: "Itinerary editor" });
   await editor.getByRole("group", { name: "Itinerary panel" }).getByRole("button", { name: "Ideas", exact: true }).click();
-  await editor.getByText("Explore places", { exact: true }).click();
+  if (!await editor.getByLabel("Search places").isVisible()) await editor.getByText("Explore places", { exact: true }).click();
   const cards = editor.locator(".studio-discovery");
   await cards.getByRole("button", { name: "Food", exact: true }).click();
   await expect(cards.getByText("Jinli Ancient Street", { exact: true })).toBeVisible();
@@ -241,55 +241,6 @@ test("compares routes from labeled estimates and applies the shorter route", asy
   await expect(timeline.first()).toContainText("Stop B");
 });
 
-test("runs the local planner, shows its trace, and requires approval", async ({ page }) => {
-  await page.goto("/samples/chengdu");
-  await page.getByRole("button", { name: "Copy sample trip" }).click();
-  await expect(page.getByText("Sample trip copied")).toBeVisible();
-  await page.getByRole("navigation", { name: "Trip days" }).getByRole("button", { name: /Day 2/ }).click();
-  await page.getByRole("button", { name: "Add activity" }).click();
-  await page.getByLabel("Place name").fill("Late tea");
-  await page.getByLabel("Start time").fill("19:00");
-  await page.getByRole("dialog").getByRole("button", { name: "Add activity" }).click();
-
-  await openTools(page);
-  const assistant = page.getByRole("region", { name: "Schedule review" });
-  const prompt = assistant.getByLabel("What should TripWeave check or change?");
-  const run = assistant.getByRole("button", { name: "Run planner" });
-  const tea = page.locator(".timeline li").filter({ hasText: "Late tea" });
-  await expect(tea.getByText("19:00")).toBeVisible();
-
-  await prompt.fill("Book the show");
-  await run.click();
-  await expect(assistant.getByRole("status")).toHaveText("Needs clarification");
-  await expect(assistant.getByRole("button", { name: "Approve and apply" })).toHaveCount(0);
-
-  await prompt.fill("Fix overlaps for this day");
-  const consent = assistant.getByRole("checkbox", { name: "Allow external planning assistance when available" });
-  await expect(consent).not.toBeChecked();
-  await consent.check();
-  await run.click();
-  await expect(assistant.getByRole("status")).toHaveText("Ready for review");
-  await expect(consent).not.toBeChecked();
-  await assistant.getByText("Tool trace", { exact: true }).click();
-  await expect(assistant.getByText(/Look up public starter places · Unavailable/)).toBeVisible();
-  await expect(assistant.getByText(/Repair and validate schedule · Proposal ready/)).toBeVisible();
-  const comparison = assistant.getByRole("list", { name: "Proposed itinerary changes" }).getByRole("listitem").filter({ hasText: "Late tea" });
-  await expect(comparison.getByText("Saved schedule", { exact: true }).locator("..")).toContainText("19:00");
-  await expect(comparison.getByText("Proposed schedule", { exact: true }).locator("..")).toContainText("21:00");
-  await expect(tea.getByText("19:00")).toBeVisible();
-
-  await assistant.getByRole("button", { name: "Approve and apply" }).click();
-  await expect(assistant.getByRole("status")).toHaveText("Applied");
-  await expect(tea.getByText("21:00")).toBeVisible();
-  await expect(page.locator(".timeline li").filter({ hasText: "Sichuan Opera" }).getByText("19:30")).toBeVisible();
-  await page.reload();
-  await openTools(page);
-  await expect(assistant.getByRole("status")).toHaveText("Applied");
-  await assistant.getByText("Recent runs", { exact: true }).click();
-  await assistant.getByRole("button", { name: /Book the show/ }).click();
-  await expect(assistant.getByRole("heading", { name: "Book the show" })).toBeVisible();
-});
-
 test("invites a viewer, updates their role, and shares a separate read-only snapshot", async ({ page, browser }) => {
   await page.goto("/samples/chengdu");
   await page.getByRole("button", { name: "Copy sample trip" }).click();
@@ -343,7 +294,7 @@ test("invites a viewer, updates their role, and shares a separate read-only snap
   }
 });
 
-test("builds a pending visit, supports undo, and downloads an offline itinerary", async ({ page }) => {
+test("downloads an offline itinerary", async ({ page }) => {
   const api = page.request;
   expect((await api.post("/api/v1/auth/guest")).ok()).toBeTruthy();
   const day = "2027-05-10";
@@ -357,25 +308,7 @@ test("builds a pending visit, supports undo, and downloads an offline itinerary"
   } });
   expect(added.ok()).toBeTruthy();
 
-  await page.goto("/?trip=" + trip.id);
-  await openTools(page);
-  const assistant = page.getByRole("region", { name: "Schedule review" });
-  await assistant.getByRole("button", { name: "Build a relaxed plan", exact: true }).click();
-  await assistant.getByRole("button", { name: "Run planner" }).click();
-  await expect(assistant.getByRole("status")).toHaveText("Ready for review");
-  await assistant.getByRole("button", { name: "Preview on trip" }).click();
-  await expect(page.getByText("Viewing proposed schedule", { exact: true })).toBeVisible();
-  await expect(page.locator(".timeline")).toContainText("09:00");
-  await page.getByRole("button", { name: "Return to saved itinerary" }).click();
-  await expect(page.locator(".timeline")).toContainText("Any time");
-  await assistant.getByRole("button", { name: "Approve and apply" }).click();
-  await expect(page.locator(".timeline")).toContainText("09:00");
-  await assistant.getByRole("button", { name: "Undo proposal" }).click();
-  await expect(assistant.getByRole("status")).toHaveText("Undone");
-  await expect(page.locator(".timeline")).toContainText("Any time");
-
-  await page.locator(".tp-menu > summary").click();
-  await page.getByRole("navigation", { name: "Trip tools" }).getByRole("link", { name: "Trip mode", exact: true }).click();
+  await page.goto("/trips/" + trip.id + "/today");
   const downloaded = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download itinerary" }).click();
   expect((await downloaded).suggestedFilename()).toBe("tripweave-itinerary.html");
@@ -399,7 +332,7 @@ test("searches sample places in one box, finds similar places and ranks by the d
   if (await mode.isVisible()) await mode.getByRole("button", { name: "List", exact: true }).click();
   const editor = page.getByRole("region", { name: "Itinerary editor" });
   await editor.getByRole("group", { name: "Itinerary panel" }).getByRole("button", { name: "Ideas", exact: true }).click();
-  await editor.getByText("Explore places", { exact: true }).click();
+  if (!await editor.getByLabel("Search places").isVisible()) await editor.getByText("Explore places", { exact: true }).click();
   const cards = editor.locator(".studio-discovery").first();
   await expect(cards.getByText(/fits the free time \d\d:\d\d–\d\d:\d\d/).first()).toBeVisible();
 

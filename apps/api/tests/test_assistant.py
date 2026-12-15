@@ -1369,3 +1369,23 @@ def test_the_assistant_proposes_trip_changes_but_only_the_traveller_applies_them
         revision = client.get(root).json()["revision"]
         assert client.post(base + proposed["commitment"]["id"] + "/apply", json={"revision": revision}).status_code == 200
         assert [item["title"] for item in client.get(root + "/commitments").json()["items"]] == ["TAP 123"]
+
+
+def test_a_held_change_can_leave_out_single_stops(app, monkeypatch):
+    with TestClient(app) as client:
+        trip = start_trip(client)
+        root = "/api/v1/trips/" + trip["id"]
+        for name, start in (("Garden", "10:00"), ("Tower", "14:00")):
+            trip = client.post(root + "/activities", json=dict(revision=trip["revision"], day=trip["start_date"], place=dict(name=name, category="Nature"),
+                               duration_minutes=60, start_time=start)).json()
+        use(monkeypatch, FakeModel([call("update_itinerary", {"operations": [add(None, day=1, action="clear_day", start=None)]})], [reply()]))
+        held = ask(client, trip["id"], "Clear day 1")[-1]["message"]
+        removed = {item["name"]: item["id"] for day in held["content"]["review"]["days"] for item in day["removed"]}
+        assert set(removed) == {"Garden", "Tower"}
+        post = lambda body: client.post(f"{root}/assistant/messages/{held['id']}/apply", json={"revision": trip["revision"]} | body)
+        assert post({"skip": ["not-a-stop"]}).status_code == 422
+        done = post({"skip": [removed["Tower"]]})
+        assert done.status_code == 200, done.text
+        left = client.get(root).json()["activities"]
+        assert [(a["place"]["name"], a["position"]) for a in left] == [("Tower", 0)]
+        assert done.json()["message"]["content"]["left_out"] == [removed["Tower"]]

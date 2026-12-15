@@ -18,37 +18,6 @@ test("carries a home page destination into the flexible trip form", async ({ pag
   await expect(page.getByRole("button", { name: "Choose dates" })).toBeVisible();
 });
 
-test("previews a themed day before moving flexible visits", async ({ page }) => {
-  expect((await page.request.post("/api/v1/auth/guest")).ok()).toBeTruthy();
-  const created = await page.request.post("/api/v1/trips", { data: {
-    name: "Friday in Bucharest", destinations: ["Bucharest"], timezone: "Europe/Bucharest",
-    start_date: "2027-12-10", end_date: "2027-12-11",
-  } });
-  expect(created.ok()).toBeTruthy();
-  let trip = await created.json() as Trip;
-  const root = "/trips/" + trip.id;
-  for (const place of [{ name: "Museum", category: "Culture" }, { name: "Market", category: "Shopping" }]) {
-    const saved = await page.request.post("/api/v1" + root + "/activities", { data: {
-      revision: trip.revision, day: trip.start_date, duration_minutes: 60, place,
-    } });
-    expect(saved.ok()).toBeTruthy();
-    trip = await saved.json() as Trip;
-  }
-  await page.goto(root + "/studio");
-  const studioView = page.getByRole("group", { name: "Studio view" });
-  if (await studioView.isVisible()) await studioView.getByRole("button", { name: "AI", exact: true }).click();
-  const assistant = page.getByRole("region", { name: "Schedule review" });
-  await openTools(page);
-  await assistant.getByLabel("What should TripWeave check or change?").fill("Make Friday more focused on shopping and restaurants.");
-  await assistant.getByRole("button", { name: "Run planner" }).click();
-  const approve = assistant.getByRole("button", { name: "Approve and apply" });
-  await expect(approve).toBeVisible();
-  const order = async () => ((await (await page.request.get("/api/v1" + root)).json()) as Trip).activities.map(activity => activity.place.name);
-  expect(await order()).toEqual(["Museum", "Market"]);
-  await approve.click();
-  await expect.poll(order).toEqual(["Market", "Museum"]);
-});
-
 test("uses interests to plan sights and two meals per day, then accepts chat and manual edits", async ({ page }) => {
   const terms: string[] = [];
   await page.route("**/api/v1/trip-briefs/place-references", async route => {

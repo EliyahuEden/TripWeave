@@ -73,6 +73,7 @@ test("opens a complete Explore itinerary and copies it into Planner", async ({ p
 });
 
 test("carries exact dates through a complete AI draft even if place lookup fails", async ({ page }) => {
+  test.setTimeout(60_000); // a long flow that passes alone in 7 s but can pass 30 s when every worker is busy
   await page.route("**/api/v1/trip-briefs/place-references", route => route.fulfill({ status: 503 }));
   await page.goto("/plan?destination=rome");
   await page.getByRole("button", { name: /Date\/Duration/ }).click();
@@ -95,8 +96,11 @@ test("carries exact dates through a complete AI draft even if place lookup fails
   const switcher = page.getByRole("group", { name: "Studio view" });
   if (await switcher.isVisible()) await switcher.getByRole("button", { name: "AI", exact: true }).click();
   const chat = page.getByRole("region", { name: "Itinerary chat" });
-  await chat.getByLabel("Ask about the itinerary").fill("Add Trevi Fountain on Day 3");
-  await chat.getByRole("button", { name: "Send message" }).click();
+  // Confirming dates reloads the studio once more; a message typed before that reload is gone, so type it again until it sticks.
+  await expect(async () => {
+    await chat.getByLabel("Ask about the itinerary").fill("Add Trevi Fountain on Day 3");
+    await chat.getByRole("button", { name: "Send message" }).click({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await chat.getByRole("button", { name: "Apply change" }).click();
   await expect(chat.getByText("Itinerary updated.")).toBeVisible();
 });

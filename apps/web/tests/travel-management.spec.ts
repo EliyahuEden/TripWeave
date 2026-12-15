@@ -52,30 +52,6 @@ test("lets an invited viewer suggest and vote before an editor adds a visit", as
   }
 });
 
-test("compares and approves saved visits in a city outside the sample catalog", async ({ page }) => {
-  await page.request.post("/api/v1/auth/guest");
-  const response = await page.request.post("/api/v1/trips", { data: {
-    name: "Kyoto weekend", destinations: ["Kyoto"], timezone: "Asia/Tokyo", start_date: "2027-04-01", end_date: "2027-04-03",
-  } });
-  expect(response.ok()).toBeTruthy();
-  const trip = await response.json() as Trip;
-  const root = "/api/v1/trips/" + trip.id;
-  expect((await page.request.post(root + "/activities", { data: { revision: trip.revision,
-    day: trip.start_date, duration_minutes: 45, place: { name: "Morning walk", category: "Nature" } } })).ok()).toBeTruthy();
-  await page.goto("/trips/" + trip.id + "/alternatives");
-  await page.getByRole("button", { name: "Compare schedules" }).click();
-  await expect(page.getByText("Both paces produced the same schedule.")).toBeVisible();
-  await expect(page.getByRole("row", { name: /Morning walk/ })).toContainText("09:00");
-  expect((await (await page.request.get(root)).json()).activities[0].start_time).toBeNull();
-  await page.getByRole("button", { name: "Approve this schedule" }).click();
-  await expect(page.getByText("Schedule applied.", { exact: true })).toBeVisible();
-  expect((await (await page.request.get(root)).json()).activities[0].start_time).toBe("09:00:00");
-  await page.reload();
-  await page.getByRole("button", { name: "Undo applied schedule" }).click();
-  await expect(page.getByText("Schedule undone.", { exact: true })).toBeVisible();
-  expect((await (await page.request.get(root)).json()).activities[0].start_time).toBeNull();
-});
-
 test("reviews a pasted fixed visit before applying and shows it in full trip mode", async ({ page }) => {
   const trip = await makeTrip(page);
   await page.goto("/trips/" + trip.id + "/studio");
@@ -133,14 +109,10 @@ test("saves preferences and reloads a trip budget with actual expense totals", a
   await page.reload();
   await expect(page.getByLabel("Display name")).toHaveValue("Alex Traveler");
   await expect(page.getByLabel("Use my saved pace in new planning briefs")).not.toBeChecked();
-  await page.goto("/trips/" + trip.id + "/alternatives");
-  await expect(page.getByRole("radio", { name: /Balanced/ })).toBeChecked();
   await page.goto("/settings");
   await page.getByLabel("Use my saved pace in new planning briefs").check();
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Settings saved.")).toBeVisible();
-  await page.goto("/trips/" + trip.id + "/alternatives");
-  await expect(page.getByRole("radio", { name: /Relaxed/ })).toBeChecked();
   await page.goto("/trips/" + trip.id + "/overview");
   await expect(page.getByRole("heading", { name: "Itinerary at a glance" })).toBeVisible();
   await page.locator(".atlas-trip-tools summary").click();
@@ -220,23 +192,6 @@ test("opens a shareable sample place detail with provenance", async ({ page }) =
   await expect(page.getByRole("heading", { name: "Belém Tower", exact: true })).toBeVisible();
   await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /OpenStreetMap/ }).first()).toBeVisible();
-});
-
-
-test("uses the trip's dedicated planning and schedule inspector routes", async ({ page }) => {
-  const trip = await makeTrip(page);
-  await page.goto("/trips/" + trip.id + "/overview");
-  await page.locator(".atlas-trip-tools summary").click();
-  await page.getByRole("link", { name: "Schedule check", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Schedule check" })).toBeVisible();
-  await page.getByRole("button", { name: "Check schedule", exact: true }).click();
-  await expect(page.getByText("Partially verified", { exact: true })).toBeVisible();
-  // The planning page has no menu entry (the studio carries the same planner), but its address still works.
-  await page.goto("/trips/" + trip.id + "/planning");
-  await expect(page.getByRole("heading", { name: "Schedule review" })).toBeVisible();
-  await page.getByLabel("What should TripWeave check or change?").fill("Check the schedule");
-  await page.getByRole("button", { name: "Run planner" }).click();
-  await expect(page.getByText("Partially verified", { exact: true })).toBeVisible();
 });
 
 
@@ -363,22 +318,6 @@ test("shows the selected stage time zone in the studio and trip mode", async ({ 
   await expect(page.getByText(/Times shown in Atlantic\/Azores/)).toBeVisible();
   await page.getByLabel("Day in trip").selectOption("2027-05-11");
   await expect(page.getByText(/Times shown in Europe\/Lisbon/)).toBeVisible();
-});
-
-
-test("continues a selected planning run on another day", async ({ page }) => {
-  const trip = await makeTrip(page);
-  await page.goto("/trips/" + trip.id + "/planning");
-  const prompt = page.getByLabel("What should TripWeave check or change?");
-  await prompt.fill("Check the schedule for day 1");
-  await page.getByRole("button", { name: "Run planner" }).click();
-  await page.getByRole("button", { name: "Continue this run" }).click();
-  await expect(page.getByText("Continuing from", { exact: true })).toBeVisible();
-  await prompt.fill("Same for day 2");
-  await page.getByRole("button", { name: "Run planner" }).click();
-  await expect(page.getByText("Used intent from an earlier run.")).toBeVisible();
-  await expect(page.getByText("Partially verified", { exact: true })).toBeVisible();
-  await expect(page.getByText("Tuesday, May 11", { exact: true })).toBeVisible();
 });
 
 

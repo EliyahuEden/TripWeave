@@ -249,7 +249,6 @@ def test_photo_info_only_for_places_saved_in_your_trips(app, monkeypatch):
         assert client.get("/api/v1/places/photo-info", params={"place": "abc123"}).status_code == 404  # not saved yet
         from sqlalchemy.orm import Session
         from tripweave.database import make_engine
-        from tripweave.models import Place
         from tripweave import trips
         with Session(make_engine(os.environ["DATABASE_URL"])) as db:
             place = trips.save_place(db, trip, {"name": "ぎおん刀", "category": "Food", "latitude": 35.0, "longitude": 135.77}, "manual")

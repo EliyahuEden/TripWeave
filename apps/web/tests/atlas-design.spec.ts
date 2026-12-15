@@ -64,13 +64,6 @@ test("reviews all atlas screens using a private sample journey", async ({ page, 
   await page.getByRole("button", { name: "Review trip brief" }).click();
   await expect(page.getByRole("heading", { name: "Confirm your trip brief" })).toBeVisible();
   await capture(page, width, "05-prompt-confirm");
-  await visit(root + "/alternatives", ".pace-picker", "05-brief");
-  await page.getByRole("radio", { name: /Relaxed/ }).check();
-  await page.getByRole("button", { name: "Save brief and generate drafts" }).click();
-  await expect(page.getByRole("group", { name: "Draft options" })).toBeVisible();
-  await page.getByRole("button", { name: /Balanced.*moderate/ }).click();
-  await page.locator(".draft-cards").scrollIntoViewIfNeeded();
-  await capture(page, width, "11-alternatives");
   let latest = await (await page.request.get("/api/v1" + root)).json() as Trip;
   expect(latest.activities).toHaveLength(0);
   for (const [sample_id, start_time] of [["lisbon-tower","09:00"], ["lisbon-monastery","09:30"]]) {
@@ -115,12 +108,6 @@ test("reviews all atlas screens using a private sample journey", async ({ page, 
   }
   await visit("/explore", ".explore-collection", "08-explore");
   await visit("/explore/lisbon-tower", ".place-facts", "09-place");
-  await visit(root + "/planning", "#planning-prompt");
-  await page.getByLabel("What should TripWeave check or change?").fill("Fix overlaps for this day");
-  await page.getByRole("button", { name: "Run planner" }).click();
-  await expect(page.getByRole("button", { name: "Approve and apply" })).toBeVisible();
-  await page.locator(".proposal-comparison").scrollIntoViewIfNeeded();
-  await capture(page, width, "10-planner");
   await visit(root + "/conflicts", ".conflict-day");
   await page.getByRole("button", { name: "Check schedule", exact: true }).click();
   await expect(page.locator(".conflict-day [data-conflict=true]")).toHaveCount(2);

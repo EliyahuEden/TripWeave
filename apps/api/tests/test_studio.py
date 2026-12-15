@@ -2127,7 +2127,7 @@ def test_trip_calendar_lists_timed_and_untimed_stops(studio):
         body = response.text
         assert body.startswith("BEGIN:VCALENDAR\r\n") and body.endswith("END:VCALENDAR\r\n")
         assert body.count("BEGIN:VEVENT") == 2 and "SUMMARY:Wenshu Monastery" in body
-        assert "DESCRIPTION:Go early\; quiet\\, then busy" in body
+        assert "DESCRIPTION:Go early\\; quiet\\, then busy" in body
         assert "SUMMARY:Tea stop" in body and f"DTSTART;VALUE=DATE:{trip['start_date'].replace('-', '')}" in body
         assert all(len(line.encode()) <= 75 for line in body.split("\r\n"))
         client.cookies.clear()

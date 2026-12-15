@@ -1,7 +1,6 @@
 """A planned day is judged against what was asked of it, and keeps its context while the model searches."""
 
 import json
-import os
 
 import pytest
 from fastapi.testclient import TestClient

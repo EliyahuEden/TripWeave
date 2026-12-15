@@ -267,7 +267,7 @@ def test_history_names_the_stops_a_change_touched(studio):
         trip = add(client, create(client), "Obor Market", "10:00")
         history = client.get(f"/api/v1/trips/{trip['id']}/history").json()
         assert history[0]["detail"] == "Added Obor Market"
-        gone = client.request("DELETE", f"/api/v1/trips/{trip['id']}/activities/{trip['activities'][0]['id']}", json={"revision": trip["revision"]})
+        client.request("DELETE", f"/api/v1/trips/{trip['id']}/activities/{trip['activities'][0]['id']}", json={"revision": trip["revision"]})
         assert client.get(f"/api/v1/trips/{trip['id']}/history").json()[0]["detail"] == "Removed Obor Market"
 
 
@@ -299,3 +299,36 @@ def test_members_can_leave_and_an_owner_can_hand_the_trip_over(studio):
         assert owner.post(path + "/leave").status_code == 204  # the former owner is an editor now
         assert owner.get(path).status_code == 404
 
+
+
+def test_old_place_cards_lose_google_details_after_a_month(studio):
+    from datetime import timedelta
+
+    from sqlalchemy.orm import Session
+
+    from tripweave import housekeeping, place_expiry, trips
+    from tripweave.models import AssistantMessage
+
+    card = {"ref": "P1", "provider_id": "abc", "name": "Market", "kind": "restaurant", "source": "google", "latitude": 38.7,
+            "longitude": -9.1, "address": "Rua 1", "rating": 4.6, "summary": "Fish", "photo": {"name": "x"}, "maps_url": "https://maps"}
+    assert place_expiry.strip({"places": {"P1": card}, "text": "hi"}) == {
+        "places": {"P1": {"ref": "P1", "provider_id": "abc", "name": "Market", "kind": "restaurant", "source": "google",
+                          "maps_url": "https://maps", "expired": True}}, "text": "hi"}
+    plain = {"text": "no places"}
+    assert place_expiry.strip(plain) is plain
+    app, url = studio
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        trip = create(client)
+        engine = make_engine(url)
+        with Session(engine) as db:
+            for age in (40, 1):
+                db.add(AssistantMessage(trip_id=trip["id"], role="assistant", content={"places": {"P1": card}},
+                                        created_at=trips.now() - timedelta(days=age)))
+            db.commit()
+        assert housekeeping.clean(engine)["place_cards"] == 1
+        with Session(engine) as db:
+            rows = sorted(db.scalars(__import__("sqlalchemy").select(AssistantMessage).where(AssistantMessage.trip_id == trip["id"])),
+                          key=lambda row: row.created_at)
+            assert rows[0].content["places"]["P1"].get("expired") and "rating" not in rows[0].content["places"]["P1"]
+            assert rows[1].content["places"]["P1"]["rating"] == 4.6

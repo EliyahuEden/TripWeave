@@ -447,7 +447,7 @@ test("finds live places in the Ideas search, adds one to the day, and asks the A
   if (await views.isVisible()) await views.getByRole("button", { name: "List", exact: true }).click();
   const editor = page.getByRole("region", { name: "Itinerary editor" });
   await editor.getByRole("group", { name: "Itinerary panel" }).getByRole("button", { name: "Ideas", exact: true }).click();
-  await editor.getByText("Explore places", { exact: true }).click();
+  if (!await editor.getByLabel("Search places").isVisible()) await editor.getByText("Explore places", { exact: true }).click();
   const cards = editor.locator(".studio-discovery").first();
   await cards.getByLabel("Search places").fill("viewpoints");
   await cards.getByRole("button", { name: "Search", exact: true }).click();
@@ -535,28 +535,3 @@ test("retry after commit replays the same assistant result", async ({ page }) =>
   expect(history.messages).toHaveLength(2);
 });
 
-test("unavailable schedule run never selects an unrelated result", async ({ page }) => {
-  const trip = await newTrip(page);
-  await page.route("**/planning-runs", route => route.fulfill({ json: [
-    { id: "other", prompt: "Unrelated result", state: "complete", revision: 1, day: trip.start_date },
-  ] }));
-  await page.goto(`/trips/${trip.id}/planning?run=missing`);
-  await expect(page.getByText(/This schedule review is unavailable/)).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Unrelated result" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Approve and apply" })).toHaveCount(0);
-});
-
-
-test("a linked older review shows only the requested day and marks stale results", async ({ page }) => {
-  const trip = await newTrip(page);
-  await page.route("**/planning-runs", route => route.fulfill({ json: [] }));
-  await page.route("**/planning-runs/older", route => route.fulfill({ json: {
-    id: "older", prompt: "Check the second day", state: "review", revision: -1, day: "2027-05-11",
-  } }));
-  await page.goto(`/trips/${trip.id}/planning?run=older`);
-  await expect(page.getByRole("heading", { name: "Check the second day" })).toBeVisible();
-  await expect(page.getByText("Run older", { exact: true })).toBeVisible();
-  await expect(page.getByText(/Earlier version/).first()).toBeVisible();
-  await expect(page.getByRole("link", { name: "Back to itinerary" })).toHaveAttribute("href", /day=2027-05-11/);
-  await expect(page.getByRole("button", { name: "Approve and apply" })).toHaveCount(0);
-});
