@@ -1,6 +1,8 @@
 "use client";
 
 import { endSession } from "./private-session";
+import { StudioToolbar } from "./studio-toolbar";
+import { ChooseDatesForm, TripDangerZone } from "./studio-trip-forms";
 
 import {
   ArrowDownUp, ArrowRight, BedDouble, CalendarDays, CalendarPlus, Check, ChevronRight, CircleHelp, Clock3,
@@ -23,12 +25,11 @@ import { StudioMap, type DayTravelLeg } from "./studio-map";
 import { StudioDiscovery } from "./studio-discovery";
 import { PlaceFinder, type MapSuggestion } from "./place-finder";
 import { dayLong } from "./planning-review";
-import { supportsStarter } from "./trip-alternatives";
-import { StarterWorkspace } from "./starter-workspace";
-import { PlanningWorkspace } from "./planning-workspace";
 import { ItineraryChat } from "./itinerary-chat";
 import { matchesPlaceCard, TripAssistant, type PlaceCard, type ProposedDay, type StopContext } from "./trip-assistant";
 import { DaylightLine } from "./daylight";
+import { useDayConditions } from "./use-day-conditions";
+import { useDayData } from "./use-day-data";
 import { CopyDay } from "./copy-tools";
 import { StudioBookings, StudioOverview } from "./studio-overview";
 import { StudioStop, type StopActions } from "./studio-stop";
@@ -42,9 +43,12 @@ import { ApiError, costLevel, dateLabel, dateRange, placePriceLevels, request, t
   type Category, type Commitment, type DayCheck, type Feasibility, type Identity, type JourneyDraft, type DayRoutes, type PlanningEvidence, type SamplePlace, type ScheduleProposal, type Trip, type TripInput, type TripSummary } from "./types";
 
 type Modal = StudioModal | null;
-const ROUTES_DAILY_LIMIT_DETAIL = "Live travel times are paused until tomorrow (daily limit reached).";
 export default function Studio() {
   const router = useRouter();
+  // `boot` reloads the whole studio when it changes, and Next can hand out a new router object after any address change:
+  // reading the router through a ref keeps a typed message from being wiped by a reload nobody asked for.
+  const routerRef = useRef(router);
+  useEffect(() => { routerRef.current = router; });
   const [studioView, setStudioView] = useState<StudioView>("all");
   const [panelTab, setPanelTab] = useState<"itinerary" | "ideas" | "bookings">("itinerary");
   const [showOverview, setShowOverview] = useState(false);
@@ -54,12 +58,6 @@ export default function Studio() {
   const [references, setReferences] = useState<{ city: string; places: MapSuggestion[] }>();
   const [jump, setJump] = useState<{ messageId: string; date: string; stopId: string }>();
   const [proposed, setProposed] = useState<ProposedDay[]>([]);
-  const [dayEvidence, setDayEvidence] = useState<{ key: string; values: PlanningEvidence }>();
-  const [weather, setWeather] = useState<{ key: string; days: DayWeather[] }>();
-  const [daylight, setDaylight] = useState<{ key: string; days: Daylight[] }>();
-  const [dayRoutes, setDayRoutes] = useState<{ key: string; values: DayRoutes | "daily-limit" }>();
-  const [dayChecks, setDayChecks] = useState<{ key: string; values: DayCheck[] }>();
-  const [fixedItems, setFixedItems] = useState<{ key: string; items: Commitment[] }>();
   const [unavailable, setUnavailable] = useState<"sign-in" | "access" | null>(null);
   const [trip, setTrip] = useState<Trip | null>(null);
   const [journeyDraft, setJourneyDraft] = useState<JourneyDraft | null>(null);
@@ -81,7 +79,6 @@ export default function Studio() {
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [expired, setExpired] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const interrupted = useRef<(() => void) | null>(null); // the edit a lapsed session stopped, run again after sign-in
   const dragId = useRef<string | null>(null);
   const [dropDate, setDropDate] = useState("");
@@ -93,6 +90,7 @@ export default function Studio() {
   // Read after mount: on a client-side navigation from the Plan page the first render still sees the old address.
   const [autoPlan, setAutoPlan] = useState(false);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the ?ai=plan flag after mount: on a client-side navigation the first render still sees the old address
     if (new URLSearchParams(window.location.search).get("ai") === "plan") setAutoPlan(true);
   }, []);
   const clearAutoPlan = useCallback(() => {
@@ -109,68 +107,10 @@ export default function Studio() {
   const [showEvidence, setShowEvidence] = useState(false);
   const [planningError, setPlanningError] = useState("");
   const picker = useRef<HTMLDetailsElement>(null);
-  const tripKey = trip && !trip.id.startsWith("sample") ? trip.id + "/" + trip.revision : "";
-  const evidenceKey = tripKey && day ? tripKey + "/" + day : "";
+  const { tripKey, evidenceKey, evidence: dayEvidence, routes: dayRoutes, warnings, fixed: fixedItems } = useDayData(trip, day);
 
-  useEffect(() => {
-    if (!identity) return;
-    let live = true;
-    request<string[]>("/catalog/saved").then(values => { if (live) setSavedCatalog(values); }, () => {});
-    return () => { live = false; };
-  }, [identity]);
+  const { key: weatherKey, weather: weatherDays, daylight: daylightDays } = useDayConditions(trip);
 
-  useEffect(() => {
-    if (!tripKey || !trip) return;
-    let live = true;
-    request<{ items: Commitment[] }>("/trips/" + trip.id + "/commitments").then(value => {
-      if (live) setFixedItems({ key: tripKey, items: value.items });
-    }, () => {});
-    return () => { live = false; };
-  }, [tripKey, trip?.id]); // Refresh only when the trip or its saved revision changes.
-
-  useEffect(() => {
-    if (!evidenceKey || !trip) return;
-    let live = true;
-    request<PlanningEvidence>("/trips/" + trip.id + "/evidence/" + day).then(values => {
-      if (live) setDayEvidence({ key: evidenceKey, values });
-    }, () => {});
-    return () => { live = false; };
-  }, [evidenceKey, trip?.id, day]);
-
-  // MET's forecast for the days it covers, the same one the AI plans with. Fetched per trip and dates, not per edit;
-  // the sample trips are not saved, so they have none.
-  const weatherKey = trip && !trip.id.startsWith("sample") ? `${trip.id}/${trip.start_date}/${trip.end_date}` : "";
-  useEffect(() => {
-    if (!weatherKey) return;
-    let live = true;
-    request<DayWeather[]>(`/trips/${weatherKey.split("/")[0]}/weather`).then(days => { if (live) setWeather({ key: weatherKey, days }); }, () => {});
-    request<Daylight[]>(`/trips/${weatherKey.split("/")[0]}/daylight`).then(days => { if (live) setDaylight({ key: weatherKey, days }); }, () => {});
-    return () => { live = false; };
-  }, [weatherKey]);
-
-  // Real walking, transit or driving times for each leg of the shown day, when the server has Google routing.
-  useEffect(() => {
-    if (!evidenceKey || !trip) return;
-    let live = true;
-    request<DayRoutes>("/trips/" + trip.id + "/day-routes?day=" + day).then(values => {
-      if (live) setDayRoutes({ key: evidenceKey, values });
-    }, (error: unknown) => {
-      if (!live) return;
-      const dailyLimit = error instanceof ApiError && error.status === 503 && error.message === ROUTES_DAILY_LIMIT_DETAIL;
-      setDayRoutes(dailyLimit ? { key: evidenceKey, values: "daily-limit" } : undefined);
-    });
-    return () => { live = false; };
-  }, [evidenceKey, trip?.id, day]);
-
-  // Warnings are worked out from the saved stops, so they follow every edit and cost nothing to read.
-  const checksKey = trip && !trip.sample ? `${trip.id}/${trip.revision}` : "";
-  useEffect(() => {
-    if (!checksKey) return;
-    let live = true;
-    request<DayCheck[]>(`/trips/${checksKey.split("/")[0]}/day-checks`).then(values => { if (live) setDayChecks({ key: checksKey, values }); }, () => {});
-    return () => { live = false; };
-  }, [checksKey]);
-  const warnings = dayChecks?.key === checksKey ? dayChecks.values : [];
 
   const activeTrip = useRef<Pick<Trip, "id" | "revision"> | null>(null);
   const choose = useCallback((value: Trip, url?: URL, keepAddress = false) => {
@@ -197,7 +137,7 @@ export default function Studio() {
       const anchor = url?.hash && ["#planning-assistant", "#schedule-check-title", "#draft-days"].includes(url.hash) ? url.hash : "";
       window.history.replaceState(null, "", studioHref(value.id, preferredDay ? day : undefined, stop) + anchor);
     }
-  }, []);
+  }, [setTimelinePreview]);
 
   const boot = useCallback(async () => {
     setLoading(true);
@@ -253,6 +193,7 @@ export default function Studio() {
       }
       const start = address.searchParams.get("start");
       const brief = start === "brief";
+      if (brief) { routerRef.current.replace("/plan"); return; } // the old draft planner: planning is the AI assistant now
       const importing = start === "import";
       const manual = start === "manual" || brief || importing;
       setBriefStart(brief);
@@ -261,7 +202,7 @@ export default function Studio() {
       const auth = authMode === "sign-in" || authMode === "sign-up";
       const next = tripReturn(address.searchParams.get("next"));
       if (auth && next && profile?.email) {
-        router.replace(next);
+        routerRef.current.replace(next);
         return;
       }
       const entry = !target && !manual && !auth ? list.find(item => !item.archived) : undefined;
@@ -277,8 +218,9 @@ export default function Studio() {
     } finally {
       setLoading(false);
     }
-  }, [choose, router]);
+  }, [choose]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- starts the studio's first load once mounted; the load sets its own state
   useEffect(() => { void boot(); }, [boot]);
 
   useEffect(() => {
@@ -287,6 +229,8 @@ export default function Studio() {
     if (["schedule-check-title", "planning-assistant", "draft-days"].includes(anchor)) {
       window.requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView());
     }
+  // Only when the loaded trip changes, not on every edit of it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, trip?.id]);
 
   async function run(operation: () => Promise<void>, refresh?: boolean, reportError: (message: string) => void = setError) {
@@ -331,7 +275,7 @@ export default function Studio() {
       current.map(entry => entry.id === value.id ? value : entry) : [value, ...current]);
     setDay(current => current >= value.start_date && current <= value.end_date ? current : value.start_date);
     return true;
-  }, []);
+  }, [setTimelinePreview]);
 
   const liveTripId = trip?.id;
   const liveRevision = trip?.revision;
@@ -537,7 +481,7 @@ export default function Studio() {
   const stopActions: StopActions = {
     select: id => selectStop(id), clear: () => setSelected(null), edit: activity => open("activity", activity),
     update: updateActivity, moveTo: (id, date, position) => moveTo(id, date, position), ask: askAssistant,
-    drop: (event, date, position) => drop(event, date, position), dragEnd: () => setDropDate(""),
+    drop: (event, date, position) => drop(event, date, position), dragStart: id => { dragId.current = id; }, dragEnd: () => { dragId.current = null; setDropDate(""); },
   };
 
   function moveTo(id: string, date: string, position: number) {
@@ -580,19 +524,18 @@ export default function Studio() {
   const photoCity = trip ? atlasCity(trip.destinations) : null;
   const catalogCity = stage ? atlasCity([stage.destination]) : photoCity;
   const cityCatalog = catalogCity ? catalog.filter(place => place.id.startsWith("lisbon-") === (catalogCity === "lisbon")) : [];
-  const facts = !timelinePreview && dayEvidence?.key === evidenceKey ? dayEvidence.values : undefined;
-  const currentRoutes = !timelinePreview && dayRoutes?.key === evidenceKey ? dayRoutes?.values : undefined;
+  const facts = !timelinePreview ? dayEvidence : undefined;
+  const currentRoutes = !timelinePreview ? dayRoutes : undefined;
   const routed = currentRoutes !== "daily-limit" && currentRoutes?.available ? currentRoutes : undefined;
   const legs: DayTravelLeg[] = activities.slice(1).map((to, index) => {
     const from = activities[index];
     return { from, to, estimate: facts?.transit.find(item => item.from_id === from.id && item.to_id === to.id),
       routed: routed?.legs.find(leg => leg.from_id === from.id && leg.to_id === to.id) };
   });
-  const commitments = fixedItems?.key === tripKey ? fixedItems.items.filter(item => item.active_days.includes(day)) : [];
+  const commitments = fixedItems.filter(item => item.active_days.includes(day));
   const mapSelected = suggestion ? "preview-" + suggestion.id : focused?.id ?? null;
   const timelineEditable = editable && !timelinePreview;
   const canEdit = timelineEditable && !busy;
-  const starterAvailable = trip && !preview && supportsStarter(trip);
   const discoveryCity = stage?.destination ?? trip?.destinations[0] ?? "";
   const nearby = references?.city === discoveryCity ? references.places : undefined;
 
@@ -668,7 +611,6 @@ export default function Studio() {
       setModal(null);
       setError("");
       setSignInRequired(false);
-      setConfirmDelete(false);
       interrupted.current = null;
       if (modal === "create") { setCreationDraft(undefined); setImportStart(false); setBriefStart(false); }
       const address = new URL(window.location.href);
@@ -685,35 +627,23 @@ export default function Studio() {
           name: "Lisbon itinerary", destinations: ["Lisbon"], start_date: "", end_date: "", timezone: "Europe/Lisbon",
         } : undefined)} defaultZone={defaultZone} onSave={saveTrip}
           action={modal === "trip" ? "Save trip details" : importStart ? "Continue to import" : briefStart ? "Continue to brief" : "Create trip"} busy={busy} />
-        {modal === "trip" && trip?.role === "owner" && (confirmDelete ? <div role="alert">
-          <p>Delete “{trip.name}” for good? {trip.activities.length ? `Its ${trip.activities.length} stops and ` : "Its "}history go too, and people you shared it with lose access.</p>
-          <button type="button" className="button secondary danger" disabled={busy} onClick={() => void run(async () => {
+        {modal === "trip" && trip?.role === "owner" && <TripDangerZone trip={trip} busy={busy}
+          onDelete={() => void run(async () => {
             await request("/trips/" + trip.id, "DELETE", { revision: trip.revision });
             router.replace("/trips");
-          }, true)}>Delete forever</button>
-          <button type="button" className="button quiet" disabled={busy} onClick={() => setConfirmDelete(false)}>Keep trip</button>
-        </div> : <button type="button" className="button quiet danger" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete trip</button>)}
-        {modal === "trip" && trip?.role === "owner" && <button type="button" className="button quiet danger" disabled={busy}
-          onClick={() => void run(async () => {
+          }, true)}
+          onArchive={() => void run(async () => {
             sync(await request<Trip>("/trips/" + trip.id + "/archive", "POST", { revision: trip.revision }));
             setModal(null);
             setNotice("Trip archived");
-          }, true)}>Archive trip</button>}
+          }, true)} />}
       </>}
-      {trip && modal === "dates" && <form onSubmit={event => {
-        event.preventDefault();
-        const start_date = String(new FormData(event.currentTarget).get("start"));
-        void run(async () => {
-          sync(await request<Trip>("/trips/" + trip.id + "/dates", "POST", { start_date, revision: trip.revision }));
-          setHistory(undefined);
-          setModal(null);
-          setNotice("Dates saved");
-        }, true);
-      }}>
-        <p className="atlas-muted">Every stop keeps its day number. The trip stays {tripDays(trip).length} days long.</p>
-        <label>Start date<input type="date" name="start" required /></label>
-        <button className="button primary form-submit" disabled={busy}>Use these dates</button>
-      </form>}
+      {trip && modal === "dates" && <ChooseDatesForm trip={trip} busy={busy} onChoose={start_date => void run(async () => {
+        sync(await request<Trip>("/trips/" + trip.id + "/dates", "POST", { start_date, revision: trip.revision }));
+        setHistory(undefined);
+        setModal(null);
+        setNotice("Dates saved");
+      }, true)} />}
       {trip && <TripPanel modal={modal} trip={trip} editable={editable} busy={busy} onTrip={sync} onBusy={setBusy}
         onLimits={limits => void run(async () => {
           sync(await request<Trip>("/trips/" + trip.id + "/planning-limits", "PUT", { revision: trip.revision, ...limits }));
@@ -808,7 +738,7 @@ export default function Studio() {
 
   const dayIndex = dates.indexOf(day);
   const dayNames = activities.map(activity => activity.place.name);
-  const allCommitments = fixedItems?.key === tripKey ? fixedItems.items : [];
+  const allCommitments = fixedItems;
   const tripTitle = <>
     <Link className="tp-brand-mark" href="/" aria-label="TripWeave home"><Route size={20} aria-hidden="true" /></Link>
     {menu}
@@ -826,23 +756,11 @@ export default function Studio() {
         preview ? "Sample itinerary" : trip.archived ? "Archived trip" : <><span className="status-dot" /> {trip.role === "viewer" ? "Viewer access" : trip.role === "editor" ? "Editor access" : "Saved"}</>}</span>
     </div>
   </>;
-  const tripActions = <>
-    {preview && <button className="button secondary tp-copy-sample" onClick={copySample} disabled={busy}><Copy size={15} aria-hidden="true" /> <span className="tp-new-trip-label">Copy sample trip</span></button>}
-    {!preview && <button className="tp-icon-button tp-in-menu" type="button" disabled={busy} onClick={() => open("journey")} aria-label="Commitments" title="Commitments"><Ticket size={17} aria-hidden="true" /></button>}
-    {editable && <button className="tp-icon-button tp-in-menu" type="button" disabled={busy} onClick={() => open("import")} aria-label="Import visits" title="Import visits"><ListPlus size={17} aria-hidden="true" /></button>}
-    {editable && <button className="tp-icon-button tp-in-menu" type="button" disabled={busy} onClick={() => open("trip")} aria-label="Trip details" title="Trip details"><Pencil size={16} aria-hidden="true" /></button>}
-    {editable && <button className="tp-icon-button tp-in-menu" type="button" disabled={busy} onClick={() => open("history")} aria-label="Trip history" title="Trip history"><History size={17} aria-hidden="true" /></button>}
-    {editable && trip.role === "owner" && <button className="tp-icon-button tp-in-menu" type="button" disabled={busy} onClick={() => open("access")} aria-label="People & sharing" title="People & sharing"><Share2 size={17} aria-hidden="true" /></button>}
-    {!preview && trip.activities.length > 0 && !trip.placeholder_dates && <a className="tp-icon-button tp-in-menu" href={`/api/v1/trips/${trip.id}/calendar`} download
-      aria-label="Add to calendar" title="Add to calendar"><CalendarPlus size={17} aria-hidden="true" /></a>}
-    {trip.archived && trip.role === "owner" && <button className="button secondary" disabled={busy}
-      onClick={() => void run(async () => {
-        sync(await request<Trip>("/trips/" + trip.id + "/archive?archived=false", "POST", { revision: trip.revision }));
-        setNotice("Trip restored");
-      }, true)}>Restore trip</button>}
-    {accountButton}
-    <button className="button primary tp-new-trip" onClick={() => open("create")} disabled={busy || loading}><Plus size={16} aria-hidden="true" /> <span className="tp-new-trip-label">New trip</span></button>
-  </>;
+  const tripActions = <StudioToolbar trip={trip} preview={Boolean(preview)} editable={editable} busy={busy} loading={loading} account={accountButton}
+    onOpen={open} onCopySample={copySample} onRestore={() => void run(async () => {
+      sync(await request<Trip>("/trips/" + trip.id + "/archive?archived=false", "POST", { revision: trip.revision }));
+      setNotice("Trip restored");
+    }, true)} />;
 
 
   const scheduleCheck = <ScheduleCheck trip={trip} day={day} activities={activities} editable={editable} busy={busy}
@@ -866,28 +784,9 @@ export default function Studio() {
   // One composer stays in view; checks, proposals and draft tools wait behind this disclosure.
   const assistantTools =
     <details className="tp-more-tools" id="planning-tools" open={briefStart || undefined}>
-      <summary>Planning tools</summary>
+      <summary>Schedule check</summary>
     <div className="tp-assistant-tools">
-      <PlanningWorkspace
-        trip={trip} day={day} editable={editable} busy={busy} onPreview={previewOnTrip}
-        onInspect={id => {
-          const row = trip.activities.find(item => item.id === id);
-          if (row) { setShowOverview(false); setPanelTab("itinerary"); selectStop(id, row.day); setStudioView("all"); }
-        }}
-        onApply={(review, action, onSaved, onError) => void run(async () => {
-          const saved = await request<Trip>("/trips/" + trip.id + "/schedule-proposals/" + review.id + "/" + action, "POST", {
-            revision: action === "undo" ? trip.revision : review.revision,
-          });
-          sync(saved);
-          setNotice(action === "undo" ? "Proposal undone" : "Proposal applied");
-          onSaved(saved.revision);
-        }, true, onError)} />
       {scheduleCheck}
-      {starterAvailable && <details className="studio-drafts tp-tool" id="draft-days" open={briefStart || undefined}>
-        <summary>Draft trip days</summary>
-        <StarterWorkspace trip={trip} catalog={catalog} onTrip={sync} onRevision={revision => sync({ ...trip, revision })}
-          busy={busy} onVisit={(place, date) => { if (window.matchMedia("(min-width: 1180px)").matches) showSuggestion(place, date); }} />
-      </details>}
     </div>
     </details>;
 
@@ -942,7 +841,7 @@ export default function Studio() {
     </nav>
   </div>;
 
-  const overview = <StudioOverview trip={trip} dates={dates} dayColors={dayColors} weatherDays={weather?.key === weatherKey ? weather.days : undefined}
+  const overview = <StudioOverview trip={trip} dates={dates} dayColors={dayColors} weatherDays={weatherDays}
     preview={preview} editable={timelineEditable} busy={busy} onDay={selectDay} onStop={(id, date) => { setShowOverview(false); selectStop(id, date); }}
     onNotes={notes => run(async () => {
       sync(await request<Trip>(`/trips/${trip.id}/notes`, "PUT", { notes, revision: trip.revision }));
@@ -950,8 +849,8 @@ export default function Studio() {
     }, true)} />;
 
   const dayCost = costLevel(activities);
-  const sky = weather?.key === weatherKey ? weather.days.find(item => item.date === day) : undefined;
-  const rainy = weather?.key === weatherKey && day ? drySwap(day, trip.activities, weather.days) : null;
+  const sky = weatherDays?.find(item => item.date === day);
+  const rainy = weatherDays && day ? drySwap(day, trip.activities, weatherDays) : null;
   const dayView = <section className="timeline-panel tp-day" aria-labelledby="day-title" style={{ "--day": dayColors[day] } as CSSProperties}>
     <div className="panel-heading tp-day-head">
       <div><h2 id="day-title">{day && dateLabel(day, dayLong)}{dayNames.length > 0 && <span className="tp-day-names"> · {dayNames.slice(0, 2).join(" · ")}{dayNames.length > 2 && ` + ${dayNames.length - 2} more`}</span>}</h2>
@@ -962,7 +861,7 @@ export default function Studio() {
           <span className="sr-only">{placePriceLevels[dayCost.level]}</span> · {dayCost.count} stops · Google Maps</p>}
         <DayWeatherLine sky={sky} />
         <DaylightLine className="tp-daylight"
-          day={daylight?.key === weatherKey ? daylight.days.find(item => item.date === day) : undefined} />
+          day={daylightDays?.find(item => item.date === day)} />
         {!preview && !timelinePreview && activities.some(stop => !stop.locked && stop.place.category !== "Stay") &&
           <CopyDay key={trip.id + day} trip={trip} day={day} trips={trips} onTrip={value => {
             sync(value);
@@ -1024,7 +923,7 @@ export default function Studio() {
 
   const ideas = preview ? <div className="tp-empty-tab"><Lightbulb size={22} aria-hidden="true" /><strong>Copy this sample to collect ideas</strong>
     <span>Save places and search nearby references in your own copy.</span></div> : <div className="tp-ideas">
-    <StudioDiscovery tripId={trip.id} catalog={cityCatalog} activity={focused} saved={savedCatalog} editable={canEdit}
+    <StudioDiscovery tripId={trip.id} city={discoveryCity} catalog={cityCatalog} activity={focused} saved={savedCatalog} editable={canEdit}
       dayStops={activities.filter(item => item.day === day)} dayNumber={Math.max(1, dayIndex + 1)}
       onAsk={timelineEditable && aiReady ? text => askAssistant(text) : undefined}
       onMap={showSuggestion} onAdd={addSuggestion} onSave={async place => {

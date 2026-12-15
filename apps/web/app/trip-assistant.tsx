@@ -4,16 +4,11 @@ import { ArrowLeftRight, Check, CircleAlert, ExternalLink, Hotel, Landmark, Load
 import { memo, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { UnfinishedDays, type Unfinished } from "./assistant-unfinished";
 import { placePhoto } from "./place-photography";
+import { ChangeReviewList, linkedDays, type ChangeReview, type ReviewStop, type SelectProposal } from "./assistant-review";
+import { KIND_ICON, KIND_LABEL, PlaceTile, matchesPlaceCard, periods, photoUrl, type PlaceCard } from "./assistant-place-tile";
+export { matchesPlaceCard, type PlaceCard };
 import { ApiError, dateLabel, placePriceLevels, request, type Activity, type Category, type Trip } from "./types";
 
-/** A real place the assistant found (Google Places) or, when live search is off, a TripWeave sample place. */
-export type PlaceCard = {
-  ref: string; name: string; kind: string; source: string; latitude: number; longitude: number; provider_id?: string;
-  address?: string | null; rating?: number | null; rating_count?: number | null; price_level?: number | null;
-  summary?: string | null; open_now?: boolean | null; hours?: string[];
-  photo?: { name: string; credits: { name: string; url: string | null }[] } | null;
-  maps_url?: string | null; website?: string | null; category?: Category; duration_minutes?: number;
-};
 type TimeBlock = { period: "morning" | "afternoon" | "evening"; body: string; place_refs: string[] };
 type Section = { title: string; body: string; place_refs: string[]; day?: number | null; time_blocks?: TimeBlock[] };
 export type StopContext = { activity_id: string; intent: "nearby_food" | "alternatives" };
@@ -35,13 +30,6 @@ type Content = {
   /** A major change held on a private copy: the trip itself is unchanged until it is applied. */
   preview?: { status: "waiting" | "refined" | "dropped" | "applied"; base_revision: number };
 };
-type ReviewStop = { id?: string; category?: Category; minutes?: number; name: string; start: string | null; lat?: number | null; lon?: number | null };
-type ChangeReview = { size: "small" | "major"; reasons: string[]; days: {
-  day: number | null; date: string; added: ReviewStop[]; removed: ReviewStop[]; kept_locked: string[]; proposed?: ReviewStop[];
-  edited?: { id: string; name: string; details: string[] }[];
-  checks?: string[];
-  departed?: { name: string; to_day: number }[];
-  moved: { name: string; from_day: number | null; from: string | null; to_day: number | null; to: string | null }[] }[] };
 export type ProposedDay = { id: string; date: string; stops: ReviewStop[]; removed: string[] };
 
 function proposedStops(messages: AssistantMessage[]): ProposedDay[] {
@@ -70,28 +58,6 @@ type OutlineDay = { day: number; title: string; area: string; theme: string };
 /** `ready` is set while several days are planned at once: then `day` counts the days that are done. */
 type PlanProgress = { day: number; total: number; title?: string; ready?: boolean };
 
-const KIND_LABEL: Record<string, string> = {
-  attraction: "Sight", museum: "Museum", park: "Park", restaurant: "Restaurant", cafe: "Café",
-  nightlife: "Bar", shopping: "Shopping", hotel: "Hotel",
-};
-const KIND_ICON: Record<string, typeof MapPin> = { restaurant: Utensils, cafe: Utensils, nightlife: Utensils, hotel: Hotel, museum: Landmark, attraction: Landmark };
-const periods = { morning: { label: "Morning", icon: Sunrise }, afternoon: { label: "Afternoon", icon: Sun },
-  evening: { label: "Evening", icon: Moon } };
-
-export function matchesPlaceCard(activity: Activity, card: PlaceCard) {
-  if (card.provider_id && card.source !== "sample") return activity.place.provider_place_id === card.provider_id;
-  return activity.place.source === "sample" && activity.place.name === card.name &&
-    activity.place.latitude === card.latitude && activity.place.longitude === card.longitude;
-}
-
-function photoUrl(card: PlaceCard, width = 192) {
-  return card.photo ? `/api/v1/places/photo?name=${encodeURIComponent(card.photo.name)}&width=${width}` : null;
-}
-
-function bookingUrl(card: PlaceCard) {
-  return `https://www.booking.com/searchresults.html?ss=${encodeURIComponent(`${card.name} ${card.address ?? ""}`.trim())}`;
-}
-
 /** Reads the assistant's newline-delimited JSON stream one event at a time. */
 async function* readEvents(response: Response): AsyncGenerator<StreamEvent> {
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
@@ -112,60 +78,6 @@ async function* readEvents(response: Response): AsyncGenerator<StreamEvent> {
   }
 }
 
-function PlaceTile({ card, days, preferredDay, visits, editable, busy, onAdd, onMap, replacement, onReplace }: {
-  card: PlaceCard; days: string[]; preferredDay?: string; visits: Activity[];
-  editable: boolean; busy: boolean; onAdd: (card: PlaceCard, day: string) => void; onMap: (card: PlaceCard, day: string) => void;
-  replacement?: Activity; onReplace: (card: PlaceCard) => void;
-}) {
-  const [choice, setDay] = useState("");
-  const day = days.includes(choice) ? choice : preferredDay ?? days[0] ?? "";
-  const inItinerary = visits.some(activity => activity.day === day && matchesPlaceCard(activity, card));
-  const samplePhoto = card.source === "sample" ? placePhoto(card.name) : undefined;
-  const image = photoUrl(card) ?? samplePhoto?.src;
-  const Icon = KIND_ICON[card.kind] ?? MapPin;
-  const credit = card.photo?.credits[0];
-  return <li className="ta-place">
-    <div className="ta-place-photo" data-empty={!image || undefined}>
-      {image ? <img src={image} alt="" width={84} height={84} loading="lazy" decoding="async" /> : <Icon size={22} aria-hidden="true" />}
-    </div>
-    <div className="ta-place-body">
-      <h4>{card.name}</h4>
-      <p className="ta-place-meta">
-        <span>{KIND_LABEL[card.kind] ?? "Place"}</span>
-        {card.rating != null && <span className="ta-rating"><Star size={12} aria-hidden="true" />
-          {card.rating.toFixed(1)}{card.rating_count != null && <span className="ta-count"> ({card.rating_count.toLocaleString("en")})</span>}</span>}
-        {card.price_level != null && <span>{placePriceLevels[card.price_level]}</span>}
-        {card.open_now != null && <span className={card.open_now ? "ta-open" : "ta-closed"}>{card.open_now ? "Open now" : "Closed now"}</span>}
-      </p>
-      {card.summary && <p className="ta-place-summary">{card.summary}</p>}
-      <div className="ta-place-actions">
-        {editable && days.length > 0 && !replacement && <div className="ta-add">
-          <label><span className="sr-only">Day for {card.name}</span>
-            <select value={day} onChange={event => setDay(event.target.value)} disabled={busy}>
-              {days.map((date, index) => <option key={date} value={date}>Day {index + 1} · {dateLabel(date, { month: "short", day: "numeric" })}</option>)}
-            </select></label>
-          {inItinerary ? <span className="ta-place-added"><Check size={14} aria-hidden="true" /> In itinerary</span> :
-            <button type="button" className="ta-add-button" disabled={busy || !day} onClick={() => onAdd(card, day)}>
-              <Plus size={14} aria-hidden="true" /> Add</button>}
-        </div>}
-        {editable && replacement && !inItinerary && <button type="button" className="ta-add-button" disabled={busy}
-          aria-label={`Replace ${replacement.place.name} with ${card.name}`} onClick={() => onReplace(card)}>
-          <ArrowLeftRight size={14} aria-hidden="true" /> Replace stop
-        </button>}
-        {day && Number.isFinite(card.latitude) && Number.isFinite(card.longitude) &&
-          <button type="button" className="ta-map-button" aria-label={`Show ${card.name} on map`} onClick={() => onMap(card, day)}>
-            <MapPin size={14} aria-hidden="true" /> Show on map
-          </button>}
-        {card.kind === "hotel" && <a href={bookingUrl(card)} target="_blank" rel="noreferrer">Check prices <ExternalLink size={12} aria-hidden="true" /></a>}
-        {card.maps_url && <a href={card.maps_url} target="_blank" rel="noreferrer">Google Maps <ExternalLink size={12} aria-hidden="true" /></a>}
-      </div>
-      {credit && <p className="ta-credit">Photo: {credit.url ? <a href={credit.url} target="_blank" rel="noreferrer">{credit.name}</a> : credit.name}</p>}
-      {samplePhoto && <p className="ta-credit">Photo: <a href={samplePhoto.file} target="_blank" rel="noreferrer">{samplePhoto.author}</a>
-        {" · "}<a href={samplePhoto.url} target="_blank" rel="noreferrer">{samplePhoto.license}</a></p>}
-    </div>
-  </li>;
-}
-
 /** "day 2", or "days 1 and 2" for an answer that also changed another day. */
 function dayNumbers(days: string[], dates: string[]) {
   const numbers = dates.map(date => days.indexOf(date) + 1).filter(Boolean).sort((a, b) => a - b);
@@ -177,62 +89,15 @@ const PREVIEW_STATUS = { waiting: " proposed: not on your itinerary yet", refine
   dropped: " proposed, not applied" } as const;
 
 /** A reworked plan, day by day: what was added, removed and moved, and the bookings that stayed put. */
-type SelectProposal = (messageId: string, date: string, stopId: string) => void;
-
-/** Days a stop moves between are applied together or not at all; each date maps to the dates it is tied to. */
-function linkedDays(review: ChangeReview): Record<string, string[]> {
-  const date = new Map(review.days.map(day => [day.day, day.date]));
-  const links: Record<string, Set<string>> = {};
-  for (const day of review.days) for (const move of day.moved) {
-    const from = date.get(move.from_day), to = date.get(move.to_day);
-    if (from && to && from !== to) { (links[from] ??= new Set()).add(to); (links[to] ??= new Set()).add(from); }
-  }
-  return Object.fromEntries(Object.entries(links).map(([key, value]) => [key, [...value]]));
-}
-
-function ChangeReviewList({ review, message, onLocate, skipped, onToggle }: {
-  review: ChangeReview; message: AssistantMessage; onLocate: SelectProposal;
-  skipped?: string[]; onToggle?: (date: string) => void;
-}) {
-  const at = (time: string | null) => time ? ` ${time}` : "";
-  const links = linkedDays(review);
-  return <div className="ta-review">
-    {review.days.map(day => <section key={day.date} aria-label={`Changes on day ${day.day ?? day.date}`}>
-      <h4>Day {day.day ?? day.date}</h4>
-      {onToggle && review.days.length > 1 && <label className="ta-day-choice"><input type="checkbox" checked={!skipped?.includes(day.date)}
-        onChange={() => onToggle(day.date)} /> Apply this day{links[day.date] ? " (with the day a stop moves to or from)" : ""}</label>}
-      {day.proposed && day.proposed.length > 0 && <ol aria-label="Visit order">
-        {day.proposed.map((stop, index) => <li key={stop.id ?? index}>
-          {day.added.some(item => item.id && item.id === stop.id) && <span>Added </span>}
-          {stop.name}{at(stop.start)}
-          {stop.lat == null || stop.lon == null ? " · No location" : message.content.preview?.status === "waiting" &&
-            <button type="button" className="ta-review-map" aria-label={`Show ${stop.name} on map, stop ${index + 1}`}
-              onClick={() => onLocate(message.id, day.date, stop.id ?? String(index))}><MapPin size={13} aria-hidden="true" /></button>}
-        </li>)}
-      </ol>}
-      <ul>
-        {day.edited?.map(item => <li key={item.id}>{item.name} · {item.details.join(", ")}</li>)}
-        {day.departed?.map((item, i) => <li key={"out" + i}>{item.name} moved to day {item.to_day}</li>)}
-        {!day.proposed && day.added.map(item => <li key={"a" + (item.id ?? item.name)} data-kind="added"><span>Added</span> {item.name}{at(item.start)}</li>)}
-        {day.moved.map(item => <li key={"m" + item.name} data-kind="moved"><span>Moved</span> {item.name}:
-          {item.from_day !== item.to_day ? ` day ${item.from_day}${at(item.from)} → day ${item.to_day}${at(item.to)}` : `${at(item.from)} →${at(item.to)}`}
-          </li>)}
-        {day.removed.map(item => <li key={"r" + item.name} data-kind="removed"><span>Removed</span> {item.name}{at(item.start)}</li>)}
-        {day.kept_locked.map(name => <li key={"l" + name} data-kind="kept"><span>Kept</span> {name} (booked)</li>)}
-      </ul>
-      {!!day.checks?.length && <ul className="ta-review-checks" aria-label="To check before applying">
-        {day.checks.map(check => <li key={check}>{check}</li>)}</ul>}
-    </section>)}
-  </div>;
-}
 
 const TRIP_CHANGE_LABEL: Record<string, string> = { dates: "Dates", commitment: "Booking", budget: "Budget", stages: "Cities" };
 
-function Answer({ onLocate, message, days, visits, editable, busy, onAdd, onMap, onReplace, onUndoDay, onUndo, skipped, onToggle, onChange }: {
+function Answer({ onLocate, message, days, visits, editable, busy, onAdd, onMap, onReplace, onUndoDay, onUndo, skipped, onToggle, leftOut, onToggleStop, onChange }: {
   message: AssistantMessage; days: string[]; visits: Activity[]; editable: boolean; busy: boolean;
   onAdd: (card: PlaceCard, day: string) => void; onMap: (card: PlaceCard, day: string) => void; onReplace: (card: PlaceCard) => void;
   onLocate: SelectProposal; onUndoDay: () => void; onUndo?: () => void;
   skipped?: string[]; onToggle?: (date: string) => void;
+  leftOut?: string[]; onToggleStop?: (id: string) => void;
   onChange?: (changeId: string, apply: boolean) => void;
 }) {
   const { content } = message;
@@ -274,7 +139,9 @@ function Answer({ onLocate, message, days, visits, editable, busy, onAdd, onMap,
     {content.review?.size === "major" && message.state !== "undone" && content.preview?.status !== "dropped" && content.preview?.status !== "refined" &&
       <ChangeReviewList review={content.review} message={message} onLocate={onLocate}
         skipped={message.content.preview?.status === "waiting" ? skipped : undefined}
-        onToggle={message.content.preview?.status === "waiting" ? onToggle : undefined} />}
+        onToggle={message.content.preview?.status === "waiting" ? onToggle : undefined}
+        leftOut={message.content.preview?.status === "waiting" ? leftOut : undefined}
+        onToggleStop={message.content.preview?.status === "waiting" ? onToggleStop : undefined} />}
     {content.preview?.status === "waiting" && !!content.changes?.length &&
       <details className="ta-visit-checks">
         <summary>How the proposal changed</summary>
@@ -488,6 +355,16 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
       return { id: held.id, dates: dates.includes(date) ? dates.filter(item => !tied.includes(item)) : [...new Set([...dates, ...tied])] };
     });
   }
+  // Single stops of the held proposal left out; reset for each new proposal.
+  const [leftOut, setLeftOut] = useState<{ id: string; stops: string[] }>();
+  function toggleStop(stop: string) {
+    const held = messages.findLast(item => item.content.preview?.status === "waiting");
+    if (!held) return;
+    setLeftOut(current => {
+      const stops = current?.id === held.id ? current.stops : [];
+      return { id: held.id, stops: stops.includes(stop) ? stops.filter(item => item !== stop) : [...stops, stop] };
+    });
+  }
   const retries = useRef(new Map<string, string>());
 
   /** Sends one request and resolves true when the assistant answered without an error. */
@@ -694,7 +571,8 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
         if (keep) {
           const left = skipped?.id === message.id ? skipped.dates : [];
           const days = left.length ? (message.content.review?.days ?? []).map(day => day.date).filter(date => !left.includes(date)) : undefined;
-          const done = await request<{ message: AssistantMessage; trip: Trip }>(`/trips/${tripId}/assistant/messages/${message.id}/apply`, "POST", { revision: trip.revision, days });
+          const done = await request<{ message: AssistantMessage; trip: Trip }>(`/trips/${tripId}/assistant/messages/${message.id}/apply`, "POST", {
+            revision: trip.revision, days, skip: leftOut?.id === message.id && leftOut.stops.length ? leftOut.stops : undefined });
           onTrip(done.trip, "Changes applied");
           setMessages(current => current.map(item => item.id === message.id ? done.message : item));
         } else {
@@ -822,6 +700,7 @@ export function TripAssistant({ trip, editable, busy, currentDay, onTrip, onAvai
             busy={locked} onAdd={(card, day) => void addPlace(card, day, message.id)} onMap={onShowPlace}
             onReplace={card => void replacePlace(card, message.id)} onUndoDay={() => void undoDay(message)}
             skipped={skipped?.id === message.id ? skipped.dates : []} onToggle={toggleDay}
+            leftOut={leftOut?.id === message.id ? leftOut.stops : []} onToggleStop={toggleStop}
             onChange={(changeId, apply) => void decideTripChange(message, changeId, apply)}
             onUndo={message.id !== pending?.id && message.state === "applied" && message.applied_revision === trip.revision
               ? () => void decide(message, false) : undefined} />)}

@@ -1,7 +1,6 @@
 import { SessionBoundary } from "./private-session";
 import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/dm-sans";
-import "@fontsource-variable/newsreader";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./studio.css";
 import "./journey.css";

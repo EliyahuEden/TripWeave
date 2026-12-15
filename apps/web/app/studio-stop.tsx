@@ -22,6 +22,7 @@ export type StopActions = {
   moveTo: (id: string, date: string, position: number) => void;
   ask: (text: string, context?: StopContext) => void;
   drop: (event: DragEvent, date: string, position: number) => void;
+  dragStart: (id: string) => void;
   dragEnd: () => void;
 };
 
@@ -75,10 +76,10 @@ export function StudioStop({ activity, index, activities, leg, routedSource, hou
         <StopPhotoCredit activity={activity} onPhoto />
         {timelineEditable && <span className="drag-handle" draggable={canEdit} aria-hidden="true"
           onDragStart={event => {
-            dragId.current = activity.id;
+            actions.dragStart(activity.id);
             event.dataTransfer.setData("text/plain", activity.id);
             event.dataTransfer.effectAllowed = "move";
-          }} onDragEnd={() => { dragId.current = null; actions.dragEnd(); }}>
+          }} onDragEnd={() => actions.dragEnd()}>
           <GripVertical size={16} />
         </span>}
       </div>

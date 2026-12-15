@@ -4,8 +4,6 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, CalendarDays, Compass, MapPin, Ticket } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Alternatives, supportsStarter } from "../../../trip-alternatives";
-import { SavedDayOptions } from "../../../saved-day-options";
 import { placePhoto } from "../../../place-photography";
 import { AtlasLoading } from "../../../atlas-feedback";
 import { AtlasBreadcrumb, AtlasPage, atlasCity } from "../../../atlas-shell";
@@ -26,8 +24,6 @@ import { ApiError, dateLabel, dateRange, request, tripDays, type Commitment, typ
 const sections = {
   overview: ["Trip overview", "See what’s planned and pick up where you left off."],
   stages: ["Route & stages", "Set which destination each date belongs to and mark travel or rest days."],
-  planning: ["Schedule review", "Review itinerary suggestions, evidence and the planning trace."],
-  alternatives: ["Trip alternatives", "Compare the visits and tradeoffs in each available plan."],
   conflicts: ["Schedule check", "Find timing conflicts and review possible fixes."],
   commitments: ["Commitments", "Keep track of the transfers and reservations you’ve already arranged."],
   sharing: ["People & sharing", "Manage access and share a read-only snapshot."],
@@ -56,10 +52,8 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
 
   const [title, intro] = sections[view];
   const canManage = Boolean(trip && trip.role !== "viewer");
-  const canCompareStops = trip && canManage && !trip.archived && trip.activities.length > 0;
   const canCompareCities = trip && trip.destinations.length > 1 &&
     new Set(trip.destinations.map(city => city.toLowerCase())).size === trip.destinations.length;
-  const hasStarter = trip && supportsStarter(trip);
   const blocked = (view === "budget" || view === "history") && !canManage;
   const next = "/trips/" + id + "/" + view;
   // Only the overview gets the city photo; tool pages are work screens and start with a short title bar.
@@ -108,15 +102,6 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
             {canCompareCities && <Link href={`/trips/${id}/stages`}>Compare city order and transfers</Link>}</details>
           {canManage && <details className="atlas-panel"><summary>Budget</summary><TripBudget trip={trip} /></details>}
         </>}
-        {view === "alternatives" && <>
-          {canCompareStops && <SavedDayOptions key={trip.id} trip={trip} onTrip={setTrip} />}
-          {hasStarter && <Alternatives trip={trip} onTrip={setTrip} />}
-          {!hasStarter && canCompareCities && <IntercityRoute trip={trip} onTrip={setTrip} />}
-          {!canCompareStops && !hasStarter && !canCompareCities && <section className="atlas-panel atlas-empty">
-            <Compass aria-hidden="true" /><h2>Plan comparisons</h2><p>Editors can add flexible visits in the studio and compare schedules here. Multi-city trips can also compare city orders using saved travel estimates.</p>
-            <Link className="button secondary" href={studioHref(id)}>View your itinerary</Link>
-          </section>}
-        </>}
         {view === "history" && <ItineraryVersions trip={trip} onTrip={setTrip} />}
         {(view === "commitments" || view === "history") && <section className="atlas-panel">
           <JourneyDetails trip={trip} editable={canManage && !trip.archived} onTrip={setTrip} onBusy={setBusy} view={view} headingLevel={2} />
@@ -127,7 +112,7 @@ export function TripDashboard({ id, view }: { id: string; view: TripViewName }) 
           </section>}
           <GroupPlanning key={trip.id} trip={trip} onTrip={setTrip} />
         </>}
-        {(view === "planning" || view === "conflicts") && <TripPlanning trip={trip} onTrip={setTrip} view={view} />}
+        {view === "conflicts" && <TripPlanning trip={trip} onTrip={setTrip} view={view} />}
         {view === "stages" && <>
           {canCompareCities && <IntercityRoute trip={trip} onTrip={setTrip} />}
           <TripStages trip={trip} onTrip={setTrip} />

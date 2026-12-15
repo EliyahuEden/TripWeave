@@ -26,6 +26,7 @@ export function JoinTrip() {
     const stopWatching = watchLinkChange();
     const token = linkToken();
     if (!token) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the invitation token from the address bar, which only exists in the browser
       setLoading(false);
       return stopWatching;
     }

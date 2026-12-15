@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BookOpen, CalendarDays, ChevronRight, CircleAlert, Clock3, Compass, Ellipsis, GitCompareArrows, History, LayoutGrid, Luggage, Plus, Route, Settings, Ticket, UserRound, Users, Wallet } from "lucide-react";
+import { BookOpen, CalendarDays, ChevronRight, CircleAlert, Clock3, Compass, Ellipsis, History, LayoutGrid, Luggage, Plus, Route, Settings, Ticket, UserRound, Users, Wallet } from "lucide-react";
 import type { ReactNode } from "react";
 
 const primary = [
@@ -8,12 +8,11 @@ const primary = [
   { label: "Explore", href: "/explore", key: "explore", icon: Compass },
 ];
 
-// AI planning has no menu entry: the same planner is in the studio's assistant panel under "Planning tools".
+// Planning is the AI assistant in the studio. The old draft-days and planner pages are no longer linked; their URLs still answer.
 const tripLinks = [
   { label: "Trip overview", path: "overview", icon: LayoutGrid },
   { label: "Route & stages", path: "stages", icon: Route },
   { label: "Itinerary studio", path: "studio", icon: CalendarDays },
-  { label: "Trip alternatives", path: "alternatives", icon: GitCompareArrows },
   { label: "Schedule check", path: "conflicts", icon: CircleAlert },
   { label: "Commitments", path: "commitments", icon: Ticket },
   { label: "People & sharing", path: "sharing", icon: Users },

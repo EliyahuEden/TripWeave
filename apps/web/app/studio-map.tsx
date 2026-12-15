@@ -110,6 +110,7 @@ export function StudioMap({ activities, day, dates, overview, allowRouting, sele
   }
   useEffect(() => {
     if (!walkable || routing || walks[day]?.key === routeKey) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- resets the map filter when the day changes
     void loadWalk();
     // orderedPoints is part of routeKey
     // eslint-disable-next-line react-hooks/exhaustive-deps

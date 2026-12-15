@@ -17,11 +17,12 @@ export function AccountLinks() {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const match = /^(confirm|reset)\.([0-9a-f]{64})$/.exec(window.location.hash.slice(1));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the link token from the address bar, which only exists in the browser
     if (match) setLink({ purpose: match[1] === "confirm" ? "confirm" : "reset", token: match[2] });
     // Someone already signed in has nothing to recover: their account is in Settings.
     else void signedIn().then(known => { if (known) router.replace("/settings"); }, () => {});
     return watchLinkChange();
-  }, []);
+  }, [router]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

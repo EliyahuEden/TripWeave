@@ -5,9 +5,10 @@ import { ArrowDown, ArrowRight, ArrowUp, Camera, CalendarDays, ChevronDown, Comp
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { DraftPlaces } from "../../draft-places";
 import { DestinationMap } from "../../destination-map";
+import { DestinationShowcase } from "../../destination-showcase";
 import { destinationPresets, type WorldPoint } from "../../destination-presets";
 import { guideCity, journeyGuides } from "../../journey-guides";
 import { DestinationPhotoCredit } from "../../destination-picture";
@@ -156,7 +157,7 @@ function DestinationField({ number, value, automatic, initialMatches, onChange, 
   const [edited, setEdited] = useState(false);
   const results = useRef<HTMLUListElement>(null);
   const current = useRef(value);
-  current.current = value;
+  useEffect(() => { current.current = value; });
 
   async function lookup() {
     const searched = value;
@@ -266,6 +267,7 @@ export function PromptPlanner({ structured = false, initialDestination, signedOu
         const value = JSON.parse(saved) as { brief: Brief; preferences: typeof blankTripPreferences; route?: RouteStop[]; places?: DraftPlace[];
           undated?: boolean; manual?: boolean; draftLength?: number; travelMonth?: string };
         if (value.brief) {
+          // eslint-disable-next-line react-hooks/set-state-in-effect -- restores the saved draft from sessionStorage after mount, so the server and first client render match
           setBrief(value.brief);
           setCity(value.brief.destination ?? "lisbon");
           setPreferences(value.preferences ?? blankTripPreferences);
@@ -314,13 +316,13 @@ export function PromptPlanner({ structured = false, initialDestination, signedOu
 
   // Giving focus back to the destination box must not reopen its own list, or Done would never close it.
   const returningFocus = useRef(false);
-  function focusTrigger(name: NonNullable<typeof panel>) {
+  const focusTrigger = useCallback((name: NonNullable<typeof panel>) => {
     requestAnimationFrame(() => {
       returningFocus.current = true;
       triggers.current[name]?.focus();
       returningFocus.current = false;
     });
-  }
+  }, []);
 
   function closePanel(name: NonNullable<typeof panel>) {
     setPanel(current => current === name ? null : current);
@@ -378,7 +380,7 @@ export function PromptPlanner({ structured = false, initialDestination, signedOu
     document.addEventListener("click", onClick);
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("click", onClick); document.removeEventListener("keydown", onKey); };
-  }, [panel]);
+  }, [panel, focusTrigger]);
 
   function moveDestination(index: number, offset: number) {
     setRoute(current => {
@@ -721,7 +723,8 @@ export function PromptPlanner({ structured = false, initialDestination, signedOu
       </div>
     </div>;
 
-    return <PlannerShell active="plan" map={<DestinationMap label="Trip destination map" points={named.flatMap(stop => stop.point ? [stop.point] : [])} />}>
+    return <PlannerShell active="plan" map={<><DestinationMap label="Trip destination map" points={named.flatMap(stop => stop.point ? [stop.point] : [])} />
+      {!named.some(stop => stop.point) && <DestinationShowcase />}</>}>
       <form className="tp-plan-card" ref={card} onSubmit={event => { event.preventDefault(); setPanel(null); void create(true); }}>
         <div className="tp-plan-top">
           <h1>Plan a trip</h1>
@@ -803,7 +806,6 @@ export function PromptPlanner({ structured = false, initialDestination, signedOu
     </PlannerShell>;
   }
 
-  let offset = 0;
   return <div className={structured ? "prompt-planner travel-create atlas-start-options" : "prompt-planner"}>
     <div className="prompt-editor">
       <header>
@@ -966,10 +968,10 @@ export function PromptPlanner({ structured = false, initialDestination, signedOu
       </div> : (!structured || names.length > 0) && <section className="prompt-route-preview" aria-label="Route preview">
         <h2>Your route</h2>
         <ol>{confirmations.map((stop, index) => {
-          const start = offset;
-          offset += stop.days;
-          const range = lengthValid && !undated && stop.days > 0 && offset <= length ?
-            [start, offset - 1].map(day => dateLabel(new Date(startTime + day * dayMs).toISOString().slice(0, 10), { month: "short", day: "numeric" })) : [];
+          const start = confirmations.slice(0, index).reduce((sum, earlier) => sum + earlier.days, 0);
+          const end = start + stop.days;
+          const range = lengthValid && !undated && stop.days > 0 && end <= length ?
+            [start, end - 1].map(day => dateLabel(new Date(startTime + day * dayMs).toISOString().slice(0, 10), { month: "short", day: "numeric" })) : [];
           return <li key={route[index].id}><strong>{stop.name || "Choose a destination"}</strong>
             <span>{undated ? `${stop.days} days` : range[0] && (range[0] === range[1] ? range[0] : range.join(" – "))}{stop.arrival_day ? " · Arrival day reserved for travel" : ""}</span></li>;
         })}</ol>

@@ -130,11 +130,11 @@
 .landing-hero[data-flying] :is(.landing-hero-inner, .globe-cities, .globe-credit) { opacity: 0; transition: opacity 260ms var(--ease-out); }
 .flight-bar { position: fixed; inset: auto 0 max(28px, env(safe-area-inset-bottom)); z-index: 90; display: flex; justify-content: center; align-items: center; gap: 18px; color: var(--lp-ink); }
 .flight-bar p { margin: 0; font: 560 .9375rem/1.2 var(--title); text-shadow: 0 1px 12px var(--lp-shade); }
-.flight-bar button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 999px; background: #f5fbff; color: var(--lp-mint-ink); font: 700 .9375rem/1 var(--title); cursor: pointer; }
+.flight-bar button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 999px; background: var(--tp-wash); color: var(--lp-mint-ink); font: 700 .9375rem/1 var(--title); cursor: pointer; }
 .flight-curtain { position: fixed; inset: 0; z-index: 80; overflow: hidden; background: #07162f; opacity: 0; pointer-events: none; }
 .flight-curtain img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: brightness(.82); }
 .flight-curtain strong { position: absolute; inset: auto 0 22%; text-align: center; color: var(--lp-white); font: 560 clamp(3.4rem, 11vw, 10rem)/1 var(--title); letter-spacing: -.05em; text-shadow: 0 8px 60px #02091acc; }
-.flight-curtain small { position: absolute; right: 16px; bottom: 8px; color: #f5fbff; font-size: .6875rem; text-shadow: 0 0 6px var(--lp-shade), 0 0 2px var(--lp-shade); }
+.flight-curtain small { position: absolute; right: 16px; bottom: 8px; color: var(--tp-wash); font-size: .6875rem; text-shadow: 0 0 6px var(--lp-shade), 0 0 2px var(--lp-shade); }
 
 /* ---------------------------------------------------------------- one day, from first coffee to last light */
 .day-scene { position: relative; background: var(--lp-bg); }
@@ -148,7 +148,7 @@
 .day-sun, .day-stars, .day-clock, .day-route, .day-photo { display: none; }
 .day-head { display: grid; gap: 12px; position: relative; z-index: 3; }
 .day-head h2 { margin: 0; font: 520 clamp(2.2rem, 5.2vw, 4.6rem)/1 var(--title); letter-spacing: -.04em; max-width: 14ch; text-wrap: balance; }
-.day-head p { margin: 0; max-width: 46ch; color: #e8f0fc; font-size: var(--t-lead); line-height: 1.5; }
+.day-head p { margin: 0; max-width: 46ch; color: var(--tp-blue-soft); font-size: var(--t-lead); line-height: 1.5; }
 .day-stops { display: grid; gap: 14px; width: min(100%, 72rem); margin-inline: auto; padding-inline: clamp(16px, 4vw, 40px); position: relative; z-index: 3; }
 .day-stop {
   display: grid; gap: 4px; padding: 18px 20px; border-radius: 16px; background: #07162fe0; border: 1px solid var(--lp-line);
@@ -285,10 +285,10 @@
 .peek-day { display: grid; align-content: center; gap: 14px; margin: 0; padding: 0; list-style: none; }
 .peek-day li { display: flex; gap: 12px; align-items: center; }
 .peek-day time { display: block; color: var(--lp-aqua); font-size: var(--t-small); }
-.peek-pin { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: #2563d9; color: #fff; font-weight: 700; font-size: .8rem; }
+.peek-pin { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--tp-blue); color: #fff; font-weight: 700; font-size: .8rem; }
 .peek-map { width: 100%; height: 100%; min-height: 170px; border-radius: 12px; background: var(--lp-surface-2); }
 .peek-map path { fill: none; stroke: var(--lp-aqua); stroke-width: 3; stroke-dasharray: 7 6; }
-.peek-map circle { fill: #2563d9; stroke: #fff; stroke-width: 2; }
+.peek-map circle { fill: var(--tp-blue); stroke: #fff; stroke-width: 2; }
 .peek-map text { fill: #fff; font-size: 13px; font-weight: 700; }
 .peek-ask { display: grid; align-content: center; gap: 10px; }
 .peek-ask p { margin: 0; }

@@ -29,7 +29,7 @@
 .prompt-intake textarea { min-height: 140px; line-height: 1.6; font-size: 16px; }
 .prompt-intake textarea::placeholder { color: var(--muted); }
 .prompt-intake label { gap: 7px; }
-.prompt-examples, .prompt-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.prompt-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .prompt-spotted { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: var(--muted); }
 .prompt-spotted > span:first-child { margin-inline-end: 2px; }
 .prompt-spotted-chip { padding: 3px 9px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--ink); font-weight: 600; }
@@ -120,7 +120,7 @@
 .prompt-caption span { display: block; margin-top: 3px; font-size: 14px; }
 .prompt-local-note {
   background: #103338;
-  color: #f3f1e6;
+  color: var(--tp-culture-soft);
   border-radius: 0 0 1.1rem 1.1rem;
   padding: 17px;
   display: flex;

@@ -3,6 +3,7 @@
 import { Crosshair, Layers, MapPin, Minus, Navigation, Plus } from "lucide-react";
 import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { AtlasBasemap, belemBounds, loadBasemap, mapRegions, type Basemap } from "./atlas-basemap";
+import { spreadPinElements } from "./map-loading";
 import { StreetMap, type MapDayRoute } from "./street-map";
 import type { Activity } from "./types";
 
@@ -51,6 +52,13 @@ export function CoordinateMap({ activities, selected, onSelect, previewIds = [],
   const active = points.find(point => point.id === selected);
   const coordinateSource = active && (referenceIds.includes(active.id) ? "Wikipedia location reference" :
     active.id.startsWith("proposal-") ? "Proposed visit" : previewIds.includes(active.id) ? "Suggested location" : active.place.source === "sample" ? "Sample coordinates" : "User-entered coordinates");
+
+  // Pins for places a few metres apart would sit on top of each other: move the drawing apart, never the place.
+  const pinKey = points.map(point => point.id + point.x + point.y).join("|");
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (canvas) spreadPinElements(Array.from(canvas.querySelectorAll<HTMLElement>(".map-pin")));
+  }, [pinKey, zoom, pan, aspectRatio, showStreet]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

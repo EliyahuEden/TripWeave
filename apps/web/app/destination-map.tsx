@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { startWhenShown } from "./map-loading";
+import { ignoreMissingIcons, startWhenShown } from "./map-loading";
 import type { Map as MapCanvas, Marker } from "maplibre-gl";
 import type { WorldPoint } from "./destination-presets";
 
@@ -36,15 +36,16 @@ export function DestinationMap({ points, label }: { points: WorldPoint[]; label:
     let timeout: number | undefined;
     const stop = element.current ? startWhenShown(element.current, () => {
     timeout = window.setTimeout(() => { if (active) setUnavailable(true); }, 9000);
-    void import("maplibre-gl").then(module => {
+    void import("maplibre-gl").then(maplibre => {
       if (!active || !element.current) return;
-      const instance = new module.Map({ container: element.current, style: "https://tiles.openfreemap.org/styles/liberty",
+      const instance = new maplibre.Map({ container: element.current, style: "https://tiles.openfreemap.org/styles/liberty",
         center: [13, 32], zoom: 1, scrollZoom: false, dragRotate: false, touchPitch: false, renderWorldCopies: false,
         attributionControl: false });
-      library.current = module;
+      library.current = maplibre;
       map.current = instance;
-      instance.addControl(new module.NavigationControl({ showCompass: false }), "bottom-right");
-      instance.addControl(new module.AttributionControl({ compact: true }), "bottom-right");
+      ignoreMissingIcons(instance);
+      instance.addControl(new maplibre.NavigationControl({ showCompass: false }), "bottom-right");
+      instance.addControl(new maplibre.AttributionControl({ compact: true }), "bottom-right");
       // The style arriving proves the tile server is reachable; a slow first paint (a background tab) is not a failure.
       instance.once("styledata", () => window.clearTimeout(timeout));
       instance.once("load", () => {
@@ -58,11 +59,11 @@ export function DestinationMap({ points, label }: { points: WorldPoint[]; label:
 
   useEffect(() => {
     const instance = map.current;
-    const module = library.current;
-    if (!ready || !instance || !module) return;
+    const maplibre = library.current;
+    if (!ready || !instance || !maplibre) return;
     const places = JSON.parse(markerKey) as WorldPoint[];
     const markers: Marker[] = [];
-    const bounds = new module.LngLatBounds();
+    const bounds = new maplibre.LngLatBounds();
     const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 600;
     for (const [index, place] of places.entries()) {
       const pin = document.createElement("span");
@@ -72,7 +73,7 @@ export function DestinationMap({ points, label }: { points: WorldPoint[]; label:
       const name = document.createElement("span");
       name.textContent = place.name;
       pin.append(number, name);
-      markers.push(new module.Marker({ element: pin }).setLngLat([place.lon, place.lat]).addTo(instance));
+      markers.push(new maplibre.Marker({ element: pin }).setLngLat([place.lon, place.lat]).addTo(instance));
       bounds.extend([place.lon, place.lat]);
     }
     if (places.length === 1) instance.easeTo({ center: [places[0].lon, places[0].lat], zoom: 6, duration });

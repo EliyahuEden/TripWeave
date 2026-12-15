@@ -42,7 +42,7 @@ export function PlaceFinder({ city, suggestedCategory, onMap, onAdd, onSave, onR
   }
 
   return <details className="studio-discovery" open={suggestedCategory ? true : undefined} id="studio-place-search">
-    <summary>Find nearby places</summary>
+    <summary>Find nearby places <small>(Wikipedia)</small></summary>
     <form className="atlas-form" onSubmit={event => { event.preventDefault(); void search(); }}>
       <label>Search near<input maxLength={120} placeholder={city} value={anchor} onChange={event => setAnchor(event.target.value)} /></label>
       <label>Place or interest<input maxLength={120} placeholder="e.g. Romanian food" value={query} onChange={event => setQuery(event.target.value)} /></label>

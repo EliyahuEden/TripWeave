@@ -25,6 +25,7 @@ export function SharedItinerary() {
     const stopWatching = watchLinkChange();
     const token = linkToken();
     if (!token) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reads browser-only state after mount, so the server and first client render match
       setLoading(false);
       return stopWatching;
     }

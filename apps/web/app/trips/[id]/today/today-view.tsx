@@ -60,6 +60,7 @@ export function TodayView({ id, day }: { id: string; day?: string }) {
         .filter(path => path.startsWith(location.origin + "/_next/static/"));
       registration.active?.postMessage({ type: "warm-trip", revision, assets }, [channel.port2]);
     }).catch(() => { if (active) setStorageFailed(true); });
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reports whether this browser can store the offline copy; unknown until it is asked
     else setStorageFailed(true);
     return () => { active = false; clearTimeout(timer); channel.port1.close(); };
   }, [revision, online, id]);

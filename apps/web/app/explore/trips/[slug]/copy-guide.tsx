@@ -28,6 +28,7 @@ export function CopyGuide({ slug }: { slug: string }) {
       const saved = JSON.parse(sessionStorage.getItem(resumeKey) || "null");
       sessionStorage.removeItem(resumeKey);
       if (saved?.token !== token || saved.expires <= Date.now()) return;
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reads browser-only state after mount, so the server and first client render match
       setStart(saved.start);
       setPeople(saved.people);
       key.current = saved.key;

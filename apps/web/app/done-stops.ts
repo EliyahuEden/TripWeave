@@ -8,6 +8,7 @@ export function useDoneStops(tripId: string) {
   const key = `tw-done-${tripId}`;
   const [done, setDone] = useState<Set<string>>(() => new Set());
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads this device's saved ticks from localStorage after mount, so the server and first client render match
     try { setDone(new Set(JSON.parse(localStorage.getItem(key) ?? "[]") as string[])); }
     catch { setDone(new Set()); }
   }, [key]);

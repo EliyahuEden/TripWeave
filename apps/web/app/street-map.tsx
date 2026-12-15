@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Map as StreetCanvas, Marker, LngLatLike, GeoJSONSource, LngLatBounds, FitBoundsOptions } from "maplibre-gl";
 import type { Activity } from "./types";
-import { startWhenShown } from "./map-loading";
+import { ignoreMissingIcons, spreadMarkers, startWhenShown } from "./map-loading";
 import { distanceLabel, walkEstimate } from "./walk-estimate";
 
 export type MapPoint = [number, number];
@@ -53,7 +53,7 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
   const pendingFit = useRef<LngLatBounds | null>(null);
   const loader = useRef<ReturnType<typeof startWhenShown>>(null);
   const handlers = useRef({ onSelect, onUnavailable });
-  handlers.current = { onSelect, onUnavailable };
+  useEffect(() => { handlers.current = { onSelect, onUnavailable }; });
   // Markers are DOM elements and can be placed once the map exists; the route line waits for the style to finish loading.
   const [created, setCreated] = useState(false);
   const [ready, setReady] = useState(false);
@@ -64,16 +64,17 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
     let timeout: number | undefined;
     const stop = loader.current = element.current ? startWhenShown(element.current, () => {
     timeout = window.setTimeout(() => handlers.current.onUnavailable(), 12000);
-    void import("maplibre-gl").then(module => {
+    void import("maplibre-gl").then(maplibre => {
       if (!active || !element.current) return;
-      library.current = module;
-      const instance = new module.Map({ container: element.current, style: "https://tiles.openfreemap.org/styles/liberty",
+      library.current = maplibre;
+      const instance = new maplibre.Map({ container: element.current, style: "https://tiles.openfreemap.org/styles/liberty",
         center: [0, 20], zoom: 1, attributionControl: false, dragRotate: false, touchPitch: false, pitchWithRotate: false,
         scrollZoom: false, renderWorldCopies: false, canvasContextAttributes: { antialias: true } });
       map.current = instance;
+      ignoreMissingIcons(instance);
       setCreated(true);
-      instance.addControl(new module.NavigationControl({ showCompass: false }), "bottom-right");
-      instance.addControl(new module.AttributionControl({ compact: true }), "bottom-right");
+      instance.addControl(new maplibre.NavigationControl({ showCompass: false }), "bottom-right");
+      instance.addControl(new maplibre.AttributionControl({ compact: true }), "bottom-right");
       // The style arriving proves the tile server is reachable; a slow first paint (a background tab) is not a failure.
       let styled = false;
       instance.once("styledata", () => { styled = true; window.clearTimeout(timeout); });
@@ -108,10 +109,10 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
 
   useEffect(() => {
     const instance = map.current;
-    const module = library.current;
-    if (!created || !instance || !module) return;
+    const maplibre = library.current;
+    if (!created || !instance || !maplibre) return;
     const points = JSON.parse(markerKey) as { id: string; name: string; position: number; coordinates: LngLatLike; preview: boolean; color?: string }[];
-    const bounds = new module.LngLatBounds();
+    const bounds = new maplibre.LngLatBounds();
     const entries = markers.current;
     for (const point of points) {
       const button = document.createElement("button");
@@ -123,14 +124,17 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
       button.textContent = point.preview && !proposed ? "•" : String(point.position + 1);
       button.setAttribute("aria-label", proposed ? `Proposed day ${point.id.split("-")[1]}, stop ${point.position + 1}: ${point.name}` : point.preview ? `Preview ${point.name} suggestion` : `Show ${point.name} on itinerary, stop ${point.position + 1}`);
       button.addEventListener("click", () => handlers.current.onSelect(point.id));
-      entries.set(point.id, new module.Marker({ element: button }).setLngLat(point.coordinates).addTo(instance));
+      entries.set(point.id, new maplibre.Marker({ element: button }).setLngLat(point.coordinates).addTo(instance));
       bounds.extend(point.coordinates);
     }
     const box = instance.getContainer();
     const sized = box.clientWidth > 0 && box.clientHeight > 0;
     pendingFit.current = points.length && !sized ? bounds : null;
     if (points.length && sized) instance.fitBounds(bounds, fitOptions(box));
-    return () => { for (const marker of entries.values()) marker.remove(); entries.clear(); };
+    const spread = () => spreadMarkers(instance, entries.values());
+    spread();
+    instance.on("zoomend", spread);
+    return () => { instance.off("zoomend", spread); for (const marker of entries.values()) marker.remove(); entries.clear(); };
   }, [markerKey, created]);
 
   useEffect(() => {
@@ -142,8 +146,8 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
   const routeKey = JSON.stringify(routes);
   useEffect(() => {
     const instance = map.current;
-    const module = library.current;
-    if (!ready || !instance || !module) return;
+    const maplibre = library.current;
+    if (!ready || !instance || !maplibre) return;
     const days = JSON.parse(routeKey) as MapDayRoute[];
     const data = { type: "FeatureCollection" as const, features: days.flatMap(day => {
       const color = day.color ?? "#245fd8";
@@ -174,7 +178,7 @@ export function StreetMap({ activities, selected, previewIds, routes, dayColors,
       label.setAttribute("aria-label", text);
       label.title = title;
       if (color) label.style.borderColor = color;
-      return new module.Marker({ element: label }).setLngLat(point).addTo(instance);
+      return new maplibre.Marker({ element: label }).setLngLat(point).addTo(instance);
     };
     const labels = days.flatMap(day => {
       if (day.dayLabel) {

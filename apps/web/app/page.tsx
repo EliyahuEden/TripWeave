@@ -55,7 +55,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
           </div>
           <div className="day-clock" aria-hidden="true">09:00</div>
           <figure className="day-photo">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={chengdu.photo?.src} alt={`${chengdu.name}, ${chengdu.country}`} width={850} height={500} loading="lazy" />
             <DestinationPhotoCredit photo={chengdu.photo} />
           </figure>
@@ -90,7 +89,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
           <h2 id="cities-title" className="weave-heading">Where to first?</h2>
           <ul className="city-strip">
             {strip.map(item => <li key={item.slug} className="city-item">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={item.photo?.src} alt="" width={850} height={500} loading="lazy" />
               <Link className="city-link" href={`/plan?destination=${item.slug}`}>
                 <span className="city-name">{item.name}</span>
@@ -104,7 +102,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
 
       <section className="weave-final" aria-labelledby="final-title">
         <div className="final-horizon" aria-hidden="true">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/globe/horizon.webp" alt="" width={2000} height={760} loading="lazy" />
         </div>
         <div className="shell">

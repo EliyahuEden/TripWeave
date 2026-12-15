@@ -57,6 +57,9 @@ export function LandingHero() {
     return () => query.removeEventListener("change", read);
   }, []);
 
+  // The scene is built once; it calls the latest `choose` through this ref instead of being rebuilt when `choose` changes.
+  const chooseRef = useRef<(city: GlobeDestination | null) => void>(() => {});
+  useEffect(() => { chooseRef.current = choose; });
   // ---------------------------------------------------------------- the scene: loaded when the page is idle, drawn by GSAP's ticker
   useEffect(() => {
     const host = stage.current, box = frame.current;
@@ -64,6 +67,7 @@ export function LandingHero() {
     const leaving = new AbortController();
     let visible = false, settledFor: Slug | null = null;
     const saveData = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the reduced-motion preference after mount, so the server and first client render match
     if (!("WebGL2RenderingContext" in window) || saveData) { setStatus("still"); return; }
 
     const label = (element: HTMLElement | null, slug: string | undefined) => {
@@ -124,7 +128,7 @@ export function LandingHero() {
         if (leaving.signal.aborted) return;
         const scene = await mountGlobe(host, box, {
           signal: leaving.signal, still: calm,
-          onHover: slug => setHovered(slug && bySlug(slug)), onSelect: slug => choose(bySlug(slug)), onLost: fail,
+          onHover: slug => setHovered(slug && bySlug(slug)), onSelect: slug => chooseRef.current(bySlug(slug)), onLost: fail,
         });
         if (!scene) { fail(); return; }
         globe.current = scene;
@@ -250,7 +254,6 @@ export function LandingHero() {
   const shownHover = hovered && hovered.slug !== selected?.slug ? hovered : null;
   return <section ref={root} className="landing-hero" aria-labelledby="journey-title" data-globe={status} data-flying={flying ? "" : undefined}>
     <div ref={frame} className="globe-frame" aria-hidden="true">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img className="globe-poster" src="/globe/poster.webp" srcSet="/globe/poster-small.webp 720w, /globe/poster.webp 1200w" sizes="(max-width: 900px) 60vw, 80vw" alt="" width={1200} height={1200} fetchPriority="high" />
     </div>
     <div ref={stage} className="globe-stage">
@@ -276,7 +279,6 @@ export function LandingHero() {
           <div className="place-card" role="region" aria-label="Chosen destination" aria-live="polite" data-open={selected ? "" : undefined} inert={!selected}>
             {selected && <>
               <figure key={selected.slug}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={photo?.src} alt={`${selected.name}, ${selected.country}`} width={850} height={500} />
                 <DestinationPhotoCredit photo={photo ?? undefined} />
               </figure>

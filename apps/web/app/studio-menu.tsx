@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
 import {
-  CalendarDays, CircleAlert, Clock3, Compass, GitCompareArrows, History, LayoutGrid, Luggage, Menu, Plus, Printer, Route, Settings,
+  CalendarDays, CircleAlert, Clock3, Compass, History, LayoutGrid, Luggage, Menu, Plus, Printer, Route, Settings,
   Ticket, Users, Wallet,
 } from "lucide-react";
 
@@ -13,7 +13,7 @@ const workspace = [
   { label: "Explore", href: "/explore", icon: Compass },
 ];
 
-// AI planning has no menu entry: the same planner is in the studio's assistant panel under "Planning tools".
+// Planning is the AI assistant in the studio; the old draft-days and planner pages are not linked here.
 const tripLinks = [
   { label: "Trip overview", path: "overview", icon: LayoutGrid },
   { label: "Trip mode", path: "today", icon: Clock3 },
@@ -22,7 +22,6 @@ const tripLinks = [
 ];
 // Folded away to keep the menu short; Commitments, Trip history and sharing also have buttons in the studio header.
 const moreTripLinks = [
-  { label: "Trip alternatives", path: "alternatives", icon: GitCompareArrows },
   { label: "Schedule check", path: "conflicts", icon: CircleAlert },
   { label: "Commitments", path: "commitments", icon: Ticket },
   { label: "People & sharing", path: "sharing", icon: Users },
