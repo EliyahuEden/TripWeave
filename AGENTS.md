@@ -21,7 +21,9 @@ plans and edits itineraries from real place, route and weather data.
     turned into each day's soft `plan_rules`. The checks, the server's gap filling and the model all read them; hard rules
     (real places, locked stops, opening hours, overlaps) never come from there. `change_review.py`: small or major AI change.
     `assistant_preview.py`: on a trip with stops, a turn edits a private copy; a major change waits there until applied.
-  - `provider_budget.py`: daily spending cap for paid APIs. `provider_http.py`: outbound HTTP helpers.
+  - `provider_budget.py`: daily spending cap for paid APIs, whole service and per account
+    (`TRIPWEAVE_PROVIDER_ACCOUNT_DAILY_MAX_MICROS`). `removal.py`: delete a trip or an account. `housekeeping.py`: hourly cleanup.
+    `operations.py`: rate limits per visitor (needs `TRIPWEAVE_GATEWAY_SECRET`, see `.env.example`). `provider_http.py`: outbound HTTP helpers.
 - `apps/web/app/`:
   - `studio.tsx`: the three-panel trip studio and its state. Its parts: `studio-stop.tsx` (a stop card and its travel leg),
     `studio-day-conditions.tsx` (weather and rain swap), `studio-forms.tsx`, `studio-boot.ts` (the first view's requests). `studio-map.tsx`, `street-map.tsx`, `coordinate-map.tsx`: the map (MapLibre with OpenStreetMap tiles).

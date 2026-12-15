@@ -1167,3 +1167,12 @@ button.tp-trip-dates:hover:not(:disabled) { background: var(--tp-hover); color: 
 }
 .tp-studio .tp-retimed .tp-link-button { margin-inline-start: 8px; }
 .tp-sample-dates { display: inline-block; flex: none; padding: 1px 8px; border: 1px solid #e7841b; border-radius: 999px; color: #8a4a06; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.place-search { display: grid; gap: 8px; margin-bottom: 12px; }
+.place-search-results { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.place-search-results button { display: grid; width: 100%; text-align: start; gap: 2px; }
+.place-search-results small { color: var(--tp-muted); }
+/* Phones: the menu lists every trip action with words, so the icon row only costs a line; days scroll sideways, not wrap. */
+@media (max-width: 720px) {
+  .tp-studio .tp-titlebar-actions > .tp-in-menu { display: none; }
+  .tp-studio .tp-day-pills[data-wrap] { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+}

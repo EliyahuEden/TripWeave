@@ -81,6 +81,7 @@ export default function Studio() {
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [expired, setExpired] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const interrupted = useRef<(() => void) | null>(null); // the edit a lapsed session stopped, run again after sign-in
   const dragId = useRef<string | null>(null);
   const [dropDate, setDropDate] = useState("");
@@ -666,6 +667,7 @@ export default function Studio() {
       setModal(null);
       setError("");
       setSignInRequired(false);
+      setConfirmDelete(false);
       interrupted.current = null;
       if (modal === "create") { setCreationDraft(undefined); setImportStart(false); setBriefStart(false); }
       const address = new URL(window.location.href);
@@ -682,6 +684,14 @@ export default function Studio() {
           name: "Lisbon itinerary", destinations: ["Lisbon"], start_date: "", end_date: "", timezone: "Europe/Lisbon",
         } : undefined)} defaultZone={defaultZone} onSave={saveTrip}
           action={modal === "trip" ? "Save trip details" : importStart ? "Continue to import" : briefStart ? "Continue to brief" : "Create trip"} busy={busy} />
+        {modal === "trip" && trip?.role === "owner" && (confirmDelete ? <div role="alert">
+          <p>Delete “{trip.name}” for good? {trip.activities.length ? `Its ${trip.activities.length} stops and ` : "Its "}history go too, and people you shared it with lose access.</p>
+          <button type="button" className="button secondary danger" disabled={busy} onClick={() => void run(async () => {
+            await request("/trips/" + trip.id, "DELETE", { revision: trip.revision });
+            router.replace("/trips");
+          }, true)}>Delete forever</button>
+          <button type="button" className="button quiet" disabled={busy} onClick={() => setConfirmDelete(false)}>Keep trip</button>
+        </div> : <button type="button" className="button quiet danger" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete trip</button>)}
         {modal === "trip" && trip?.role === "owner" && <button type="button" className="button quiet danger" disabled={busy}
           onClick={() => void run(async () => {
             sync(await request<Trip>("/trips/" + trip.id + "/archive", "POST", { revision: trip.revision }));
@@ -709,7 +719,7 @@ export default function Studio() {
           setModal(null);
           setNotice("Daily limits saved");
         }, true)} />}
-      {modal === "activity" && <ActivityForm activity={editing} catalog={cityCatalog} presetPlace={presetPlace} busy={busy}
+      {modal === "activity" && <ActivityForm tripId={preview ? undefined : trip?.id} activity={editing} catalog={cityCatalog} presetPlace={presetPlace} busy={busy}
         onAdd={(value: NewActivity) => updateActivity("POST", "", { ...value, day }, "Activity added", saved => {
           if (!presetPlace) return;
           const added = saved.activities.filter(item => item.day === day).at(-1);
@@ -813,12 +823,12 @@ export default function Studio() {
   </>;
   const tripActions = <>
     {preview && <button className="button secondary tp-copy-sample" onClick={copySample} disabled={busy}><Copy size={15} aria-hidden="true" /> <span className="tp-new-trip-label">Copy sample trip</span></button>}
-    {!preview && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("journey")} aria-label="Commitments" title="Commitments"><Ticket size={17} aria-hidden="true" /></button>}
-    {editable && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("import")} aria-label="Import visits" title="Import visits"><ListPlus size={17} aria-hidden="true" /></button>}
-    {editable && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("trip")} aria-label="Trip details" title="Trip details"><Pencil size={16} aria-hidden="true" /></button>}
-    {editable && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("history")} aria-label="Trip history" title="Trip history"><History size={17} aria-hidden="true" /></button>}
-    {editable && trip.role === "owner" && <button className="tp-icon-button" type="button" disabled={busy} onClick={() => open("access")} aria-label="People & sharing" title="People & sharing"><Share2 size={17} aria-hidden="true" /></button>}
-    {!preview && trip.activities.length > 0 && !trip.placeholder_dates && <a className="tp-icon-button" href={`/api/v1/trips/${trip.id}/calendar`} download
+    {!preview && <button className="tp-icon-button tp-in-menu" type="button" disabled={busy} onClick={() => open("journey")} aria-label="Commitments" title="Commitments"><Ticket size={17} aria-hidden="true" /></button>}
+    {editable && <button className="tp-icon-button tp-in-menu" type="button" disabled={busy} onClick={() => open("import")} aria-label="Import visits" title="Import visits"><ListPlus size={17} aria-hidden="true" /></button>}
+    {editable && <button className="tp-icon-button tp-in-menu" type="button" disabled={busy} onClick={() => open("trip")} aria-label="Trip details" title="Trip details"><Pencil size={16} aria-hidden="true" /></button>}
+    {editable && <button className="tp-icon-button tp-in-menu" type="button" disabled={busy} onClick={() => open("history")} aria-label="Trip history" title="Trip history"><History size={17} aria-hidden="true" /></button>}
+    {editable && trip.role === "owner" && <button className="tp-icon-button tp-in-menu" type="button" disabled={busy} onClick={() => open("access")} aria-label="People & sharing" title="People & sharing"><Share2 size={17} aria-hidden="true" /></button>}
+    {!preview && trip.activities.length > 0 && !trip.placeholder_dates && <a className="tp-icon-button tp-in-menu" href={`/api/v1/trips/${trip.id}/calendar`} download
       aria-label="Add to calendar" title="Add to calendar"><CalendarPlus size={17} aria-hidden="true" /></a>}
     {trip.archived && trip.role === "owner" && <button className="button secondary" disabled={busy}
       onClick={() => void run(async () => {

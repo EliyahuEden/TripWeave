@@ -2,6 +2,7 @@ import logging
 import os
 import signal
 from threading import Event
+from time import monotonic
 
 from redis import Redis
 from redis.exceptions import RedisError
@@ -11,6 +12,7 @@ from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from .database import database_url, make_engine
+from . import housekeeping
 from .planning_runs import run_once
 
 LOG = logging.getLogger("uvicorn.error")
@@ -34,9 +36,16 @@ def notify(redis: Redis | None):
             LOG.warning("planner wake signal unavailable; database polling will continue")
 
 
+TIDY_SECONDS = 3600
+
+
 def serve(engine: Engine, stop: Event, wake: Event, redis: Redis | None = None):
+    tidied = 0.0
     while not stop.is_set():
         try:
+            if monotonic() - tidied > TIDY_SECONDS:
+                tidied = monotonic()
+                LOG.info("housekeeping removed %s", housekeeping.clean(engine))
             if run_once(engine):
                 continue
         except SQLAlchemyError as exc:

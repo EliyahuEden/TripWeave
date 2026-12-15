@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openTools } from "./studio-tools";
+import { openTools, tripAction } from "./studio-tools";
 import { randomUUID } from "node:crypto";
 import type { Trip } from "../app/types";
 
@@ -294,7 +294,7 @@ test("invites a viewer, updates their role, and shares a separate read-only snap
   await page.goto("/samples/chengdu");
   await page.getByRole("button", { name: "Copy sample trip" }).click();
   await expect(page.getByText("Sample trip copied")).toBeVisible();
-  await page.getByRole("button", { name: "People & sharing" }).click();
+  await tripAction(page, "People & sharing");
   const access = page.getByRole("dialog");
   await access.getByRole("button", { name: "Create invitation" }).click();
   const invitationLink = await access.getByLabel("Invitation link", { exact: true }).inputValue();
@@ -326,7 +326,7 @@ test("invites a viewer, updates their role, and shares a separate read-only snap
     expect(await publicPage.evaluate(() => document.documentElement.scrollWidth === innerWidth)).toBeTruthy();
 
     await access.getByRole("button", { name: "Close dialog" }).click();
-    await page.getByRole("button", { name: "People & sharing" }).click();
+    await tripAction(page, "People & sharing");
     await access.getByLabel("Role for " + email).selectOption("editor");
     await expect(access.getByText("Role updated.", { exact: true })).toBeVisible();
     await joining.bringToFront();

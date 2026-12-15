@@ -6,6 +6,7 @@ and place cards. Every change goes through `itinerary_edits.apply`, which saves 
 traveller can keep the new version or return to the previous one.
 """
 
+import contextvars
 import json
 import logging
 import math
@@ -318,7 +319,8 @@ def plan_days(engine: Engine, trip_id: str, actor_id: str, requests: list[tuple[
         for day, text in requests:
             with remaining_lock:
                 remaining += 1
-            pool.submit(work, day, text)
+            pool.submit(contextvars.copy_context().run, work, day, text)  # each day spends from this account
+
         pool.shutdown(wait=False)
         results: dict[int, bool] = {}
         outcomes = {}
@@ -555,10 +557,12 @@ def _run_turn(engine: Engine, trip_id: str, actor_id: str, text: str, model: Cha
                               "output": json.dumps(result, ensure_ascii=False)[:60000]})
             if final is not None:
                 break
-    except provider_budget.DailyLimitReached:
+    except provider_budget.DailyLimitReached as limit:
         if turn.applied_revision is None:
             _drop_copy(engine, work)
-            yield {"type": "error", "message": "The AI assistant is paused until tomorrow (daily limit reached)."}
+            yield {"type": "error", "message": "You have used your planning allowance for today. It starts again tomorrow."
+                   if isinstance(limit, provider_budget.AccountLimitReached) else
+                   "The AI assistant is paused until tomorrow (daily limit reached)."}
             return
     except ProviderUnavailable:
         if turn.applied_revision is None:

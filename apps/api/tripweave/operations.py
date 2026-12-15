@@ -1,4 +1,5 @@
 import os
+from contextvars import ContextVar
 from datetime import timedelta
 
 from fastapi import HTTPException
@@ -11,10 +12,17 @@ from . import trips
 from .account_links import fingerprint
 from .models import AuditEvent, PlanningRun, ProviderDailyBudget, TripInvitation
 
-LIMITS = {"signup": (40, 3600), "login": (100, 60), "mail": (40, 600), "complete": (60, 60), "guest": (150, 600),
-          "brief": (60, 60), "place_reference": (30, 60), "walking_route": (1, 1),
-          "place_search": (120, 60), "place_photo": (900, 60), "day_routes": (300, 60),
-          "assistant": (60, 60)}
+# (maximum, seconds) for one visitor, and a much higher ceiling for the whole service as a backstop.
+LIMITS = {"signup": (10, 3600), "login": (20, 60), "mail": (10, 600), "complete": (20, 60), "guest": (20, 600),
+          "brief": (10, 60), "place_reference": (30, 60), "walking_route": (8, 60),
+          "place_search": (40, 60), "place_photo": (300, 60), "day_routes": (100, 60),
+          "assistant": (20, 60)}
+CEILINGS = {"signup": (500, 3600), "login": (1000, 60), "mail": (200, 600), "complete": (600, 60), "guest": (1000, 600),
+            "brief": (300, 60), "place_reference": (120, 60), "walking_route": (1, 1),  # the public routing server's limit
+            "place_search": (600, 60), "place_photo": (3000, 60), "day_routes": (1500, 60),
+            "assistant": (300, 60)}
+# Set per request from the web gateway (see main.request_policy). Unknown means only the ceilings apply.
+client_address: ContextVar[str | None] = ContextVar("tripweave_client", default=None)
 
 
 def rate_limit(redis: Redis | None, operation: str, email: str | None = None, *, required: bool = False):
@@ -22,10 +30,16 @@ def rate_limit(redis: Redis | None, operation: str, email: str | None = None, *,
         return
     if redis is None:
         raise HTTPException(503, "Account service is temporarily unavailable.")
-    maximum, seconds = LIMITS[operation]
+    maximum, seconds = CEILINGS[operation]
     keys = [(f"tripweave:auth:v1:{operation}", maximum, seconds)]
+    client = client_address.get()
+    if client is not None:
+        keys.append((f"tripweave:client:v1:{operation}:{fingerprint(client)}", *LIMITS[operation]))
     if email is not None and operation in {"login", "mail"}:
-        keys.append((f"tripweave:auth:v1:{operation}:{fingerprint(email.casefold())}", 8, 600))
+        # Tight for one visitor on one address, looser for the address alone, so a stranger cannot lock it out quickly.
+        mailbox = fingerprint(email.casefold())
+        keys.append((f"tripweave:auth:v1:{operation}:{mailbox}:{fingerprint(client or '')}", 8, 600))
+        keys.append((f"tripweave:auth:v1:{operation}:{mailbox}", 40, 600))
     if email is not None and operation == "brief":
         keys.append((f"tripweave:auth:v1:brief:{fingerprint(email.casefold())}", 3, 60))
     if email is not None and operation == "place_reference":

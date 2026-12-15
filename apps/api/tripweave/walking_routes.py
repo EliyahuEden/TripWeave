@@ -84,6 +84,30 @@ _routes: OrderedDict[tuple, tuple[float, WalkRoute | None]] = OrderedDict()
 _routes_lock = Lock()
 
 
+def cached(stops: list[Point]) -> WalkRoute | None:
+    """The answer already known for these stops, so asking again costs the shared server and the visitor nothing."""
+    key = tuple((round(lon, 5), round(lat, 5)) for lon, lat in stops)
+    with _routes_lock:
+        hit = _routes.get(key)
+        if hit and hit[0] > monotonic() and hit[1] is not None:
+            return hit[1]
+    return None
+
+
+_last_call = 0.0
+_gap = Lock()
+
+
+def _pause() -> None:
+    """One request a second to the free shared server from this process, whether or not a limiter is configured."""
+    global _last_call
+    with _gap:
+        wait = _last_call + 1.0 - monotonic()
+        if wait > 0:
+            sleep(wait)
+        _last_call = monotonic()
+
+
 def cached_preview(stops: list[Point]) -> WalkRoute:
     """`preview`, reusing the answer for the same stops (rounded to about a metre)."""
     key = tuple((round(lon, 5), round(lat, 5)) for lon, lat in stops)
@@ -95,6 +119,7 @@ def cached_preview(stops: list[Point]) -> WalkRoute:
                 raise ProviderUnavailable()
             return hit[1]
     try:
+        _pause()
         route = preview(stops)
     except ProviderUnavailable:
         _remember(key, None, FAILURE_SECONDS)

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { tripAction } from "./studio-tools";
 import type { Trip } from "../app/types";
 
 // What a traveller asks for and edits is what the app keeps and shows.
@@ -84,4 +85,46 @@ test("flexible dates are labelled until the traveller chooses", async ({ page })
   await page.reload();
   await expect(page.getByRole("heading", { name: "Flexible Porto" })).toBeVisible();
   await expect(page.getByText("Sample dates")).toHaveCount(0);
+});
+
+test("an owner can delete a trip", async ({ page }) => {
+  await signUp(page);
+  const trip = await tripWithStops(page, [["10:00", "Bookshop"]]);
+  await page.goto(`/trips/${trip.id}/studio`);
+  await tripAction(page, "Trip details");
+  const dialog = page.getByRole("dialog", { name: "Trip details" });
+  await dialog.getByRole("button", { name: "Delete trip" }).click();
+  await dialog.getByRole("button", { name: "Delete forever" }).click();
+  await expect(page).toHaveURL(/\/trips$/);
+  expect((await page.request.get(`/api/v1/trips/${trip.id}`)).status()).toBe(404);
+});
+
+test("an account can be deleted from settings", async ({ page }) => {
+  const account = await signUp(page);
+  await page.goto("/settings");
+  await page.getByText("Delete my account").click();
+  await page.getByLabel("Confirm your password").fill(account.password);
+  await page.getByRole("button", { name: "Delete everything" }).click();
+  await expect(page).toHaveURL(/\/sign-in$/); // like signing out
+  expect((await page.request.post("/api/v1/auth/login", { data: { email: account.email, password: account.password } })).status()).toBe(401);
+});
+
+test("private pages stay out of search, public ones are listed, and pages send security headers", async ({ page, request }) => {
+  const robots = await (await request.get("/robots.txt")).text();
+  expect(robots).toContain("Disallow: /trips");
+  expect(await (await request.get("/sitemap.xml")).text()).toContain("/explore/trips/rome");
+  const headers = (await request.get("/")).headers();
+  expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect(headers["x-content-type-options"]).toBe("nosniff");
+  await page.goto("/");
+  await expect(page.locator('meta[property="og:image"]')).toHaveCount(1);
+});
+
+test("a new trip takes its time zone from its destination", async ({ page }) => {
+  await signUp(page);
+  await page.goto("/studio?start=manual");
+  const dialog = page.getByRole("dialog", { name: /Create a trip/ });
+  await dialog.getByPlaceholder("City or country").fill("Lisbon");
+  await dialog.getByRole("button", { name: "Add destination" }).click();
+  await expect(dialog.getByLabel("Trip time zone")).toHaveValue("Europe/Lisbon");
 });

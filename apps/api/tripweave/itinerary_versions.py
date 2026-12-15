@@ -127,3 +127,32 @@ def restore_days(db: Session, trip: Trip, before: int, after: int, days: set, re
             place.recorded_at = datetime.fromisoformat(entry.place.recorded_at).astimezone(UTC).replace(tzinfo=None)
         db.add(Activity(trip_id=trip.id, place_id=place.id, **entry.model_dump(exclude={"id", "place"})))
     return trip
+
+
+def describe(db: Session, trip: Trip, revisions: list[int]) -> dict[int, str]:
+    """What each listed revision did to the stops, by name, for the revisions whose before and after are both still saved."""
+    wanted = {number for revision in revisions for number in (revision - 1, revision)}
+    saved = {row.revision: {item["activity"]["id"]: item["activity"] for item in row.activities}
+             for row in db.scalars(select(ItineraryVersion).where(ItineraryVersion.trip_id == trip.id,
+                                                                 ItineraryVersion.revision.in_(wanted)))}
+    current = {}
+    if trip.revision in revisions:
+        rows = db.execute(select(Activity, Place).join(Place, Place.id == Activity.place_id)
+                          .where(Activity.trip_id == trip.id)).all()
+        current = {activity.id: {"id": activity.id, "day": str(activity.day), "start_time": str(activity.start_time or ""),
+                                 "position": activity.position, "place": {"name": place.name}} for activity, place in rows}
+        saved.setdefault(trip.revision, current)
+    found = {}
+    for revision in revisions:
+        before, after = saved.get(revision - 1), saved.get(revision)
+        if before is None or after is None:
+            continue
+        added = [after[key]["place"]["name"] for key in after.keys() - before.keys()]
+        removed = [before[key]["place"]["name"] for key in before.keys() - after.keys()]
+        moved = [after[key]["place"]["name"] for key in after.keys() & before.keys()
+                 if any(str(after[key].get(field) or "") != str(before[key].get(field) or "") for field in ("day", "position", "start_time"))]
+        parts = [f"{label} {', '.join(sorted(names)[:3])}{' and more' if len(names) > 3 else ''}"
+                 for label, names in (("Added", added), ("Removed", removed), ("Moved or retimed", moved)) if names]
+        if parts:
+            found[revision] = " · ".join(parts)
+    return found

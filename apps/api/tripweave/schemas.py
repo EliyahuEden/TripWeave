@@ -71,6 +71,7 @@ class PlaceInput(Payload):
     category: Category = "Other"
     latitude: float | None = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
     longitude: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+    provider_place_id: str | None = Field(default=None, min_length=1, max_length=300, pattern=r"^[A-Za-z0-9_-]+$")
 
     @model_validator(mode="after")
     def complete_coordinates(self):

@@ -21,6 +21,7 @@ export function TravelSettings() {
   const [status, setStatus] = useState("");
   const [signIn, setSignIn] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [password, setPassword] = useState("");
 
   useEffect(() => {
     let current = true;
@@ -69,6 +70,19 @@ export function TravelSettings() {
     } catch (cause) {
       setFailure(cause instanceof Error ? cause.message : "Could not export your data.");
     } finally { setBusy(false); }
+  }
+
+  async function deleteAccount() {
+    setBusy(true);
+    setFailure("");
+    try {
+      await request("/account/delete", "POST", { password });
+      await endSession();
+      router.replace("/");
+    } catch (cause) {
+      setFailure(cause instanceof Error ? cause.message : "Could not delete the account.");
+      setBusy(false);
+    }
   }
 
   async function signOut() {
@@ -132,6 +146,17 @@ export function TravelSettings() {
         <button type="button" className="button secondary" disabled={busy} onClick={() => void downloadData()}>Download profile</button>
         <button type="button" className="button secondary" disabled={busy} onClick={() => void downloadData(true)}>Download trip archive</button>
       </div>
+    </section>
+    <section className="atlas-panel" aria-labelledby="settings-delete">
+      <h2 id="settings-delete">Delete account</h2>
+      <p className="atlas-muted">This deletes your trips, drafts and saved places for good, and the people you shared trips with lose access. Download your archive first if you want a copy.</p>
+      <details>
+        <summary>Delete my account</summary>
+        {identity?.email && <label>Confirm your password<input type="password" autoComplete="current-password" value={password}
+          onChange={event => setPassword(event.target.value)} /></label>}
+        <button type="button" className="button secondary danger" disabled={busy || (Boolean(identity?.email) && !password)}
+          onClick={() => void deleteAccount()}>Delete everything</button>
+      </details>
     </section>
     <div className="atlas-form-actions">
       <button className="button primary" disabled={busy}>Save changes</button>

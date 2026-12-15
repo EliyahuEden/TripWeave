@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { tripAction } from "./studio-tools";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import type { Trip } from "../app/types";
@@ -78,7 +79,7 @@ test("compares and approves saved visits in a city outside the sample catalog", 
 test("reviews a pasted fixed visit before applying and shows it in full trip mode", async ({ page }) => {
   const trip = await makeTrip(page);
   await page.goto("/trips/" + trip.id + "/studio");
-  await page.getByRole("button", { name: "Import visits" }).click();
+  await tripAction(page, "Import visits");
   const dialog = page.getByRole("dialog", { name: "Import an itinerary" });
   await dialog.getByLabel("Paste itinerary rows").fill("2027-05-11\t10:00\t60\tCoffee tour\tfixed");
   await dialog.getByRole("button", { name: "Preview import" }).click();
@@ -101,7 +102,7 @@ test("reviews a pasted fixed visit before applying and shows it in full trip mod
 test("records a cross-zone transfer, shows its revision, and reads it in Trip Mode", async ({ page }) => {
   const trip = await makeTrip(page);
   await page.goto("/trips/" + trip.id + "/studio");
-  await page.getByRole("button", { name: "Commitments", exact: true }).click();
+  await tripAction(page, "Commitments");
   const details = page.getByRole("dialog", { name: "Commitments" });
   await details.getByText("Add a fixed commitment", { exact: true }).click();
   await details.getByLabel("Commitment name").fill("Flight to New York");
@@ -111,7 +112,7 @@ test("records a cross-zone transfer, shows its revision, and reads it in Trip Mo
   await details.getByRole("button", { name: "Save commitment" }).click();
   await expect(details.getByText("Flight to New York", { exact: true })).toBeVisible();
   await details.getByRole("button", { name: "Close dialog" }).click();
-  await page.getByRole("button", { name: "Trip history", exact: true }).click();
+  await tripAction(page, "Trip history");
   await expect(page.getByRole("dialog", { name: "Trip history" }).getByText("Added a fixed commitment", { exact: true })).toBeVisible();
   await page.getByRole("dialog", { name: "Trip history" }).getByRole("button", { name: "Close dialog" }).click();
   await page.goto("/trips/" + trip.id + "/today");
@@ -384,7 +385,7 @@ test("continues a selected planning run on another day", async ({ page }) => {
 test("imports a CSV with a quoted place name through preview and approval", async ({ page }) => {
   const trip = await makeTrip(page);
   await page.goto("/trips/" + trip.id + "/studio");
-  await page.getByRole("button", { name: "Import visits" }).click();
+  await tripAction(page, "Import visits");
   const dialog = page.getByRole("dialog", { name: "Import an itinerary" });
   await dialog.getByLabel("Itinerary file").setInputFiles({
     name: "visits.csv", mimeType: "text/csv",

@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { dateLabel, dateRange, request, timezoneForDay, type Commitment, type CommitmentCategory, type Trip } from "./types";
 
 type Detail = { revision: number; items: Commitment[] };
-export type Change = { revision: number; action: string; actor: string; recorded_at: string };
+export type Change = { revision: number; action: string; actor: string; recorded_at: string; detail?: string };
 
 const commitmentCategories: Record<CommitmentCategory, string> = {
   flight: "Flight", train: "Train", road: "Road", ferry: "Ferry", lodging: "Lodging check-in",
@@ -167,7 +167,7 @@ export function JourneyDetails({ trip, editable, onTrip, onBusy, view, headingLe
       <summary>Revision history</summary>
       {!history && !error && <p role="status">Loading history...</p>}
       <ol className="access-list">{history?.map(change => <li key={change.revision}>
-        <div><strong>{historyActions[change.action] ?? "Changed the trip"}</strong>
+        <div><strong>{change.detail ?? historyActions[change.action] ?? "Changed the trip"}</strong>
           <small>{change.actor} · Revision {change.revision} · {new Date(change.recorded_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</small></div>
       </li>)}</ol>
       {history?.length && olderAvailable ? <button className="button secondary" disabled={pending}

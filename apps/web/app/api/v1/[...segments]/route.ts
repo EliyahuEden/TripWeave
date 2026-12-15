@@ -33,6 +33,18 @@ async function proxy(request: NextRequest, context: { params: Promise<{ segments
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  // Which visitor this is, for rate limits. The host's proxy appends the address it saw, so only the entry it added
+  // is believed: TRIPWEAVE_TRUSTED_PROXY_HOPS counts from the right.
+  const addressHeader = process.env.TRIPWEAVE_CLIENT_IP_HEADER;
+  const secret = process.env.TRIPWEAVE_GATEWAY_SECRET;
+  if (addressHeader && secret) {
+    const chain = (request.headers.get(addressHeader) ?? "").split(",").map(part => part.trim()).filter(Boolean);
+    const client = chain.at(-Number(process.env.TRIPWEAVE_TRUSTED_PROXY_HOPS ?? 1));
+    if (client) {
+      headers.set("x-tripweave-gateway", secret);
+      headers.set("x-tripweave-client", client);
+    }
+  }
   const method = request.method;
   const path = segments.join("/");
   // The assistant streams progress for up to a few minutes; a place photo answers with a redirect to Google's image host.

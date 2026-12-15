@@ -22,6 +22,15 @@ class User(Base):
     travel_settings: Mapped[dict | None] = mapped_column(JSON)
 
 
+class ProviderAccountBudget(Base):
+    __tablename__ = "provider_account_budget"
+    __table_args__ = (CheckConstraint("reserved_micros >= 0", name="nonnegative_account_reservations"),)
+
+    date: Mapped[calendar_date] = mapped_column(primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    reserved_micros: Mapped[int] = mapped_column(BigInteger)
+
+
 class ProviderDailyBudget(Base):
     __tablename__ = "provider_daily_budget"
     __table_args__ = (CheckConstraint("reserved_micros >= 0", name="nonnegative_provider_reservations"),)

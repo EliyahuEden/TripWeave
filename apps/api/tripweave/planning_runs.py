@@ -293,7 +293,8 @@ def execute(engine: Engine, run_id: str, token: str):
 
         def charge(key, units=1, max_timeout=2.5):
             budget()
-            provider_budget.reserve(engine, key, units)
+            with provider_budget.on_account(run.actor_id):
+                provider_budget.reserve(engine, key, units)
             return budget(max_timeout)
 
         try:

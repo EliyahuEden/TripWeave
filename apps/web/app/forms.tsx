@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { blankTripPreferences, TripDateFields, TripPreferenceFields } from "./trip-preferences";
 import { X } from "lucide-react";
-import { categories, type Activity, type ActivityDetails, type PlaceInput, type SamplePlace, type TripInput } from "./types";
+import { categories, request, type Activity, type ActivityDetails, type PlaceInput, type SamplePlace, type TripInput } from "./types";
 
 export function Dialog({ title, children, onClose, busy }: { title: string; children: ReactNode; onClose: () => void; busy: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -43,6 +43,20 @@ export function TripForm({ trip, onSave, busy, action, defaultZone }: {
     setDestinationIdea("");
   }
   const [preferences, setPreferences] = useState(trip?.preferences ?? blankTripPreferences);
+  const [zone, setZone] = useState(trip?.timezone || defaultZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const zoneTyped = useRef(Boolean(trip));
+  const first = destinations[0];
+  // The trip's time zone follows its first destination, until the traveller types their own.
+  useEffect(() => {
+    if (!first || zoneTyped.current) return;
+    let live = true;
+    const name = first.split(",")[0].trim().toLowerCase();
+    request<{ name: string; timezone: string }[]>("/destinations/search?q=" + encodeURIComponent(first)).then(found => {
+      const match = found.find(city => city.name.toLowerCase() === name) ?? found[0];
+      if (live && match && !zoneTyped.current) setZone(match.timezone);
+    }, () => {});
+    return () => { live = false; };
+  }, [first]);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -80,7 +94,7 @@ export function TripForm({ trip, onSave, busy, action, defaultZone }: {
     <TripDateFields start={start} end={end} month={preferences.flexible_month} onChange={(start, end, month) => {
       setStart(start); setEnd(end); setPreferences(current => ({ ...current, flexible_month: month }));
     }} />
-    <label>Trip time zone<input name="timezone" defaultValue={trip?.timezone || defaultZone || Intl.DateTimeFormat().resolvedOptions().timeZone}
+    <label>Trip time zone<input name="timezone" value={zone} onChange={event => { zoneTyped.current = true; setZone(event.target.value); }}
       maxLength={80} required placeholder="Asia/Shanghai" list="time-zone-options" autoComplete="off" /></label>
     <TimeZoneOptions />
     <TripPreferenceFields value={preferences} onChange={setPreferences} includeSchedule />
@@ -96,8 +110,8 @@ export function TimeZoneOptions() {
 
 export type NewActivity = ActivityDetails & ({ place: PlaceInput } | { sample_id: string });
 
-export function ActivityForm({ activity, catalog, onAdd, onEdit, busy, presetPlace }: {
-  activity?: Activity; catalog: SamplePlace[]; presetPlace?: string; onAdd: (value: NewActivity) => void;
+export function ActivityForm({ activity, catalog, onAdd, onEdit, busy, presetPlace, tripId }: {
+  tripId?: string; activity?: Activity; catalog: SamplePlace[]; presetPlace?: string; onAdd: (value: NewActivity) => void;
   onEdit: (value: ActivityDetails) => void; busy: boolean;
 }) {
   const [sampleId, setSampleId] = useState(presetPlace ?? "");
@@ -105,6 +119,41 @@ export function ActivityForm({ activity, catalog, onAdd, onEdit, busy, presetPla
     catalog.find(place => place.id === presetPlace)?.duration_minutes ?? 60);
   const [start, setStart] = useState(activity?.start_time?.slice(0, 5) || "");
   const [locked, setLocked] = useState(activity?.locked ?? false);
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState<PlaceInput["category"]>("Other");
+  const [coordinates, setCoordinates] = useState<{ latitude: string; longitude: string }>({ latitude: "", longitude: "" });
+  const [picked, setPicked] = useState<{ id: string; address?: string | null }>();
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<{ provider_id: string; name: string; latitude: number; longitude: number; category?: string | null;
+    address?: string | null; rating?: number | null }[]>();
+  const [searching, setSearching] = useState(false);
+  const [searchNote, setSearchNote] = useState("");
+
+  async function search() {
+    if (!tripId || query.trim().length < 2) return;
+    setSearching(true);
+    setSearchNote("");
+    try {
+      const result = await request<{ available: boolean; places: NonNullable<typeof found>; message?: string | null }>(
+        `/trips/${tripId}/places/search`, "POST", { query: query.trim(), limit: 6, radius_meters: 8000 });
+      setFound(result.places);
+      if (!result.available) setSearchNote((result.message ?? "Place search is off.") + " Enter the place below.");
+      else if (!result.places.length) setSearchNote("No places found. Try another name, or enter it below.");
+    } catch (cause) {
+      setSearchNote((cause instanceof Error ? cause.message : "Search is unavailable.") + " You can still enter the place below.");
+    } finally { setSearching(false); }
+  }
+
+  function choose(place: NonNullable<typeof found>[number]) {
+    const kind = (place.category ?? "Sightseeing") as PlaceInput["category"];
+    setName(place.name);
+    setCategory(kind);
+    setCoordinates({ latitude: String(place.latitude), longitude: String(place.longitude) });
+    setPicked({ id: place.provider_id, address: place.address });
+    setDuration(kind === "Food" ? 75 : 90);
+    setFound(undefined);
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -115,10 +164,24 @@ export function ActivityForm({ activity, catalog, onAdd, onEdit, busy, presetPla
       name: String(data.get("place")), category: data.get("category") as PlaceInput["category"],
       latitude: data.get("latitude") ? Number(data.get("latitude")) : null,
       longitude: data.get("longitude") ? Number(data.get("longitude")) : null,
+      ...(picked ? { provider_place_id: picked.id } : {}),
     } });
   }
   return <form onSubmit={submit}>
     {activity ? <p className="form-description">{activity.place.name}</p> : <>
+      {tripId && !sampleId && <div className="place-search" role="search">
+        <label>Search for a place<input value={query} maxLength={120} placeholder="e.g. Livraria Lello, or ramen near the hotel" data-dialog-initial
+          onChange={event => setQuery(event.target.value)}
+          onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void search(); } }} /></label>
+        <button type="button" className="button secondary" disabled={searching || query.trim().length < 2} onClick={() => void search()}>
+          {searching ? "Searching…" : "Search"}</button>
+        {searchNote && <p role="status">{searchNote}</p>}
+        {found && found.length > 0 && <ul className="place-search-results" aria-label="Places found">{found.map(place => <li key={place.provider_id}>
+          <button type="button" className="button quiet" onClick={() => choose(place)}>
+            <strong>{place.name}</strong><small>{[place.category, place.rating ? `${place.rating.toFixed(1)} ★` : "", place.address].filter(Boolean).join(" · ")}</small>
+          </button></li>)}</ul>}
+        {picked && <p role="status">Chosen from Google Maps: <strong>{name}</strong>{picked.address ? ` · ${picked.address}` : ""}</p>}
+      </div>}
       <label>Place source<select value={sampleId} onChange={event => {
         setSampleId(event.target.value);
         setDuration(catalog.find(place => place.id === event.target.value)?.duration_minutes ?? 60);
@@ -128,12 +191,15 @@ export function ActivityForm({ activity, catalog, onAdd, onEdit, busy, presetPla
       </select></label>
       {!sampleId && <>
         <div className="form-pair">
-          <label>Place name<input name="place" required maxLength={120} /></label>
-          <label>Category<select name="category" defaultValue="Other">{categories.map(category => <option key={category}>{category}</option>)}</select></label>
+          <label>Place name<input name="place" required maxLength={120} value={name}
+            onChange={event => { setName(event.target.value); setPicked(undefined); }} /></label>
+          <label>Category<select name="category" value={category} onChange={event => setCategory(event.target.value as PlaceInput["category"])}>{categories.map(category => <option key={category}>{category}</option>)}</select></label>
         </div>
         <div className="form-pair">
-          <label>Latitude <small>optional</small><input type="number" step="any" min="-90" max="90" name="latitude" /></label>
-          <label>Longitude <small>optional</small><input type="number" step="any" min="-180" max="180" name="longitude" /></label>
+          <label>Latitude <small>optional</small><input type="number" step="any" min="-90" max="90" name="latitude" value={coordinates.latitude}
+            onChange={event => { setCoordinates({ ...coordinates, latitude: event.target.value }); setPicked(undefined); }} /></label>
+          <label>Longitude <small>optional</small><input type="number" step="any" min="-180" max="180" name="longitude" value={coordinates.longitude}
+            onChange={event => { setCoordinates({ ...coordinates, longitude: event.target.value }); setPicked(undefined); }} /></label>
         </div>
       </>}
     </>}

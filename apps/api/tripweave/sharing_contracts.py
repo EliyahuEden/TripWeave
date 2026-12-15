@@ -26,6 +26,7 @@ class HistoryEvent(BaseModel):
     action: str
     actor: str
     recorded_at: datetime
+    detail: str | None = Field(default=None, exclude_if=lambda value: value is None)  # which stops, when it can be told
 
 
 class MemberView(BaseModel):

@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from . import account_links, city_index, local_env, planner_worker, routes, schemas, trips
+from . import account_links, city_index, local_env, operations, planner_worker, provider_budget, routes, schemas, trips
 from .database import database_url, expected_schema_heads, make_engine
 from .models import LoginSession, Trip, User
 from .routes.context import COOKIE, SESSION_LENGTH, AppContext, passwords, token_digest
@@ -45,10 +45,14 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
             (parts.username or parts.password or parts.path or parts.query or parts.fragment)
             for origin in allowed_origins
         )
+        if os.getenv("TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS") and not os.getenv(provider_budget.ACCOUNT_MAX):
+            raise RuntimeError(f"Production with paid providers requires {provider_budget.ACCOUNT_MAX}, so one account cannot use the whole day.")
         if not (secure and require_verified and https_origins and not embedded_planner
                 and os.getenv("TRIPWEAVE_RATE_LIMITS") == "1" and os.getenv("REDIS_URL")):
             raise RuntimeError("Production requires secure cookies, verified email, HTTPS origins, Redis rate limits and an external planner.")
     cookie = "__Host-tripweave_session" if production else COOKIE
+    # Only a request carrying this secret may say which visitor it is for, so a direct caller cannot pick its own.
+    gateway_secret = os.getenv("TRIPWEAVE_GATEWAY_SECRET", "")
     worker_wake = Event()
     redis = planner_worker.connect_signal()
 
@@ -80,6 +84,9 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
         request_id = uuid4().hex
         start = perf_counter()
         origin = request.headers.get("origin")
+        trusted = gateway_secret and secrets.compare_digest(
+            request.headers.get("x-tripweave-gateway", "").encode(), gateway_secret.encode())
+        operations.client_address.set(request.headers.get("x-tripweave-client") if trusted else None)
         if request.method in {"POST", "PUT", "PATCH", "DELETE"} and (production or origin) and origin not in allowed_origins:
             response = JSONResponse({"detail": "Request origin is not allowed."}, status_code=403)
         else:
@@ -111,7 +118,12 @@ def create_app(url: str | None = None, *, embedded_planner: bool | None = None,
             raise HTTPException(401, "Verify your email before signing in.")
         return user
 
-    Actor = Annotated[User, Depends(current_user)]
+    async def acting_user(user: Annotated[User, Depends(current_user)]) -> User:
+        # An async step runs in the request's own context, so the account is known to everything the request starts.
+        provider_budget.account.set(user.id)
+        return user
+
+    Actor = Annotated[User, Depends(acting_user)]
 
     def set_session(db: Session, request: Request, response: Response, user: User):
         previous = request.cookies.get(cookie)

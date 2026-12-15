@@ -2,10 +2,16 @@
 
 from datetime import date, time
 
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from test_studio import TRIP, create, studio  # noqa: F401  (the fixture)
 
-from tripweave import planning_style
+from tripweave import operations, planning_style
+from tripweave.database import make_engine
+from tripweave.models import ProviderDailyBudget, Trip
 from tripweave.day_order import CannotFit, Timed, retime, tidy
 from tripweave.feasibility import Stop
 from tripweave.starter_contracts import StarterBrief
@@ -120,3 +126,146 @@ def test_placeholder_dates_stay_labelled_until_the_traveller_chooses(studio):
         again = client.post(path + "/dates", json={"revision": chosen["revision"], "start_date": "2027-07-01"})
         assert again.status_code == 409
         assert "placeholder_dates" not in create(client)
+
+
+class CountingRedis:
+    def __init__(self):
+        self.counts, self.queued = {}, []
+
+    def pipeline(self):
+        self.queued = []
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def incr(self, key):
+        self.counts[key] = self.counts.get(key, 0) + 1
+        self.queued.append(self.counts[key])
+
+    def expire(self, *_, **__):
+        self.queued.append(True)
+
+    def execute(self):
+        return self.queued
+
+
+def test_one_visitor_reaching_a_limit_leaves_others_able_to_sign_up(monkeypatch):
+    monkeypatch.setenv("TRIPWEAVE_RATE_LIMITS", "1")
+    redis = CountingRedis()
+    operations.client_address.set("203.0.113.1")
+    for _ in range(operations.LIMITS["signup"][0]):
+        operations.rate_limit(redis, "signup")
+    with pytest.raises(HTTPException) as refused:
+        operations.rate_limit(redis, "signup")
+    assert refused.value.status_code == 429
+    operations.client_address.set("203.0.113.2")
+    operations.rate_limit(redis, "signup")
+    operations.client_address.set(None)
+
+
+def test_one_account_cannot_use_the_days_whole_budget(tmp_path, monkeypatch):
+    from tripweave import provider_budget
+    from tripweave.database import make_engine
+    from tripweave.models import Base, User
+
+    engine = make_engine(f"sqlite:///{(tmp_path / 'budget.sqlite3').as_posix()}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        db.add_all([User(id="a"), User(id="b")])
+        db.commit()
+    monkeypatch.setenv("TEST_COST", "1000")
+    monkeypatch.setenv("TRIPWEAVE_PROVIDER_DAILY_MAX_MICROS", "10000")
+    monkeypatch.setenv(provider_budget.ACCOUNT_MAX, "2500")
+    with provider_budget.on_account("a"):
+        provider_budget.reserve(engine, "TEST_COST", 2)
+        with pytest.raises(provider_budget.AccountLimitReached):
+            provider_budget.reserve(engine, "TEST_COST", 1)
+    with provider_budget.on_account("b"):
+        provider_budget.reserve(engine, "TEST_COST", 2)
+    with Session(engine) as db:
+        # The refused reservation was given back to the service's total.
+        assert db.scalar(select(ProviderDailyBudget.reserved_micros)) == 4000
+
+
+def test_deleting_a_trip_and_an_account_removes_their_data(studio):
+    app, url = studio
+    credentials = {"email": "leaving@example.com", "password": "a-long-test-password"}
+    with TestClient(app) as owner, TestClient(app) as friend:
+        assert owner.post("/api/v1/auth/signup", json=credentials).status_code == 201
+        friend.post("/api/v1/auth/guest")
+        kept = add(owner, create(owner), "Museum", "10:00")
+        doomed = add(owner, create(owner), "Park", "11:00")
+        stale = owner.request("DELETE", f"/api/v1/trips/{doomed['id']}", json={"revision": doomed["revision"] - 1})
+        assert stale.status_code == 409
+        assert owner.request("DELETE", f"/api/v1/trips/{doomed['id']}", json={"revision": doomed["revision"]}).status_code == 204
+        assert owner.get(f"/api/v1/trips/{doomed['id']}").status_code == 404
+        invite = owner.post(f"/api/v1/trips/{kept['id']}/invitations", json={"role": "editor"}).json()
+        assert friend.post("/api/v1/auth/signup", json={"email": "friend@example.com", "password": "a-long-test-password"}).status_code == 201
+        assert friend.post("/api/v1/invitations/redeem", json={"token": invite["token"]}).status_code == 200
+        assert friend.request("DELETE", f"/api/v1/trips/{kept['id']}", json={"revision": kept["revision"]}).status_code == 403
+
+        assert owner.post("/api/v1/account/delete", json={"password": "wrong password"}).status_code == 403
+        assert owner.post("/api/v1/account/delete", json={"password": credentials["password"]}).status_code == 204
+        assert owner.get("/api/v1/trips").status_code == 401
+        assert friend.get(f"/api/v1/trips/{kept['id']}").status_code == 404
+        assert TestClient(app).post("/api/v1/auth/login", json=credentials).status_code == 401
+    with Session(make_engine(url)) as db:
+        assert db.scalar(select(Trip.id).where(Trip.name == TRIP["name"])) is None
+
+
+def test_a_busy_model_service_is_asked_once_more(monkeypatch):
+    from tripweave import assistant_model
+    from tripweave.provider_http import ProviderUnavailable
+
+    calls = []
+
+    def flaky(url, body, headers, timeout, *, limit):
+        calls.append(timeout)
+        if len(calls) == 1:
+            raise ProviderUnavailable(http_status=429)
+        return {"status": "completed", "output": [], "usage": {}}
+
+    monkeypatch.setattr(assistant_model, "post_json", flaky)
+    monkeypatch.setattr(assistant_model, "RETRY_WAIT", 0)
+    assert assistant_model.OpenAIChat("m", "k", None).respond("x", [], [], False, 60)[0] == []
+    assert len(calls) == 2
+    calls.clear()
+    monkeypatch.setattr(assistant_model, "post_json", lambda *a, **k: (_ for _ in ()).throw(ProviderUnavailable(http_status=400)))
+    with pytest.raises(ProviderUnavailable):
+        assistant_model.OpenAIChat("m", "k", None).respond("x", [], [], False, 60)
+
+
+def test_housekeeping_removes_only_what_nobody_needs(studio):
+    from datetime import timedelta
+
+    from tripweave import housekeeping, trips
+    from tripweave.models import LoginSession, User
+
+    app, url = studio
+    with TestClient(app) as client:
+        client.post("/api/v1/auth/guest")
+        create(client)
+        engine = make_engine(url)
+        with Session(engine) as db:
+            db.add(User(id="lonely"))
+            db.commit()
+            db.add(LoginSession(token_hash="old", user_id="lonely", expires_at=trips.now() - timedelta(days=1)))
+            db.commit()
+        found = housekeeping.clean(engine)
+        assert found["sessions"] == 1 and found["guests"] == 1
+        assert client.get("/api/v1/trips").status_code == 200  # the guest with a trip is untouched
+
+
+def test_history_names_the_stops_a_change_touched(studio):
+    app, _ = studio
+    with TestClient(app) as client:
+        client.post("/api/v1/auth/guest")
+        trip = add(client, create(client), "Obor Market", "10:00")
+        history = client.get(f"/api/v1/trips/{trip['id']}/history").json()
+        assert history[0]["detail"] == "Added Obor Market"
+        gone = client.request("DELETE", f"/api/v1/trips/{trip['id']}/activities/{trip['activities'][0]['id']}", json={"revision": trip["revision"]})
+        assert client.get(f"/api/v1/trips/{trip['id']}/history").json()[0]["detail"] == "Removed Obor Market"

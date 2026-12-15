@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { LinkShell, watchLinkChange } from "../link-shell";
 import { tripReturn } from "../journey-routes";
-import { request } from "../types";
+import { request, signedIn } from "../types";
 import { PasswordField } from "../password-field";
 
 export function AccountLinks() {
@@ -18,6 +18,8 @@ export function AccountLinks() {
   useEffect(() => {
     const match = /^(confirm|reset)\.([0-9a-f]{64})$/.exec(window.location.hash.slice(1));
     if (match) setLink({ purpose: match[1] === "confirm" ? "confirm" : "reset", token: match[2] });
+    // Someone already signed in has nothing to recover: their account is in Settings.
+    else void signedIn().then(known => { if (known) router.replace("/settings"); }, () => {});
     return watchLinkChange();
   }, []);
 

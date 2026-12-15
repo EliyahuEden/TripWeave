@@ -81,7 +81,7 @@ export function ItineraryVersions({ trip, onTrip }: { trip: Trip; onTrip: (trip:
         {versions?.map(version => <li key={version}><button type="button" className="button secondary"
           aria-pressed={selected?.revision === version} disabled={pending} onClick={() => void view(version)}>
           <History size={15} aria-hidden="true" /><span className="version-label">Revision {version}
-            {changes.get(version) && <small>{historyActions[changes.get(version)!.action] ?? "Changed the trip"} · {
+            {changes.get(version) && <small>{changes.get(version)!.detail ?? historyActions[changes.get(version)!.action] ?? "Changed the trip"} · {
               new Date(changes.get(version)!.recorded_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
             }</small>}</span>
         </button></li>)}

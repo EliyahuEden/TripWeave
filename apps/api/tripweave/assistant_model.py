@@ -1,6 +1,7 @@
 """The chat model behind the assistant: the OpenAI Responses API client, its usage and cost settings."""
 
 import os
+from time import monotonic, sleep
 from typing import Protocol
 
 from pydantic import BaseModel
@@ -12,6 +13,8 @@ CALL_COST = "TRIPWEAVE_ASSISTANT_CALL_MAX_MICROS"
 
 
 MAX_REPLY_BYTES = 2_000_000
+RETRYABLE = {429, 500, 502, 503, 504}
+RETRY_WAIT = 1.5  # seconds before the second try
 
 
 REASONING_EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh"}
@@ -36,6 +39,18 @@ class OpenAIChat:
         self._key = key
         self.effort = effort
 
+    def _post(self, url: str, body: dict, timeout: float):
+        """One call, tried again once after a short wait when the service is busy or briefly down."""
+        started = monotonic()
+        try:
+            return post_json(url, body, {"Authorization": f"Bearer {self._key}"}, timeout, limit=MAX_REPLY_BYTES)
+        except ProviderUnavailable as error:
+            left = timeout - (monotonic() - started) - RETRY_WAIT
+            if error.http_status not in RETRYABLE or left < 10:
+                raise
+        sleep(RETRY_WAIT)
+        return post_json(url, body, {"Authorization": f"Bearer {self._key}"}, left, limit=MAX_REPLY_BYTES)
+
     def with_effort(self, effort: str | None) -> "OpenAIChat":
         """The same model with another reasoning level, for the one call that lays out a whole trip."""
         return OpenAIChat(self.model, self._key, effort if effort in REASONING_EFFORTS else self.effort)
@@ -50,8 +65,7 @@ class OpenAIChat:
             **({"reasoning": {"effort": self.effort}} if self.effort else {}),
         }
         url = base_url("TRIPWEAVE_OPENAI_URL", "https://api.openai.com/v1") + "/responses"
-        reply = post_json(url, body, {"Authorization": f"Bearer {self._key}"},
-                          timeout, limit=MAX_REPLY_BYTES)
+        reply = self._post(url, body, timeout)
         if not isinstance(reply, dict) or not isinstance(reply.get("output"), list):
             raise ProviderUnavailable()
         raw = reply.get("usage") or {}

@@ -13,3 +13,13 @@ export async function showView(page: Page, name: "AI" | "List" | "Map") {
   if ((page.viewportSize()?.width ?? 1440) > 720) return;
   await page.getByRole("group", { name: "Studio view" }).getByRole("button", { name, exact: true }).click();
 }
+
+/** Opens one of the trip's actions (Commitments, Trip details, ...). On a phone they live in the menu, with words. */
+export async function tripAction(page: Page, name: string) {
+  if ((page.viewportSize()?.width ?? 1440) > 720) {
+    await page.getByRole("button", { name, exact: true }).first().click();
+    return;
+  }
+  await page.locator("details.tp-menu summary:visible").first().click();
+  await page.getByRole("navigation", { name: "Trip actions" }).getByRole("button", { name }).click();
+}

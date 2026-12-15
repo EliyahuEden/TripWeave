@@ -5,7 +5,7 @@ from datetime import UTC
 from fastapi import FastAPI, HTTPException, Response
 from sqlalchemy import func, select
 
-from .. import commitments, intercity, itinerary_versions, schemas, sharing, sharing_contracts, travel_management, trip_calendar, trip_copy, trip_dates, trips
+from .. import commitments, intercity, itinerary_versions, schemas, sharing, sharing_contracts, travel_management, trip_calendar, removal, trip_copy, trip_dates, trips
 from .context import AppContext
 from ..models import Activity, AuditEvent, Trip, TripMember, User
 
@@ -79,16 +79,18 @@ def register(app: FastAPI, ctx: AppContext) -> None:
 
     @app.get("/api/v1/trips/{trip_id}/history")
     def trip_history(trip_id: str, user: Actor, db: DB, before: int | None = None) -> list[sharing_contracts.HistoryEvent]:
-        trips.trip_access(db, trip_id, user.id, write=True)
+        trip, _ = trips.trip_access(db, trip_id, user.id, write=True)
         members = {item.id: item.email for item in db.scalars(select(User).join(TripMember).where(TripMember.trip_id == trip_id))}
         query = select(AuditEvent).where(AuditEvent.trip_id == trip_id)
         if before is not None:
             query = query.where(AuditEvent.revision < before)
+        rows = list(db.scalars(query.order_by(AuditEvent.revision.desc()).limit(25)))
+        detail = itinerary_versions.describe(db, trip, [row.revision for row in rows])
         return [
             sharing_contracts.HistoryEvent(revision=row.revision, action=row.action,
                 actor="You" if row.actor_id == user.id else members.get(row.actor_id) or "Trip member",
-                recorded_at=row.recorded_at.replace(tzinfo=UTC))
-            for row in db.scalars(query.order_by(AuditEvent.revision.desc()).limit(25))
+                recorded_at=row.recorded_at.replace(tzinfo=UTC), detail=detail.get(row.revision))
+            for row in rows
         ]
 
     @app.get("/api/v1/trips/{trip_id}/versions")
@@ -130,6 +132,17 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         if "preferences" in data.model_fields_set:
             trip.preferences = data.preferences.model_dump() if data.preferences is not None else None
         return finish(db, trip, role)
+
+    @app.delete("/api/v1/trips/{trip_id}", status_code=204)
+    def delete_trip(trip_id: str, data: schemas.Revision, user: Actor, db: DB):
+        """Delete a trip for good. Only its owner may, and only from the revision they last saw."""
+        trip, role = trips.trip_access(db, trip_id, user.id, write=True, allow_draft=True)
+        if role != "owner":
+            raise HTTPException(403, "Owner access is required.")
+        if trip.revision != data.revision:
+            raise HTTPException(409, "The trip changed. Reload it, then delete it.")
+        removal.delete_trip(db, trip_id)
+        db.commit()
 
     @app.post("/api/v1/trips/{trip_id}/dates")
     def choose_dates(trip_id: str, data: schemas.ChooseDates, user: Actor, db: DB) -> schemas.TripView:

@@ -4,7 +4,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
-from .. import account_export, account_links, operations, schemas, travel_management, trips
+from .. import account_export, account_links, operations, removal, schemas, travel_management, trips
 from .context import AppContext, passwords, token_digest
 from ..models import LoginSession, User
 
@@ -47,6 +47,20 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         user.travel_settings = data.model_dump()
         db.commit()
         return data
+
+    class DeleteAccount(schemas.Payload):
+        password: str = ""
+
+    @app.post("/api/v1/account/delete", status_code=204)
+    def delete_account(data: DeleteAccount, request: Request, response: Response, user: Actor, db: DB):
+        """Delete the account and everything it owns. An account with a password must confirm it."""
+        if user.password_hash:
+            operations.rate_limit(redis, "login", user.email)
+            if not passwords.verify(data.password, user.password_hash):
+                raise HTTPException(403, "That password is not right.")
+        removal.delete_account(db, user)
+        db.commit()
+        response.delete_cookie(cookie, secure=secure, httponly=True, samesite="lax")
 
     @app.post("/api/v1/auth/signup", status_code=201)
     def signup(data: schemas.Credentials, request: Request, response: Response, db: DB) -> schemas.Identity:

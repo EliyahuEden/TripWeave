@@ -55,6 +55,8 @@ export type TripSummary = TripInput & {
 
 export type PlaceInput = {
   name: string;
+  /** Set when the place was found by search, so hours, photos and directions can follow it. */
+  provider_place_id?: string;
   category: Category;
   latitude: number | null;
   longitude: number | null;

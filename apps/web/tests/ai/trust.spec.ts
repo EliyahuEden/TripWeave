@@ -60,3 +60,20 @@ test("a flexible plan made with AI says its dates are samples", async ({ page })
   await expect(page.getByRole("heading", { name: /Bucharest.*trip/ })).toBeVisible();
   await expect(page.locator(".tp-trip-title").getByText("Sample dates")).toBeVisible();
 });
+
+test("a stop can be added by searching for it", async ({ page }) => {
+  await openStudio(page);
+  const list = page.getByRole("group", { name: "Studio view" }).getByRole("button", { name: "List", exact: true });
+  if (await list.isVisible()) await list.click();
+  await page.getByRole("button", { name: "Add activity" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Add an activity" });
+  await dialog.getByLabel("Search for a place").fill("seafood");
+  await dialog.getByRole("button", { name: "Search", exact: true }).click();
+  await dialog.getByRole("button", { name: /Harbour Fish House/ }).click();
+  await expect(dialog.getByLabel("Place name")).toHaveValue("Harbour Fish House");
+  await dialog.getByRole("button", { name: "Add activity" }).click();
+  await expect(page.getByRole("button", { name: /Harbour Fish House.*Suggested visit/ })).toBeVisible();
+  const trip = page.url().split("/trips/")[1].split("/")[0];
+  const saved = await (await page.request.get("/api/v1/trips/" + trip)).json() as Trip;
+  expect(saved.activities[0].place.provider_place_id).toBeTruthy();
+});

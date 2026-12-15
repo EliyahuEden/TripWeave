@@ -256,3 +256,4 @@
  .atlas-frame[data-view="today"] .today-view-header h1 { font-size: 1.7rem; margin-bottom: 2px }
  .atlas-frame[data-view="today"] .today-view-header .button { min-height: 36px; padding-block: 6px }
 }
+@media (max-width: 720px) { .today-view-header img { display: none } .today-view-header { background: #eaf2fe } }

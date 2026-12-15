@@ -27,7 +27,9 @@ def register(app: FastAPI, ctx: AppContext) -> None:
     def preview_walk(data: walking_routes.WalkRequest, user: Actor, db: DB) -> walking_routes.WalkRoute:
         actor = user.id
         db.rollback()
-        operations.rate_limit(redis, "walking_route", actor, required=True)
+        if (known := walking_routes.cached(data.stops)) is not None:
+            return known  # nothing is asked of the shared server, so nothing is counted
+        operations.rate_limit(redis, "walking_route", actor, required=redis is not None)
         try:
             return walking_routes.cached_preview(data.stops)
         except ProviderUnavailable as exc:

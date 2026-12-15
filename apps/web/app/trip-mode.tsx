@@ -72,6 +72,16 @@ function snapshot(trip: Trip, commitments: Commitment[]) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** A link out to turn-by-turn directions; no route is drawn here, as Google's rules ask. */
+function DirectionsLink({ place }: { place: Trip["activities"][number]["place"] }) {
+  if (place.latitude === null || place.longitude === null) return null;
+  const target = place.provider_place_id ?
+    `destination=${place.latitude},${place.longitude}&destination_place_id=${encodeURIComponent(place.provider_place_id)}` :
+    `destination=${place.latitude},${place.longitude}`;
+  return <a className="button quiet" href={`https://www.google.com/maps/dir/?api=1&${target}`} target="_blank" rel="noreferrer">
+    <Navigation size={15} aria-hidden="true" /> Directions<span className="sr-only"> to {place.name}, opens Google Maps</span></a>;
+}
+
 function localDate(now: Date, timeZone: string) {
   try {
     const parts = new Intl.DateTimeFormat("en-CA", {
@@ -154,8 +164,6 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay, on
       {trip.placeholder_dates && <p><SampleDates /> Choose your dates in the planning studio.</p>}
       <p>{stage && stage.destination + " / "}{stage?.kind === "travel" ? "Travel day / " :
         stage?.kind === "rest" ? "Rest day / " : ""}Times shown in {timezoneForDay(trip, day)}</p>
-      <DaylightLine day={daylight?.tripId === trip.id ? daylight.days.find(item => item.date === day) : undefined} />
-      <TripForecast key={trip.id} tripId={trip.id} day={day} />
       {next ? <div className="created-link next-stop-card">
         <h3>{today ? "Next scheduled stop" : "First scheduled stop"}</h3>
         {standalone && photo && <Image className="next-stop-image" src={photo.src} alt="" width={640} height={150} />}
@@ -165,18 +173,17 @@ export function TripMode({ trip, selectedDay, standalone = false, initialDay, on
         {today && <button type="button" className="button secondary" onClick={() => toggle(next.id)}>
           <Check size={15} aria-hidden="true" /> Done at {next.place.name}</button>}
         {next.notes && <p className="trip-note">{next.notes}</p>}
-        {place && place.latitude !== null && place.longitude !== null && <a className="button quiet"
-          href={`https://www.openstreetmap.org/?mlat=${place.latitude}&mlon=${place.longitude}#map=17/${place.latitude}/${place.longitude}`}
-          target="_blank" rel="noreferrer"><Navigation size={15} /> Open location</a>}
+        {place && <DirectionsLink place={place} />}
       </div> : first ? <div className="created-link next-stop-card">
         <h3>{flexible.length} flexible {flexible.length === 1 ? "visit" : "visits"}</h3>
         <strong>{first.place.name}</strong>
         <div className="journey-actions">
-          {first.place.latitude !== null && first.place.longitude !== null && <a className="button secondary" target="_blank"
-            rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${first.place.latitude}&mlon=${first.place.longitude}#map=17/${first.place.latitude}/${first.place.longitude}`}>Open location</a>}
+          <DirectionsLink place={first.place} />
           <a href="#day-visits">See all visits</a>
         </div>
       </div> : <p>{rows.length && rows.every(row => done.has(row.id)) ? "All visits complete." : rows.length ? "There are no upcoming scheduled stops." : "There are no activities planned for this day."}</p>}
+      <DaylightLine day={daylight?.tripId === trip.id ? daylight.days.find(item => item.date === day) : undefined} />
+      <TripForecast key={trip.id} tripId={trip.id} day={day} />
       {mapped.length > 0 && !mapOff && <section className="trip-day-map" aria-label="Map of this day">
         <StreetMap key={day} activities={mapped} selected={next?.id ?? null} previewIds={[]} routes={[]}
           onSelect={() => {}} onUnavailable={() => setMapOff(true)} />
