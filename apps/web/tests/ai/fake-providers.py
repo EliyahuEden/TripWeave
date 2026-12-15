@@ -131,11 +131,11 @@ def script(request: str, round_number: int):
 
 
 def outline(content: str):
-    """The trip outline call: one area per day, each day taking the next of the places it was shown."""
+    """The trip outline call: one area per day, the places it was shown handed out the way the scripted plan below uses them (day 1 two, day 2 one)."""
     trip = json.loads(content.split("\n", 1)[0])
     refs = re.findall(r"(P\d+) \|", content)
     days = [{"day": day["day"], "title": "Old town highlights" if day["day"] == 1 else f"Riverside day {day['day']}",
-             "area": "Old town", "theme": "Close sights, short walks.", "place_refs": refs[index:index + 1], "must_see": []}
+             "area": "Old town", "theme": "Close sights, short walks.", "place_refs": refs[{0: slice(0, 2), 1: slice(2, 3)}.get(index, slice(index + 1, index + 2))], "must_see": []}
             for index, day in enumerate(trip["days"])]
     return tool("reply", {"summary": "One area per day, the best-known sights first.", "left_out": "", "days": days}, "outline")
 
