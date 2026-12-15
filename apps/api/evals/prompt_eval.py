@@ -11,6 +11,9 @@ CASES = Path(__file__).with_name("prompt_cases.json")
 HOLDOUT = Path(__file__).with_name("prompt_cases_holdout.json")
 # Written after HOLDOUT's misses were fixed, before the second round of changes, and never used for tuning.
 HOLDOUT2 = Path(__file__).with_name("prompt_cases_holdout2.json")
+# 20 requests written afterwards in different words, one language other than English among them. Read once, never tuned on:
+# the number is the honest gap between a reader tuned on the other sets and requests it has not seen.
+HOLDOUT3 = Path(__file__).with_name("prompt_cases_holdout3.json")
 FIELDS = ("destinations", "start_date", "end_date", "duration_days", "travelers", "pace", "interests")
 
 

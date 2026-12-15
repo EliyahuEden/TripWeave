@@ -97,18 +97,20 @@ def main(argv: list[str] | None = None) -> int:
             quality_result = quality_eval.run()
             held_out = prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT)
             held_out_2 = prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT2)
+            held_out_3 = prompt_eval.score(prompt_eval.local, prompt_eval.HOLDOUT3)
 
     mode = "real" if args.real else "free"
     optional = (outcomes or {}).get("scripted_multiday") or (outcomes or {}).get("live_multiday")
     result = {"rubric": "saved-days-v3", "reservations": plan_eval.reservations(rows, optional, whole_run),
               "travel_outcomes": outcomes, "mode": mode, "ran_at": datetime.now(UTC).isoformat(timespec="seconds"),
-              "prompts": prompts, "prompts_held_out": held_out, "prompts_held_out_2": held_out_2, "quality": quality_result, "plans": {"summary": plan_eval.summary(rows, meals=args.real), "rows": rows}}
+              "prompts": prompts, "prompts_held_out": held_out, "prompts_held_out_2": held_out_2, "prompts_held_out_3": held_out_3, "quality": quality_result, "plans": {"summary": plan_eval.summary(rows, meals=args.real), "rows": rows}}
     out = args.out / f"{mode}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
     print(json.dumps({"prompts": {key: prompts[key] for key in ("cases", "all_fields_right", "fields")},
                       "prompts_held_out": {key: held_out[key] for key in ("cases", "all_fields_right", "fields")},
                       "prompts_held_out_2": {key: held_out_2[key] for key in ("cases", "all_fields_right", "fields")},
+                      "prompts_held_out_3": {key: held_out_3[key] for key in ("cases", "all_fields_right", "fields")},
                       "quality": quality_result, "plans": result["plans"]["summary"],
                       "reservations": result["reservations"]}, indent=1))
     for row in rows:

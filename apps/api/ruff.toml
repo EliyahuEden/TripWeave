@@ -1,0 +1,11 @@
+# Errors and unused or undefined names: the problems a reader never wants to find at run time.
+target-version = "py312"
+line-length = 160
+extend-exclude = ["migrations"]
+
+[lint]
+select = ["E9", "F", "W6"]
+
+[lint.per-file-ignores]
+# Fixtures are imported from another test module and take the same name as a parameter.
+"tests/**" = ["F811"]

@@ -12,7 +12,34 @@ PYTHONPATH=. ../../.venv/Scripts/python evals/run_eval.py --real --yes-spend # r
 
 The free run is also a test (`tests/test_evals.py`), so CI fails if a save check stops catching a mistake.
 
+## Three real runs, 15 December 2026
+
+Seven days, run three times each (21 planned days), with the same model and providers. Budget held per run: $3.37, $3.31
+and $3.45 ($10.13 in all; the real bill is lower because searches are reserved at a cap price). A day takes about 36 seconds.
+
+| Run | pass | review | fail | lunch and dinner where both asked |
+|---|---:|---:|---:|---:|
+| 1 | 2 | 4 | 1 | 4 of 5 |
+| 2 | 1 | 6 | 0 | 5 of 5 |
+| 3 | 2 | 5 | 0 | 5 of 5 |
+
+- **The same request gives different days.** Rome went pass, review, pass; Lisbon (relaxed) went review, review, pass. One
+  run of one request says little, so quote all three.
+- **Routes waste walking.** Where a day had 3 or more located stops, the planned route was 1.0 to 2.4 times the best order
+  (most often 1.4 to 1.6). Cheap to fix: reorder a saved day with the existing route tool.
+- **Nothing was ungrounded and no day had a conflict**; the rubric's "review" marks small issues (one preference, one
+  schedule or geography note), not broken plans.
+- Not done: scoring by people. Blinded human ratings of day pairs still need two raters.
+
 ## What is measured
+
+**Requests it has not seen.** [`prompt_cases_holdout3.json`](../apps/api/evals/prompt_cases_holdout3.json) holds 20 more
+requests, worded differently, one of them in Spanish. They were read once and never tuned on, so the free reader scores
+**8 of 20 fully right** on them (against 25 of 25 on the sets it was tuned on). That gap is the honest number. The real
+assistant reads requests with a model on top of this reader, so the gap is smaller in the app.
+
+**Route efficiency.** Each saved plan reports `route_efficiency`: the kilometres between its stops in the planned order,
+the kilometres of the best order (every order tried, for days of 3 to 8 located stops), and their ratio. 1.0 is a perfect route.
 
 **Reading a trip request.** There are 25 fixed requests in [`prompt_cases.json`](../apps/api/evals/prompt_cases.json),
 such as "Tokyo for a week in October with my family of four, we like parks and shopping". Each has the answers a person

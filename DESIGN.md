@@ -145,7 +145,6 @@ The 18 reference screens map to the existing workflows below.
 | 08 Discovery | `/explore` | Filter places, save one or add it to a trip. |
 | 09 Place detail | Open Place details | Inspect coordinates, source coverage and other catalog places. |
 | 10 AI workspace | AI planning | Submit a request, review its recorded tool steps, preview, approve or undo. |
-| 11 Alternatives | Trip alternatives | Compare day drafts and map pins for Lisbon or Chengdu, saved-visit timings for any city, or city orders supported by saved intercity evidence. |
 | 12 Conflict inspector | Schedule check | Check the full itinerary and inspect the selected day's activities, map and proposed fixes. |
 | 13 Reservations | Commitments | Filter and record fixed transfers or reservations. |
 | 14 Sharing | People & sharing | Suggest places, vote and review trip decisions. Owners manage access, invitations and read-only links. |

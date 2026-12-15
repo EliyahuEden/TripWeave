@@ -454,6 +454,7 @@ def _scored(client: TestClient, engine, case: Case, trip: dict, recorder: "Recor
         "seconds": round(seconds, 2),
         # Problems per quality dimension on the saved trip (see quality.py); a real run's main measure of plan quality.
         "quality": {name: len(lines) for name, lines in diagnostics.items()},
+        "route_efficiency": evidence.get("efficiency"),
         "saved": [visit_summary(stop)
                   for stop in sorted(final["activities"], key=lambda stop: (stop["day"], stop["position"]))],
     }

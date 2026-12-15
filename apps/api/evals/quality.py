@@ -13,6 +13,7 @@ Not measured here, because they need judgement: whether a place is worthwhile an
 trip. Those need a person, or a model grader whose grades are checked against a person's; the free run does neither.
 """
 
+import itertools
 import math
 import re
 from datetime import date
@@ -106,6 +107,27 @@ def geography(day: dict) -> list[str]:
     return found
 
 
+EXACT_LIMIT = 8  # every order of up to 8 stops (40,320) is tried; a longer day is left out rather than guessed
+
+
+def efficiency(days: list[dict]) -> dict | None:
+    """Kilometres between a day's stops in the order planned, against the shortest order to visit them in (any start).
+    Only days with 3 to 8 located stops count. `ratio` is 1.0 for a perfect route; one number for the whole trip, because the
+    point is how much walking the plan wastes, not which day wasted it."""
+    walked = best = 0.0
+    counted = 0
+    for day in days:
+        stops = [stop for stop in _timed(day) if stop.get("lat") is not None]
+        if not 3 <= len(stops) <= EXACT_LIMIT:
+            continue
+        walked += sum(meters(a, b) for a, b in zip(stops, stops[1:]))
+        best += min(sum(meters(a, b) for a, b in zip(order, order[1:])) for order in itertools.permutations(stops))
+        counted += 1
+    if not counted or best <= 0:
+        return None
+    return {"days": counted, "walked_km": round(walked / 1000, 2), "best_km": round(best / 1000, 2), "ratio": round(walked / best, 2)}
+
+
 def schedule(day: dict) -> list[str]:
     timed, found = _timed(day), []
     for a, b in zip(timed, timed[1:]):
@@ -194,6 +216,7 @@ def score(days: list[dict], asked: str = "") -> dict:
         result["balance"] += [f"day {day['day']}: {item}" for item in balance(day)]
     result["variety"] = variety(days, asked)
     result["sources"] = sources(days)
+    result["efficiency"] = efficiency(days)
     return result
 
 
