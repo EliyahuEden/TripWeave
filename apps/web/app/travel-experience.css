@@ -228,7 +228,6 @@
 .explore-card span { font-size: .8rem; font-weight: 680; color: #315a82; }
 .explore-card h2 { font: 680 1.3rem/1.16 var(--title); margin: 7px 0 6px; }
 .explore-card p { margin: 0; font-size: .88rem; }
-.explore-places { margin-top: 48px; scroll-margin-top: 18px; }
 .guide-header { display: grid; position: relative; isolation: isolate; overflow: hidden; border-radius: 17px; min-height: 340px; background: var(--tp-night); color: white; align-items: end; margin-top: 16px; }
 .guide-header img, .guide-header::after { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -2; object-fit: cover; }
 .guide-header::after { content: ""; z-index: -1; background: linear-gradient(90deg, #081d38f6 0%, #0e2347b8 57%, #0d2a4652); }
@@ -246,7 +245,6 @@
 .guide-days dd:last-child { margin-bottom: 8px; }
 @media (max-width: 950px) { .explore-collection { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 690px) { .explore-collection, .guide-days { grid-template-columns: 1fr; } }
-.guide-preview summary { cursor: pointer; font-weight: 700; padding-block: 10px; }
 .itinerary-chat { display: grid; gap: 9px; padding: 13px; margin: 0 0 14px; border: 1px solid var(--tp-blue-line); border-radius: 12px; background: #fff; }
 .itinerary-chat h2 { display: flex; gap: 7px; align-items: center; margin: 0; font: 710 1.03rem/1.25 var(--title); }
 .itinerary-chat h2 svg { color: #245eb4; flex: 0 0 auto; }
